@@ -1564,9 +1564,15 @@ def _mv_refresh_loop():
             from api import tier3_freshness
             tier3_freshness.refresh(scans)
         except Exception as e:
-            logger.debug(f"Tier-3 freshness check failed: {e}")
+            logger.warning(f"Tier-3 freshness check failed: {e}")
 
-        _cleanup_scan_history()
+        # Runs last, against a directory both replicas write to. Anything it
+        # raises used to escape the loop and silently end this thread, while
+        # /health went on reporting the last measurement as ok.
+        try:
+            _cleanup_scan_history()
+        except Exception:
+            logger.exception("Scan-history cleanup failed; refresh loop continues")
         _shutdown_event.wait(60)
 
 
@@ -1588,10 +1594,25 @@ def _cleanup_scan_history(max_files: int = 500):
     _KEEP = {"proof-matrix.json", "shadow-state.json", "pipeline-rubric.json"}
     files = [f for f in scan_dir.glob("*.json") if f.name not in _KEEP]
     now = _time.time()
+
+    def _mtime(f):
+        try:
+            return f.stat().st_mtime
+        except OSError:
+            return None
+
+    # Both API replicas run this against the same directory, so a sibling can
+    # unlink a file between glob() and stat(). Nov 30 2026 that raised
+    # FileNotFoundError straight out of the refresh loop and killed the
+    # thread on one replica for three days. A file that has already vanished
+    # needs no cleanup, so drop it rather than raising.
+    aged = [(f, _mtime(f)) for f in files]
+    aged = [(f, m) for f, m in aged if m is not None]
     # age-sorted, oldest first; files younger than 1h are immune
-    files.sort(key=lambda f: f.stat().st_mtime)
-    protected = [f for f in files if now - f.stat().st_mtime < 3600]
-    eligible = [f for f in files if now - f.stat().st_mtime >= 3600]
+    aged.sort(key=lambda pair: pair[1])
+    files = [f for f, _ in aged]
+    protected = [f for f, m in aged if now - m < 3600]
+    eligible = [f for f, m in aged if now - m >= 3600]
     excess = len(files) - max_files
     if excess > 0:
         for f in eligible[:excess]:
