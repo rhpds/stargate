@@ -1,5 +1,6 @@
 """Database repository — CRUD operations for StarGate persistence."""
 
+import hashlib
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -1582,6 +1583,24 @@ def start_investigation(db: Session, job_id: str) -> None:
             db.rollback()
 
 
+def _analysis_digest(analysis: Optional[str]) -> Optional[str]:
+    """Content digest for `investigations.evidence_hash`.
+
+    The column was never written by any code path, so every row carried NULL
+    while the dashboard and admin API returned it as if it were populated. A
+    digest of the stored analysis makes an identical diagnosis identifiable
+    across runs; the adjudication path supplies its own evidence digest, which
+    covers the frozen evidence rather than only the report.
+
+    Returns None when there is no analysis to digest — a provider failure
+    stores an error, not evidence, and a constant hash of the empty string
+    would read as a real one.
+    """
+    if not analysis:
+        return None
+    return hashlib.sha256(analysis.encode()).hexdigest()
+
+
 def complete_investigation(
     db: Session,
     job_id: str,
@@ -1596,6 +1615,7 @@ def complete_investigation(
     trust_dimensions: Optional[dict] = None,
     fallback: bool = False,
     error: Optional[str] = None,
+    evidence_hash: Optional[str] = None,
 ) -> bool:
     """Persist a finished investigation. Returns True when the row was written.
 
@@ -1629,6 +1649,7 @@ def complete_investigation(
     record.trust_dimensions = trust_dimensions
     record.fallback = fallback
     record.error = error
+    record.evidence_hash = evidence_hash or _analysis_digest(analysis)
     db.commit()
     try:
         from engine.functional_alignment import (
@@ -1899,15 +1920,16 @@ def count_investigations_for_catalog_item(
     )
 
 
-def count_investigations_today(db: Session) -> int:
+def count_investigations_today(db: Session, trigger_type: Optional[str] = None) -> int:
     today_start = datetime.now(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0,
     )
-    return (
-        db.query(InvestigationRecord)
-        .filter(InvestigationRecord.created_at >= today_start)
-        .count()
+    query = db.query(InvestigationRecord).filter(
+        InvestigationRecord.created_at >= today_start,
     )
+    if trigger_type:
+        query = query.filter(InvestigationRecord.trigger_type == trigger_type)
+    return query.count()
 
 
 def get_queued_investigations(

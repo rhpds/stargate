@@ -236,6 +236,7 @@ def _run_single_investigation(record, db):
         },
         fallback=result.get("fallback", False),
         error=result.get("error"),
+        evidence_hash=result.get("evidence_hash"),
     )
 
     try:

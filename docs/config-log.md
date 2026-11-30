@@ -656,3 +656,40 @@ Retention was working throughout: `Run detail older than 90d deleted: 70812
 rows`, and 14 deleting passes in six hours on the replica whose loop was alive.
 The `Database size 121.4% of 60GB budget (critical)` warning fired 14 times in
 the same window and reached nothing outside the pod — in-app only.
+
+## 2026-11-30 ~17:30 — two investigation knobs, one of which was never wired
+
+An audit of the investigation pipeline (`#206`) found four defects; two of them
+change what the numbers on the dashboard mean, and both take effect on the next
+release rather than now.
+
+| When | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| next release | `api/llm.py` | New `STARGATE_LLM_PRICES` (JSON, `{"model": [prompt_per_1k, completion_per_1k]}`). **Left unset in production**, so behaviour is unchanged until real rates are supplied. | Every call was priced at a flat $0.003/$0.006 per 1K regardless of model, while `STARGATE_AGENT_MODEL` is `claude-sonnet-4-6`. Input matched the actual $3/M; completion was priced as a llama-class model and under-reported. Until the table is populated, every cost figure remains a floor. | Unset the env var — every model falls back to the flat pair again. |
+| next release | `engine/attention_classifier.py` | `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` is now read and enforced as step 7b. Live value **25**. `0` disables it. | The var was set on production and read by no Python file; `MAX_PER_DAY` (400) was the only cap, so one lab could spend the day's budget alone. | Set the var to `0` — the check is skipped entirely. |
+
+The anomalous cap is not a no-op. `auto_anomalous` rows ran at ~27/day over the
+seven days to 30 Nov (187 rows), so a cap of 25 will start refusing the tail of
+a normal day. If that turns out to be too tight, `0` restores the previous
+behaviour without a rebuild.
+
+Two code changes in the same PR alter investigation volume without any env
+var, and are worth knowing about before the next release is read:
+
+- **`evaluation.warned` no longer triggers an investigation.** Every platform
+  rubric defines `warn` as `optional_criteria_fail`, i.e. *no required
+  criterion failed*, so a warned evaluation has no fault to diagnose. This fed
+  a permanent loop: `sandbox-sg8nt-troshka` served HTTP **426** on its console
+  health route — an optional criterion — and was investigated **106 times in a
+  month** while passing 576 evaluations a day. Expect automatic investigation
+  volume to fall, and specifically expect that lab to go quiet. That is the
+  intended effect, not a signal loss: `evaluation.failed` still triggers, and
+  the scanner path already selected only `outcome == 'fail'`.
+- **A non-answer is no longer stored as `complete`.** 17 of 189 investigations
+  in seven days were 98–391 characters of *"I need more data before I can
+  write a complete analysis"* and were stored as complete, because the
+  finalisation retry fired only on *empty* text. Those runs are now retried
+  once and, if they persist, stored with `error='LLM returned an incomplete
+  final analysis'`. Expect `status='complete'` counts to drop by roughly the
+  same 9% and `status='error'` to rise correspondingly. The error rate was
+  always there; it was being counted as success.

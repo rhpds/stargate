@@ -14,7 +14,7 @@ The agent loop:
 Safety:
   - oc commands: allowlist of read-only verbs only (get, describe, logs, adm top)
   - All output through _redact_sensitive before agent sees it
-  - Max 8 iterations, max 60s total wall time
+  - Max 12 iterations (6 when usage optimisation is on), max 270s wall time
   - No oc create/delete/patch/apply/scale/edit
 """
 
@@ -932,6 +932,10 @@ def run_investigation(
             summary.append(f"Reason: {review['reason']}.")
         summary.append("No remediation was executed. Model agreement is not verified accuracy.")
         result["analysis"] += "\n".join(summary)
+        # The adjudication digest covers the frozen evidence plus the analysis,
+        # so it is a real evidence hash; pass it through for the stored row.
+        if isinstance(review, dict) and review.get("evidence_hash"):
+            result["evidence_hash"] = review["evidence_hash"]
     return result
 
 
@@ -946,7 +950,79 @@ def _spent(result: Optional[Dict[str, Any]]) -> float:
     return (((result or {}).get("usage") or {}).get("cost_estimate") or 0.0)
 
 
-def _price_usage(usage: Dict[str, Any]) -> Optional[float]:
+# A final report shorter than this, and lacking both a root cause and a
+# verdict, is a non-answer: the model narrating that it needs more evidence
+# rather than producing the report the system prompt asked for. Production
+# held 17 of 189 investigations (9%) like this — 98 to 391 characters of
+# "I need more data before I can write a complete analysis" — all stored as
+# `status='complete'`, because the finalisation retry fired only on empty
+# text and a non-answer is not empty. Real reports average ~5.8k characters
+# and the shortest substantive one is above 1.5k, so the floor is conservative.
+INCOMPLETE_ANALYSIS_FLOOR = 600
+
+
+def analysis_is_incomplete(text: str) -> bool:
+    """True when the final text is a non-answer rather than an investigation report.
+
+    A short report still counts as complete if it explicitly states both a root
+    cause and a verdict — length alone is not the contract, the report is.
+    """
+    stripped = (text or "").strip()
+    if len(stripped) >= INCOMPLETE_ANALYSIS_FLOOR:
+        return False
+    lowered = stripped.lower()
+    return not ("root cause" in lowered and "verdict" in lowered)
+
+
+def _retry_final_report(
+    initial_evidence: str,
+    messages: List[Dict],
+    use_model: str,
+    final_max_tokens: int,
+    db,
+) -> tuple:
+    """Re-ask for the final report against a compact, text-only transcript.
+
+    Two backends behaviours need this: some return `finish_reason=tool_calls`
+    with no text after a tool-heavy conversation even when no tools are
+    offered, and some return a one-line narration instead of the report. Both
+    are retried here, over the collected tool output, without the tool loop.
+
+    Returns (text, cost, error).
+    """
+    from api.llm import call_llm
+
+    full_tool_results = [
+        message.get("content", "")
+        for message in messages
+        if message.get("role") == "tool" and message.get("content")
+    ]
+    evidence_summary = "\n\n--- Tool result ---\n".join(full_tool_results)
+    # Keep the retry within common model context windows while preserving
+    # substantially more evidence than the UI-oriented result previews.
+    evidence_summary = evidence_summary[-60000:]
+    retry = call_llm(
+        endpoint="agent-investigation-final-retry",
+        messages=[
+            {"role": "system", "content": AGENT_SYSTEM_PROMPT},
+            {"role": "user", "content": (
+                f"Produce the final investigation report now. Do not call tools.\n\n"
+                f"Initial evidence:\n{initial_evidence}\n\n"
+                f"Collected tool evidence:\n{evidence_summary}"
+            )},
+        ],
+        model=use_model,
+        max_tokens=final_max_tokens,
+        temperature=0.2,
+        timeout=90,
+        db=db,
+    )
+    text = retry.get("content") or ""
+    error = None if retry.get("success") else retry.get("error")
+    return text, _spent(retry), error
+
+
+def _price_usage(usage: Dict[str, Any], model: str = "") -> Optional[float]:
     """Attach the local price estimate to a provider usage dict, and return it.
 
     The provider reports tokens but not money, so every consumer that wants a
@@ -956,18 +1032,17 @@ def _price_usage(usage: Dict[str, Any]) -> Optional[float]:
     `finally` and the agent's copy was not, so `_spent()` read a missing key,
     `total_cost` stayed 0.0 and `investigations.cost_estimate` was NULL on
     every tool-calling round, which is where the bulk of agent spend happens.
-    """
-    prompt_tokens = usage.get("prompt_tokens")
-    completion_tokens = usage.get("completion_tokens")
-    if prompt_tokens is None or completion_tokens is None:
-        return None
-    from api.llm import COST_PER_1K_PROMPT, COST_PER_1K_COMPLETION
 
-    cost = (
-        (prompt_tokens / 1000) * COST_PER_1K_PROMPT
-        + (completion_tokens / 1000) * COST_PER_1K_COMPLETION
-    )
-    usage["cost_estimate"] = cost
+    Pricing goes through `api.llm.estimate_cost` so it uses the same per-model
+    rate as the metric row. Both used to apply a flat $0.003/$0.006 per 1K
+    regardless of model, which under-reported the agent's Sonnet output tokens
+    by several times.
+    """
+    from api.llm import estimate_cost
+
+    cost = estimate_cost(model, usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    if cost is not None:
+        usage["cost_estimate"] = cost
     return cost
 
 
@@ -1065,11 +1140,26 @@ def _run_investigation(
         if not tool_calls_in_response:
             # No tool calls — LLM produced final answer
             final_text = response_message.get("content") or ""
+            final_error = None
+            finalization_retry = False
+            if analysis_is_incomplete(final_text):
+                # A short narration ("I need more data…") is not a report. Ask
+                # again over the evidence collected so far; if that is also a
+                # non-answer the row is stored with an error instead of being
+                # counted as a complete diagnosis.
+                finalization_retry = True
+                final_text, retry_cost, final_error = _retry_final_report(
+                    initial_evidence, messages, use_model, final_max_tokens, db,
+                )
+                total_cost += retry_cost
+                if analysis_is_incomplete(final_text) and not final_error:
+                    final_error = "LLM returned an incomplete final analysis"
             return {
                 "analysis": _redact(final_text),
                 "tool_calls": all_tool_calls,
                 "iterations": iteration + 1,
-                "error": None,
+                "error": final_error,
+                "fallback": finalization_retry,
                 "usage_optimized": usage_optimized,
                 "evidence_sufficient": _evidence_sufficient(failure_class, all_tool_calls),
                 "cost_estimate": total_cost or None,
@@ -1157,41 +1247,18 @@ def _run_investigation(
     total_cost += _spent(final)
     final_error = None if final.get("success") else final.get("error")
     finalization_retry = False
-    if not final_text.strip():
-        # Some OpenAI-compatible backends return finish_reason=tool_calls with
-        # no text after a tool-heavy conversation, even when no tools are
-        # offered on the final call. Retry with a compact, text-only transcript.
+    if analysis_is_incomplete(final_text):
+        # Covers both the backend that answers the final call with
+        # finish_reason=tool_calls and no text, and the one that answers with a
+        # one-line narration instead of the report. Retry over a compact,
+        # text-only transcript.
         finalization_retry = True
-        full_tool_results = [
-            message.get("content", "")
-            for message in messages
-            if message.get("role") == "tool" and message.get("content")
-        ]
-        evidence_summary = "\n\n--- Tool result ---\n".join(full_tool_results)
-        # Keep the retry within common model context windows while preserving
-        # substantially more evidence than the UI-oriented result previews.
-        evidence_summary = evidence_summary[-60000:]
-        retry = call_llm(
-            endpoint="agent-investigation-final-retry",
-            messages=[
-                {"role": "system", "content": AGENT_SYSTEM_PROMPT},
-                {"role": "user", "content": (
-                    f"Produce the final investigation report now. Do not call tools.\n\n"
-                    f"Initial evidence:\n{initial_evidence}\n\n"
-                    f"Collected tool evidence:\n{evidence_summary}"
-                )},
-            ],
-            model=use_model,
-            max_tokens=final_max_tokens,
-            temperature=0.2,
-            timeout=90,
-            db=db,
+        final_text, retry_cost, final_error = _retry_final_report(
+            initial_evidence, messages, use_model, final_max_tokens, db,
         )
-        final_text = retry.get("content") or ""
-        total_cost += _spent(retry)
-        final_error = None if retry.get("success") else retry.get("error")
-        if not final_text.strip() and not final_error:
-            final_error = "LLM returned an empty final analysis"
+        total_cost += retry_cost
+        if analysis_is_incomplete(final_text) and not final_error:
+            final_error = "LLM returned an incomplete final analysis"
     return {
         "analysis": _redact(final_text),
         "tool_calls": all_tool_calls,
@@ -1267,7 +1334,7 @@ def _call_llm_with_tools(
         choices = data.get("choices", [{}])
         message = choices[0].get("message", {}) if choices else {}
         usage = data.get("usage", {}) or {}
-        _price_usage(usage)
+        _price_usage(usage, use_model)
         success = True
         return {"success": True, "message": message, "usage": usage}
     except Exception as e:

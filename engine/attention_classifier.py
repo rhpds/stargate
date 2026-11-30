@@ -238,6 +238,7 @@ def should_auto_investigate(
     known_hours = int(os.environ.get("STARGATE_INVESTIGATE_KNOWN_HOURS", "24"))
     max_per_catalog_hour = int(os.environ.get("STARGATE_INVESTIGATE_MAX_PER_CATALOG_HOUR", "3"))
     max_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_PER_DAY", "200"))
+    max_anomalous_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY", "0"))
     skip_self_resolve_pct = int(os.environ.get("STARGATE_INVESTIGATE_SKIP_SELF_RESOLVE_PCT", "50"))
 
     catalog_item = extract_catalog_item(lab_code)
@@ -339,6 +340,18 @@ def should_auto_investigate(
     investigations_today = count_investigations_today(db)
     if investigations_today >= max_per_day:
         return False, f"daily investigation budget: {investigations_today}/{max_per_day}", None
+
+    # 7b. Separate budget for anomalous (non-stuck) investigations.
+    #     STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY is set on production but was
+    #     read by nothing, so max_per_day above was the only cap and a
+    #     single-lab loop could consume the whole day's budget. 0 disables it.
+    if attention == "anomalous" and max_anomalous_per_day > 0:
+        anomalous_today = count_investigations_today(db, trigger_type="auto_anomalous")
+        if anomalous_today >= max_anomalous_per_day:
+            return False, (
+                f"daily anomalous investigation budget: "
+                f"{anomalous_today}/{max_anomalous_per_day}"
+            ), None
 
     # 8. Resolution profile — skip watch_and_wait with high self-resolve rate
     try:

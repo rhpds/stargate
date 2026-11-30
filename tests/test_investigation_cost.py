@@ -9,6 +9,16 @@ the agent loop, which is what both callers read.
 
 import pytest
 
+# A short report that still states a cause and a verdict counts as complete;
+# the finalisation retry only fires on a non-answer. These tests are about cost
+# accumulation and evidence sufficiency, not about finalisation, so they must
+# not trip that retry.
+_TERSE_REPORT = (
+    "### 1. Diagnosis\n\nVMI never reached Running.\n\n"
+    "### 2. Root Cause\n\nQuota too small for the virt-launcher pod.\n\n"
+    "### 6. Verdict\n\n> **ACTIONABLE**\n"
+)
+
 
 def _tool_call(name: str) -> dict:
     return {
@@ -94,10 +104,7 @@ def test_accumulates_cost_across_tool_and_final_calls(monkeypatch):
         {
             "success": True,
             "usage": {"cost_estimate": 0.024},
-            "message": {
-                "role": "assistant",
-                "content": "### 6. Verdict\n\n> **ACTIONABLE**",
-            },
+            "message": {"role": "assistant", "content": _TERSE_REPORT},
         },
     ]
     monkeypatch.setattr(agent, "_call_llm_with_tools", lambda **kwargs: replies.pop(0))
@@ -124,7 +131,7 @@ def test_unpriced_calls_leave_cost_null_rather_than_zero(monkeypatch):
     monkeypatch.setattr(agent, "_dispatch_tool", lambda *args, **kwargs: "ok")
     monkeypatch.setattr(agent, "_call_llm_with_tools", lambda **kwargs: {
         "success": True,
-        "message": {"role": "assistant", "content": "done"},
+        "message": {"role": "assistant", "content": _TERSE_REPORT},
         "usage": {},
     })
 
@@ -148,7 +155,7 @@ def test_evidence_sufficiency_is_reported_on_the_normal_path(monkeypatch):
     monkeypatch.setattr(agent, "_dispatch_tool", lambda *args, **kwargs: "ok")
     monkeypatch.setattr(agent, "_call_llm_with_tools", lambda **kwargs: {
         "success": True,
-        "message": {"role": "assistant", "content": "done"},
+        "message": {"role": "assistant", "content": _TERSE_REPORT},
         "usage": {"cost_estimate": 0.001},
     })
 

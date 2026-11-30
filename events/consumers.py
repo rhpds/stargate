@@ -264,7 +264,15 @@ class InvestigationConsumer(EventConsumer):
     """
     name = "investigation"
 
-    _TRIGGER_TYPES = {"evaluation.failed", "evaluation.warned"}
+    # Every platform rubric defines `warn` as `optional_criteria_fail`, so a
+    # warned evaluation is by construction "no required criterion failed" —
+    # tri-state doctrine says there is no fault to diagnose. Triggering on it
+    # fed a permanent investigation loop: sandbox-sg8nt-troshka served an
+    # HTTP 426 on its console health route, an optional criterion, and was
+    # investigated 106 times in a month while passing 576 evaluations a day.
+    # Only `evaluation.failed` is a fault. `_scan_for_investigations` already
+    # selects on `outcome == "fail"`, so the two creation paths now agree.
+    _TRIGGER_TYPES = {"evaluation.failed"}
 
     def __init__(self):
         self._enabled = os.environ.get(
