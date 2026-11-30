@@ -617,3 +617,42 @@ What this does **not** do:
   in two places to mean one thing: `--clusters` is authoritative, where it used
   to be intersected with `STARGATE_CLUSTERS` and unknown names were dropped
   silently — which is the only reason a wrong list was survivable.
+
+## 2026-11-30 ~15:35 — the Postgres volume was 94% full and retention could not save it
+
+Friday's report flagged the volume at 85% (13 GB free) and predicted pruning
+would start around 29 Nov. It did start. By Monday morning the number had gone
+the wrong way — **74 GB used of 79 GB, 5.1 GB free, 94%** — because 90-day
+retention deletes the *old* end of the table, and the old end is small.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~15:35 | PVC `stargate-postgres-pvc` | `spec.resources.requests.storage` 80Gi → **300Gi** | The 90-day window is unaffordable at current volume. Only **107 runs were older than 90 days**, so the pruner had almost nothing to remove: it is deleting days from early September, when the platform did ~6,800 runs/day, while adding days at ~37,000/day. Measured growth over the weekend was ~2.5 GB/day (67 GB → 74 GB since Friday), i.e. ~2 days to full. Deleting run detail cannot dig out of that; the window and the volume were irreconcilable inside 80 Gi. | **None — a PVC cannot be shrunk.** Capacity growth is one-way. |
+
+The expansion was online and did not restart any pod: the PVC went
+`Resizing=True` → `FileSystemResizePending=True` → `capacity=300Gi`, and the
+mounted filesystem reports **296 G with 222 G free (25% used)**. The postgres
+pod has been up since 2026-07-17 and was not touched. This is not a release —
+no image, no digest, no rollout — but it is a production change on a Monday, so
+it belongs in this record.
+
+Projection at the measured 6.4 M evidence rows/day (231 GB evidence at 90 days,
+plus ~21 GB of other tables): **252 GB of 322 GB usable, 78%, reached in ~70
+days and flat afterwards.** That is why the retention window was left at 90
+days rather than cut to 45 — with the volume expanded there is no longer a
+reason to delete a month and a half of run detail. If the volume is ever
+returned to 80 Gi, the window has to come down with it.
+
+Two things worth knowing for the next time:
+
+- **Deleting rows does not lower `df`.** Postgres reuses freed pages inside the
+  table files, so retention buys runway without the usage figure falling. Do
+  not read a flat `df` as "retention isn't working".
+- **A large delete at 94% is itself dangerous.** WAL for a multi-GB delete has
+  to fit in the free space. Expand first, then prune — the opposite order risks
+  taking the database down with the thing meant to rescue it.
+
+Retention was working throughout: `Run detail older than 90d deleted: 70812
+rows`, and 14 deleting passes in six hours on the replica whose loop was alive.
+The `Database size 121.4% of 60GB budget (critical)` warning fired 14 times in
+the same window and reached nothing outside the pod — in-app only.
