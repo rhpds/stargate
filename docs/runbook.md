@@ -728,6 +728,9 @@ through the oauth proxy — the scraper is not a user. Metric names carry the
 - `stargate_mv_refresh_duration_seconds` — Last materialized-view refresh
 - `stargate_scanner_clusters_healthy` — Healthy clusters in the latest tier-1
   snapshot
+- `stargate_cluster_health{cluster}` — Per-cluster verdict from the same
+  snapshot: `2` healthy, `1` capacity warning, `0` critical or error. Use this
+  to tell pressure apart from failure; the aggregate above cannot.
 - `stargate_tier3_sweep_age_seconds{cluster}` — Age of the stalest **live**
   namespace's last tier-3 attempt (see `docs/cluster-fleet.md`)
 - `stargate_tier3_never_scanned{cluster}` — Live namespaces with no tier-3
@@ -769,7 +772,8 @@ The same template ships a `PrometheusRule` (`stargate-alerts`):
 | `StarGateApiDown` | `up{namespace="stargate"} == 0` | 5m | critical |
 | `StarGateTier3SweepStale` | `max by (cluster) (stargate_tier3_sweep_age_seconds) > 7200` | 30m | warning |
 | `StarGateTier3NeverScanned` | `max by (cluster) (stargate_tier3_never_scanned) > 5` | 1h | info |
-| `StarGateClustersUnhealthy` | `stargate_scanner_clusters_healthy < <len(scanner.clusters)>` | 15m | warning |
+| `StarGateClusterCritical` | `min by (cluster) (stargate_cluster_health) < 1` | 15m | critical |
+| `StarGateClusterMissing` | `count(count by (cluster) (stargate_cluster_health)) < <len(scanner.clusters)>` | 20m | warning |
 | `StarGateEvidenceWriteErrors` | `sum(rate(stargate_http_requests_total{path=~".*/evidence", status=~"5.."}[5m])) > 0.1` | 10m | warning |
 
 Two of these are deliberately `absent()`/inert-shaped:
@@ -783,15 +787,29 @@ Two of these are deliberately `absent()`/inert-shaped:
   the gauges exist, which they do not in any image built before the tier-3
   freshness work. They start working on deploy with no rule edit.
 
-The expected cluster count in `StarGateClustersUnhealthy` is rendered from
+The expected cluster count in `StarGateClusterMissing` is rendered from
 `scanner.clusters` — the same value that becomes `--clusters` — so adding a
 cluster does not silently move the threshold. The `7200` seconds in
 `StarGateTier3SweepStale` cannot be: Prometheus rules cannot read the pod's
 `STARGATE_TIER3_FRESHNESS_TARGET_SECONDS`. Keep `monitoring.tier3StaleSeconds`
 in step with it by hand.
 
-**Delivery is not configured.** The rules are evaluated by
-`prometheus-user-workload` and are visible in the cluster Alertmanager UI
+`StarGateClusterCritical` and `StarGateClusterMissing` replaced a single
+`StarGateClustersUnhealthy` rule (`stargate_scanner_clusters_healthy <
+<len(scanner.clusters)>`) on 2026-11-30. That rule was true in 64% of hourly
+samples over the preceding week, bottoming at one healthy cluster of five,
+because `scanner.healthy` means "no capacity pressure" — avg CPU above 70%, any
+hot node, or more than 50 VMs per node — and it was silent on a cluster that
+failed outright, since a failed tick carried no node or pod data and every
+threshold read zero. A permanently firing warning is indistinguishable from a
+broken one, so the two conditions are now separate alerts with separate
+severities: value `2` is healthy, `1` is capacity warning (fires nothing), `0`
+is critical or error.
+
+**Delivery is not configured.** The rules are evaluated by the user-workload
+**Thanos Ruler** (`openshift-user-workload-monitoring`,
+`thanos-ruler-user-workload-*` — not the `prometheus-user-workload` pod, which
+evaluates no alert rules) and are visible in the cluster Alertmanager UI
 (`openshift-monitoring`, `alertmanager-main-*`), but its receivers (`Default`,
 `Watchdog`, `Critical`) have no integration of any kind — no Slack, webhook,
 email or PagerDuty. An alert firing today changes nothing for anyone who is not
