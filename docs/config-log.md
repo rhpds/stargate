@@ -753,6 +753,60 @@ above, including the one that was firing, reached nobody. That is a platform
 routing decision, documented in `docs/runbook.md` and deliberately not changed
 here.
 
+## 2026-11-30 ~17:03 — a second Monday rollout, because two merged signals were inert without it
+
+`#205` and `#206` were merged at ~16:56 and changed what StarGate is able to
+say. Neither took effect on the running pods, and one of them — the per-cluster
+`stargate_cluster_health` gauge — is written only by a function that exists in
+the new image. Shipping the key without the lock, so to speak.
+
+**Why not Friday:** `#205` splits capacity pressure out of the failure verdict
+and emits a per-cluster verdict; the rules in `templates/monitoring.yaml` that
+consume it are meaningless while no series exists. `#206` stops counting
+truncated or non-answer investigations as `complete` and starts pricing per
+model — the audit it fixes covers the last seven days of production data and
+grows by ~27 rows a day. Both were approved out of band with the same
+instruction that produced the 15:42 rollout.
+
+Only the *pressure* half of that split works on the running pods. A failed
+tier-1 read was still graded `healthy` — the error is returned inside
+`nodes`, not where the writer looked — and the gone-cluster rule cannot fire at
+all, because a dead worker's last row is re-emitted into every new snapshot.
+That is `#208`, not this repin. What this rollout actually delivered, verified
+below, is the per-cluster gauge and the warn-versus-critical separation.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 17:00:23 → 17:02:21 | build `stargate-api-359` (118 s) | api `sha256:43d7f225…` | Clean `git archive e586b6a` (`#202`, `#204`, `#205`, `#206`) via `oc start-build --from-dir`. The merged tree was verified byte-identical to `f5e2387`, the head CI tested. | rebuild from `git archive e586b6a`; previous digest was api `e7399b96…` (build 358) |
+| 17:02:26 → 17:03:19 | build `stargate-scanner-53` (54 s) | scanner `sha256:37e1521d…` | Same archive, so the scanner carries `#205`'s `healthy`/`warning`/`critical` classification alongside the API's gauge. | rebuild from `git archive e586b6a`; previous digest was scanner `8b2b3860…` (build 52) |
+| 17:03:32 / 17:03:51 | `deploy/stargate-api` | api `e7399b96…` → `43d7f225…`, revision **563 → 564** | API first, as always: the new dashboard/repository code must be serving before the scanner starts sending it shapes it does not know. | `oc set image deploy/stargate-api -n stargate api=image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:e7399b9671c5304b2e2f3956a4851cc37211fc967f11ab2a3ff188b44491d5a1` |
+| 17:04:35 | `deploy/stargate-scheduler` | scanner `8b2b3860…` → `37e1521d…`, revision **64 → 65** | Only after the API reported healthy on the new image. | `oc set image deploy/stargate-scheduler -n stargate scheduler=image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:8b2b3860772cdec22397362ee8d9c4a0f284d083fa253553b7847b7ef870c03a` |
+
+Verified after the rollout, not inferred:
+
+- API 2/2, scheduler 1/1, **0 restarts**, revisions 564 and 65.
+- Container specs diffed against pre-rollout JSON: the only changed field on
+  either Deployment is `image`. API keeps 52 env entries on `api` and **0** on
+  `oauth-proxy` with its 9 args intact; the scheduler keeps 3 command, 14 args,
+  10 env. The 27 Nov credential strip survived again.
+- `:8090/metrics` now emits `stargate_scanner_clusters_healthy 3.0` and
+  per-cluster `stargate_cluster_health{cluster=…}` — ocpv03/06/09 at **2**
+  (healthy), ocpv07/08 at **1** (warning). Before this image the gauge had no
+  producer at all.
+
+One `Failed to persist cluster-health evaluation: timed out` appeared at
+17:04:52, in the minute the old and new scheduler pods overlapped and both
+scanned ocpv03. It is not new: the same warning string dates to `731cbda`, and
+`runs` holds failed `cluster-health` rows on 11-09 (22), 11-10 (21), 11-19 (12),
+11-25 (99), 11-26 (25), 11-27 (1). The row was closed `status='failed'` rather
+than left open — the close-on-failure path `#202` added — and it triggered no
+investigation.
+
+`values-infra01.yaml` was repinned to these two digests in the same change, so
+the chart keeps describing what is running. `STARGATE_INVESTIGATE_MAX_PER_DAY`
+still reads `"200"` here against `400` live; that drift is known and left alone
+rather than papered over in a digest bump.
+
 ## 2026-11-30 ~17:30 — two investigation knobs, one of which was never wired
 
 An audit of the investigation pipeline (`#206`) found four defects; two of them
@@ -790,3 +844,63 @@ var, and are worth knowing about before the next release is read:
   same 9% and `status='error'` to rise correspondingly. The error rate was
   always there; it was being counted as success.
 
+## 2026-11-30 ~18:39 — the gone-cluster signal, and the rule that had to be applied by hand
+
+`#208` merged at ~18:29 (`744e290`). It fixes the two blockers named in the
+17:03 entry: a failed tier-1 read is no longer graded `healthy`, and a cluster
+that stops scanning is now observable. Approved out of band with the
+instruction that produced the 15:42 and 17:03 rollouts.
+
+**Why not Friday:** the 17:03 release made the per-cluster gauge exist but left
+these two defects live, so the gauge could still say a dead cluster was
+healthy. That is the failure mode the whole signal exists to catch.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 18:36:00 → 18:37:50 | build `stargate-api-360` (110 s) | api `sha256:38ae29d1…` | Clean `git archive 744e290` via `oc start-build --from-dir`. The archive is taken at the merge commit, so the image provably matches what CI tested at `238d946`. | rebuild from `git archive 744e290`; previous digest was api `43d7f225…` (build 359) |
+| 18:37:56 → 18:38:50 | build `stargate-scanner-54` (54 s) | scanner `sha256:94a5eb10…` | Same archive. The writer side is the half that must stop stamping `scanned_at` from insert time. | rebuild from `git archive 744e290`; previous digest was scanner `37e1521d…` (build 53) |
+| 18:39:27 | `deploy/stargate-api` | api `43d7f225…` → `38ae29d1…`, revision **564 → 565** | API first, as always. | `oc set image deploy/stargate-api -n stargate api=image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:43d7f2254c27f525ddf69e639fa584ff4d011df206c5783525085caeace80191` |
+| 18:39:46 | `deploy/stargate-scheduler` | scanner `37e1521d…` → `94a5eb10…`, revision **65 → 66** | Only after the API reported healthy on the new image. | `oc set image deploy/stargate-scheduler -n stargate scheduler=image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:37e1521d97ee6ccf2a3fe34b062304ce243b8794ee3df694ebea27ee6f1b1eb1` |
+| 18:47 | `PrometheusRule/stargate-alerts`, `ns stargate` | Added `StarGateClusterScanStale` (`time() - stargate_cluster_last_scan_timestamp_seconds > 900`, `for: 5m`, critical) | **Not shipped by the image rollout.** `oc set image` does not apply rules; the CR in the cluster matched the chart exactly except for this one alert. Rendered from `744e290` and applied on its own. | delete the rule from the PrometheusRule; the CR otherwise matches `stargate-alerts` at revision `744e290` |
+
+Verified after the rollout, not inferred:
+
+- API 2/2, scheduler 1/1, **0 restarts**, revisions 565 and 66. Both `/health`
+  200 on both API replicas.
+- Container specs diffed against pre-rollout JSON: the only changed field on
+  either Deployment is `image`. API keeps 52 env entries on `api` and **0** on
+  `oauth-proxy` with its 9 args intact; the scheduler keeps 3 command, 14 args,
+  10 env.
+- No tracebacks in either pod since the rollout. The only `ERROR`-level lines
+  are the known GeoLux `429`s and a single `409 Conflict` on namespace
+  persistence; two `llm_gateway_degraded` bursts at 18:41 are the startup
+  health probe, and `/health` reports `llm: ok`.
+- `stargate_cluster_last_scan_timestamp_seconds` now carries **five distinct**
+  per-cluster stamps ~30 s apart (the stagger), each matching the async row in
+  `scan_snapshots` to the microsecond — ocpv03 `…294.462694`, ocpv06
+  `…324.648845`, ocpv07 `…057.131834`, ocpv08 `…083.793174`, ocpv09
+  `…114.487518`. Ages at the reading were 106–374 s, all under 900.
+- The rule is loaded in `thanos-ruler-user-workload-0` with `health: ok`,
+  `state: inactive`, and 0 alerts. The operator scopes the expression to
+  `namespace="stargate"`; the scraped series carry that label, so the selector
+  matches rather than silently returning empty.
+
+Two things worth knowing before this is read as fully done:
+
+- **The first five-cluster snapshot after the restart did not exist until
+  18:45:47.** Every snapshot written by build 53 has no per-cluster
+  `scanned_at` at all (all 5 entries null), so between 18:39 and 18:45 the
+  gauge fell back to `timestamp` and emitted five values written 170 µs apart
+  in one loop — the old, wrong behaviour. It switched to real per-cluster
+  stamps exactly when the first build-54 full write landed. Anything reading
+  snapshots older than that cutoff still sees write time, not scan time.
+- **A restart produces a partial snapshot.** `_run_history_writer` waits 60 s
+  then writes only workers that have completed a tick, so the 18:40:47 write
+  held 2 of 5 clusters. No false `StarGateClusterMissing` fired because
+  `_newest_complete_scan` picks the newest snapshot with the *widest* cluster
+  set, not simply the newest. That is load-bearing, not incidental.
+
+`#206` is still unexercised: the last investigation started
+`2026-11-30 14:38:16Z`, so there are no new rows to confirm non-NULL
+`cost_estimate` or `evidence_hash` against. It will show on the next
+investigation, not in this rollout.

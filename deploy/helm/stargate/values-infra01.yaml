@@ -3,14 +3,14 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. api and scanner below are the 2026-11-24 ~22:50 out-of-band release,
-# both built from a clean `git archive 3d3ef9f`; frontend and babylonWorker were
-# not rebuilt and are pinned to the digests already running.
-# api additionally carries the 2026-11-30 out-of-band rollout (#202), built
-# from a clean `git archive c12781d`; the scanner was not rebuilt.
+# rendered. api and scanner below are the 2026-11-30 ~18:39 out-of-band release,
+# both built from a clean `git archive 744e290` (the merge of #208); frontend and
+# babylonWorker were not rebuilt and are pinned to the digests already running.
+# The 2026-11-24 ~22:50 release (`3d3ef9f`), the 2026-11-30 15:42 API-only
+# rollout (`c12781d`) and the 17:03 release (`e586b6a`) are superseded.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:e7399b9671c5304b2e2f3956a4851cc37211fc967f11ab2a3ff188b44491d5a1
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:38ae29d1da333cb2aed46f058b1dc4a432c32d2f288d2faecec02f4ba3945e6d
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -35,7 +35,7 @@ api:
     STARGATE_GATE_TREND_DETECTION: "false"
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:8b2b3860772cdec22397362ee8d9c4a0f284d083fa253553b7847b7ef870c03a
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:94a5eb10f093690aa9b1ac27b95008085fc3141338159b8b04966e521183483b
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
