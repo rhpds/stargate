@@ -753,6 +753,53 @@ above, including the one that was firing, reached nobody. That is a platform
 routing decision, documented in `docs/runbook.md` and deliberately not changed
 here.
 
+## 2026-11-30 ~17:03 — a second Monday rollout, because two merged signals were inert without it
+
+`#205` and `#206` were merged at ~16:56 and changed what StarGate is able to
+say. Neither took effect on the running pods, and one of them — the per-cluster
+`stargate_cluster_health` gauge — is written only by a function that exists in
+the new image. Shipping the key without the lock, so to speak.
+
+**Why not Friday:** `#205` separates "this cluster is stressed" from "this
+cluster is gone" and emits a per-cluster verdict; the rules in
+`templates/monitoring.yaml` that consume it are meaningless while no series
+exists. `#206` stops counting truncated or non-answer investigations as
+`complete` and starts pricing per model — the audit it fixes covers the last
+seven days of production data and grows by ~27 rows a day. Both were approved
+out of band with the same instruction that produced the 15:42 rollout.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 17:00:23 → 17:02:21 | build `stargate-api-359` (118 s) | api `sha256:43d7f225…` | Clean `git archive e586b6a` (`#202`, `#204`, `#205`, `#206`) via `oc start-build --from-dir`. The merged tree was verified byte-identical to `f5e2387`, the head CI tested. | rebuild from `git archive e586b6a`; previous digest was api `e7399b96…` (build 358) |
+| 17:02:26 → 17:03:19 | build `stargate-scanner-53` (54 s) | scanner `sha256:37e1521d…` | Same archive, so the scanner carries `#205`'s `healthy`/`warning`/`critical` classification alongside the API's gauge. | rebuild from `git archive e586b6a`; previous digest was scanner `8b2b3860…` (build 52) |
+| 17:03:32 / 17:03:51 | `deploy/stargate-api` | api `e7399b96…` → `43d7f225…`, revision **563 → 564** | API first, as always: the new dashboard/repository code must be serving before the scanner starts sending it shapes it does not know. | `oc set image deploy/stargate-api -n stargate api=image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:e7399b9671c5304b2e2f3956a4851cc37211fc967f11ab2a3ff188b44491d5a1` |
+| 17:04:35 | `deploy/stargate-scheduler` | scanner `8b2b3860…` → `37e1521d…`, revision **64 → 65** | Only after the API reported healthy on the new image. | `oc set image deploy/stargate-scheduler -n stargate scheduler=image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:8b2b3860772cdec22397362ee8d9c4a0f284d083fa253553b7847b7ef870c03a` |
+
+Verified after the rollout, not inferred:
+
+- API 2/2, scheduler 1/1, **0 restarts**, revisions 564 and 65.
+- Container specs diffed against pre-rollout JSON: the only changed field on
+  either Deployment is `image`. API keeps 52 env entries on `api` and **0** on
+  `oauth-proxy` with its 9 args intact; the scheduler keeps 3 command, 14 args,
+  10 env. The 27 Nov credential strip survived again.
+- `:8090/metrics` now emits `stargate_scanner_clusters_healthy 3.0` and
+  per-cluster `stargate_cluster_health{cluster=…}` — ocpv03/06/09 at **2**
+  (healthy), ocpv07/08 at **1** (warning). Before this image the gauge had no
+  producer at all.
+
+One `Failed to persist cluster-health evaluation: timed out` appeared at
+17:04:52, in the minute the old and new scheduler pods overlapped and both
+scanned ocpv03. It is not new: the same warning string dates to `731cbda`, and
+`runs` holds failed `cluster-health` rows on 11-09 (22), 11-10 (21), 11-19 (12),
+11-25 (99), 11-26 (25), 11-27 (1). The row was closed `status='failed'` rather
+than left open — the close-on-failure path `#202` added — and it triggered no
+investigation.
+
+`values-infra01.yaml` was repinned to these two digests in the same change, so
+the chart keeps describing what is running. `STARGATE_INVESTIGATE_MAX_PER_DAY`
+still reads `"200"` here against `400` live; that drift is known and left alone
+rather than papered over in a digest bump.
+
 ## 2026-11-30 ~17:30 — two investigation knobs, one of which was never wired
 
 An audit of the investigation pipeline (`#206`) found four defects; two of them
@@ -789,4 +836,3 @@ var, and are worth knowing about before the next release is read:
   final analysis'`. Expect `status='complete'` counts to drop by roughly the
   same 9% and `status='error'` to rise correspondingly. The error rate was
   always there; it was being counted as success.
-
