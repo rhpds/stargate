@@ -1597,14 +1597,32 @@ def _publish_cluster_health(scans: list) -> None:
     a count-based rule see it go missing. An empty list clears everything: if
     the snapshot could not be read, no cluster's state is known.
     """
-    from api.metrics import cluster_health
+    from api.metrics import cluster_health, cluster_last_scan
+    from datetime import datetime, timezone
 
     verdicts = {"healthy": 2, "warning": 1}
     cluster_health.clear()
+    cluster_last_scan.clear()
     for s in scans:
         name = s.get("cluster")
-        if name:
-            cluster_health.labels(cluster=name).set(verdicts.get(s.get("status"), 0))
+        if not name:
+            continue
+        cluster_health.labels(cluster=name).set(verdicts.get(s.get("status"), 0))
+
+        # The snapshot's own scan time. `timestamp` is when the file was
+        # written and is only a fallback for snapshots from a scanner that
+        # predates `scanned_at`; the two diverge precisely when a cluster has
+        # stopped scanning and the writer keeps re-emitting its last result.
+        stamp = s.get("scanned_at") or s.get("timestamp")
+        if not stamp:
+            continue
+        try:
+            when = datetime.fromisoformat(str(stamp))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        cluster_last_scan.labels(cluster=name).set(when.timestamp())
 
 
 def _cleanup_scan_history(max_files: int = 500):

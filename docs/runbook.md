@@ -731,6 +731,11 @@ through the oauth proxy — the scraper is not a user. Metric names carry the
 - `stargate_cluster_health{cluster}` — Per-cluster verdict from the same
   snapshot: `2` healthy, `1` capacity warning, `0` critical or error. Use this
   to tell pressure apart from failure; the aggregate above cannot.
+- `stargate_cluster_last_scan_timestamp_seconds{cluster}` — Unix time of the
+  last completed tier-1 tick, taken from the snapshot's `scanned_at`. It is a
+  timestamp, not an age, so `time() - <metric>` keeps growing when publishing
+  stops. `StarGateClusterScanStale` is the only signal that sees a cluster
+  whose scan thread has died; its gauges keep the last values it saw.
 - `stargate_tier3_sweep_age_seconds{cluster}` — Age of the stalest **live**
   namespace's last tier-3 attempt (see `docs/cluster-fleet.md`)
 - `stargate_tier3_never_scanned{cluster}` — Live namespaces with no tier-3
@@ -774,6 +779,7 @@ The same template ships a `PrometheusRule` (`stargate-alerts`):
 | `StarGateTier3NeverScanned` | `max by (cluster) (stargate_tier3_never_scanned) > 5` | 1h | info |
 | `StarGateClusterCritical` | `min by (cluster) (stargate_cluster_health) < 1` | 15m | critical |
 | `StarGateClusterMissing` | `count(count by (cluster) (stargate_cluster_health)) < <len(scanner.clusters)>` | 20m | warning |
+| `StarGateClusterScanStale` | `time() - stargate_cluster_last_scan_timestamp_seconds > 900` | 5m | critical |
 | `StarGateEvidenceWriteErrors` | `sum(rate(stargate_http_requests_total{path=~".*/evidence", status=~"5.."}[5m])) > 0.1` | 10m | warning |
 
 Two of these are deliberately `absent()`/inert-shaped:
@@ -805,6 +811,24 @@ threshold read zero. A permanently firing warning is indistinguishable from a
 broken one, so the two conditions are now separate alerts with separate
 severities: value `2` is healthy, `1` is capacity warning (fires nothing), `0`
 is critical or error.
+
+`StarGateClusterScanStale` is what detects a cluster that has *stopped* being
+scanned, which `StarGateClusterMissing` cannot. The scan-history writer
+re-emits a dead worker's last result into every new snapshot, and those files
+sit on the volume the API reads, so the published cluster count never drops and
+the per-cluster gauges keep showing the last numbers the cluster saw. The one
+field that cannot be re-emitted is the scan's own timestamp: each snapshot row
+carries `scanned_at` (the last completed tick), the API republishes it as
+`stargate_cluster_last_scan_timestamp_seconds{cluster}`, and the rule subtracts
+it from `time()`. It is a timestamp and not a precomputed age on purpose — an
+age series only changes when someone publishes it, and the failure being caught
+is the publisher no longer running. `StarGateClusterMissing` still covers the
+other direction: a snapshot that simply covers fewer clusters, or none.
+
+The 900 s threshold is `monitoring.clusterStaleSeconds`, three tier-1
+intervals. It cannot be the interval itself: scan-history is written every 300 s
+from the last completed tick and the API caches the snapshot for 120 s, so a
+healthy cluster's published timestamp can legitimately be around 700 s old.
 
 **Delivery is not configured.** The rules are evaluated by the user-workload
 **Thanos Ruler** (`openshift-user-workload-monitoring`,

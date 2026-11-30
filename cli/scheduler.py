@@ -84,6 +84,9 @@ class WorkerThread:
         self.tier3_thread: Optional[threading.Thread] = None
         self.running = False
         self.last_result: Optional[Dict] = None
+        # Unix time of the last successful tick. This is what the snapshot
+        # carries as `scanned_at`, and what separates "quiet" from "gone".
+        self.last_tick_at: float = 0.0
         self.error_count = 0
         self.tick_count = 0
         self.tier3_count = 0
@@ -132,6 +135,7 @@ class WorkerThread:
                     # writer do not go blank.
                     self.last_result["namespaces"] = self.worker.last_tier3_result
                 self.tick_count += 1
+                self.last_tick_at = time.time()
                 self.error_count = 0
             except Exception as e:
                 self.error_count += 1
@@ -140,6 +144,10 @@ class WorkerThread:
                     "error": str(e),
                     "error_count": self.error_count,
                 }
+                # The attempt completed, so staleness keeps meaning "this loop
+                # stopped running" rather than "the last few attempts failed".
+                # A failing thread already shows up as an error verdict.
+                self.last_tick_at = time.time()
                 # Exponential backoff on errors: 30s, 60s, 120s, max 300s
                 backoff = min(30 * (2 ** (self.error_count - 1)), 300)
                 time.sleep(backoff)
@@ -264,6 +272,95 @@ def cluster_snapshot_status(
     if crashloops > 0:
         issues.append(f"{crashloops} showroom CrashLoopBackOff")
     return status, issues
+
+
+def scan_verdict(result: Dict) -> tuple:
+    """Grade one worker's last tick result as ``(status, issues)``.
+
+    One function decides this, so the scan-history files, the gauge published
+    from them and the dashboard cannot disagree about what a cluster is.
+
+    Two error shapes reach here and both mean "we could not scan":
+
+    - ``result["error"]`` — an exception escaped ``tick()`` (``WorkerThread._run``
+      stores that dict as ``last_result``).
+    - ``result["nodes"]["error"]`` — ``_tier1_nodes`` caught the failure and
+      returned it in place of the metrics.
+
+    Missing both, a failed read computes to zero CPU, zero hot nodes and zero
+    VMs per node, which ``cluster_snapshot_status`` grades ``healthy``. That
+    inversion is the whole reason this exists.
+    """
+    if not result:
+        return "error", ["no scan result"]
+
+    nodes = result.get("nodes") or {}
+    pods = result.get("pods") or {}
+    compute_nodes = nodes.get("compute_nodes", 1) or 1
+    total_vms = pods.get("total_vms", 0)
+
+    return cluster_snapshot_status(
+        avg_cpu=nodes.get("avg_cpu", 0),
+        hot_nodes=nodes.get("hot_nodes", 0),
+        vms_per_node=round(total_vms / compute_nodes, 1) if compute_nodes else 0,
+        crashloops=pods.get("crashloops", 0),
+        tick_error=result.get("error") or nodes.get("error"),
+    )
+
+
+def scan_row(wt) -> Dict:
+    """One cluster's row for a scan-history snapshot.
+
+    ``scanned_at`` is the time of the last completed tick, not the time this
+    file was written. They diverge exactly when a cluster stops scanning: the
+    writer keeps re-emitting the last result it has, so the write time says
+    "now" while the data is hours old. The age of ``scanned_at`` is the only
+    signal that still moves for a dead thread, and the snapshot is the only
+    thing the API has when the scheduler is gone entirely.
+    """
+    r = wt.last_result
+    nodes = r.get("nodes") or {}
+    pods = r.get("pods") or {}
+
+    compute_nodes = nodes.get("compute_nodes", 1) or 1
+    total_vms = pods.get("total_vms", 0)
+    sandbox_active = pods.get("sandbox_active", 0)
+    sandbox_failing = pods.get("sandbox_failing", 0)
+    avg_cpu = nodes.get("avg_cpu", 0)
+    vms_per_node = round(total_vms / compute_nodes, 1) if compute_nodes else 0
+
+    status, issues = scan_verdict(r)
+
+    health_rate = 0
+    if sandbox_active > 0:
+        health_rate = round((sandbox_active - sandbox_failing) / sandbox_active * 100, 1)
+
+    scanned_at = r.get("timestamp")
+    if wt.last_tick_at:
+        scanned_at = datetime.fromtimestamp(wt.last_tick_at, tz=timezone.utc).isoformat()
+
+    return {
+        "cluster": wt.worker.state.name,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "scanned_at": scanned_at,
+        "nodes": nodes.get("total_nodes", 0),
+        "compute_nodes": compute_nodes,
+        "avg_cpu_pct": avg_cpu,
+        "hot_nodes": nodes.get("hot_nodes", 0),
+        "sandbox_active": sandbox_active,
+        "sandbox_failing": sandbox_failing,
+        "sandbox_crashloop": pods.get("crashloops", 0),
+        "total_vms": total_vms,
+        "ocp4_cluster_labs": pods.get("ocp4_labs", 0),
+        "vms_per_node": vms_per_node,
+        "health_rate": health_rate,
+        "dns_warnings": 0,
+        "status": status,
+        "issues": issues,
+        "new_failures": pods.get("new_failures", [])[:10],
+        "recovered": pods.get("recovered", [])[:10],
+        "all_sandbox_namespaces": list(getattr(wt.worker.state, "all_sandbox_namespaces", [])),
+    }
 
 
 def cadence_warning(
@@ -410,52 +507,7 @@ class Scheduler:
             for wt in self.workers:
                 if wt.tick_count == 0 or not wt.last_result:
                     continue
-                r = wt.last_result
-                nodes = r.get("nodes", {})
-                pods = r.get("pods", {})
-
-                compute_nodes = nodes.get("compute_nodes", 1) or 1
-                total_vms = pods.get("total_vms", 0)
-                sandbox_active = pods.get("sandbox_active", 0)
-                sandbox_failing = pods.get("sandbox_failing", 0)
-                crashloops = pods.get("crashloops", 0)
-                avg_cpu = nodes.get("avg_cpu", 0)
-                hot_nodes = nodes.get("hot_nodes", 0)
-                vms_per_node = round(total_vms / compute_nodes, 1) if compute_nodes else 0
-
-                status, issues = cluster_snapshot_status(
-                    avg_cpu=avg_cpu,
-                    hot_nodes=hot_nodes,
-                    vms_per_node=vms_per_node,
-                    crashloops=crashloops,
-                    tick_error=r.get("error"),
-                )
-
-                health_rate = 0
-                if sandbox_active > 0:
-                    health_rate = round((sandbox_active - sandbox_failing) / sandbox_active * 100, 1)
-
-                scan_data.append({
-                    "cluster": wt.worker.state.name,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "nodes": nodes.get("total_nodes", 0),
-                    "compute_nodes": compute_nodes,
-                    "avg_cpu_pct": avg_cpu,
-                    "hot_nodes": hot_nodes,
-                    "sandbox_active": sandbox_active,
-                    "sandbox_failing": sandbox_failing,
-                    "sandbox_crashloop": crashloops,
-                    "total_vms": total_vms,
-                    "ocp4_cluster_labs": pods.get("ocp4_labs", 0),
-                    "vms_per_node": vms_per_node,
-                    "health_rate": health_rate,
-                    "dns_warnings": 0,
-                    "status": status,
-                    "issues": issues,
-                    "new_failures": pods.get("new_failures", [])[:10],
-                    "recovered": pods.get("recovered", [])[:10],
-                    "all_sandbox_namespaces": list(getattr(wt.worker.state, 'all_sandbox_namespaces', [])),
-                })
+                scan_data.append(scan_row(wt))
 
             if scan_data:
                 ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -501,6 +553,7 @@ class Scheduler:
                 status["avg_cpu"] = nodes.get("avg_cpu", 0)
                 status["hot_nodes"] = nodes.get("hot_nodes", 0)
                 status["node_status"] = nodes.get("status", "unknown")
+                status["verdict"], status["issues"] = scan_verdict(wt.last_result)
                 status["vms"] = pods.get("total_vms", 0)
                 status["vms_per_node"] = pods.get("vms_per_node", 0)
                 status["crashloops"] = pods.get("crashloops", 0)
@@ -522,14 +575,19 @@ class Scheduler:
         ]
 
         for s in self.status():
-            if s.get("errors", 0) > 0:
-                status_str = "ERROR"
-            elif not s.get("running"):
+            # The verdict, not the node-load status. A failed read has no node
+            # status to report and used to render as an idle green cluster.
+            if not s.get("running"):
                 status_str = "STOPPED"
             else:
-                status_str = s.get("node_status", "?")
+                status_str = s.get("verdict") or "pending"
 
-            icon = "🔴" if status_str == "critical" else "🟡" if status_str in ("warning", "ERROR") else "🟢" if status_str == "healthy" else "⚪"
+            icon = (
+                "🔴" if status_str in ("critical", "error")
+                else "🟡" if status_str == "warning"
+                else "🟢" if status_str == "healthy"
+                else "⚪"
+            )
 
             ns_str = f"{s.get('ns_scanned', 0)}/{s.get('ns_total', 0)}"
 

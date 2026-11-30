@@ -59,45 +59,15 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
 
     scans = []
     if _shared._scheduler and any(wt.tick_count > 0 for wt in _shared._scheduler.workers):
+        # One row builder for every surface: this block used to re-derive the
+        # status from node load and its own thresholds, so the overview could
+        # call a cluster with a failed read "healthy" while the gauge said 0.
+        from cli.scheduler import scan_row
+
         for wt in _shared._scheduler.workers:
             if wt.tick_count == 0 or not wt.last_result:
                 continue
-            r = wt.last_result
-            n = r.get("nodes", {})
-            p = r.get("pods", {})
-            compute_nodes = n.get("compute_nodes", 1) or 1
-            total_vms = p.get("total_vms", 0)
-            sandbox_active = p.get("sandbox_active", 0)
-            sandbox_failing = p.get("sandbox_failing", 0)
-            crashloops = p.get("crashloops", 0)
-            vms_per_node = round(total_vms / compute_nodes, 1) if compute_nodes else 0
-            health_rate = round((sandbox_active - sandbox_failing) / max(sandbox_active, 1) * 100, 1) if sandbox_active > 0 else 0
-
-            status = n.get("status", "healthy")
-            issues = []
-            hot = n.get("hot_nodes", 0)
-            avg_cpu = n.get("avg_cpu", 0)
-            if hot > 0:
-                issues.append(f"{hot} nodes >80% CPU")
-            if vms_per_node > 30:
-                issues.append(f"{vms_per_node} VMs/node (threshold: 30)")
-            if crashloops > 0:
-                issues.append(f"{crashloops} showroom CrashLoopBackOff")
-
-            scans.append({
-                "cluster": wt.worker.state.name,
-                "avg_cpu_pct": avg_cpu,
-                "hot_nodes": hot,
-                "sandbox_active": sandbox_active,
-                "sandbox_failing": sandbox_failing,
-                "sandbox_crashloop": crashloops,
-                "total_vms": total_vms,
-                "vms_per_node": vms_per_node,
-                "health_rate": health_rate,
-                "status": status,
-                "dns_warnings": 0,
-                "issues": issues,
-            })
+            scans.append(scan_row(wt))
     scan_file_data = _load_latest_scan()
     if not scans:
         scans = scan_file_data
@@ -110,6 +80,7 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
     healthy_clusters = sum(1 for s in scans if s.get("status") == "healthy")
     warning_clusters = sum(1 for s in scans if s.get("status") == "warning")
     critical_clusters = sum(1 for s in scans if s.get("status") == "critical")
+    error_clusters = sum(1 for s in scans if s.get("status") not in ("healthy", "warning", "critical"))
 
     pools_data = babylon.get("pools", {})
     total_pools = pools_data.get("total_pools", 0)
@@ -152,6 +123,7 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
             "healthy": healthy_clusters,
             "warning": warning_clusters,
             "critical": critical_clusters,
+            "error": error_clusters,
             "scans": [
                 {
                     "cluster": s.get("cluster"),

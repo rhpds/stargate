@@ -269,46 +269,15 @@ def _load_latest_scan_inner() -> List[Dict]:
 
     # Priority 1: live scheduler data
     if _scheduler and hasattr(_scheduler, 'workers'):
+        # Same row builder the history writer uses. This block used to grade a
+        # cluster from node load alone, which is why a failed tier-1 read (zeros
+        # everywhere) came out "healthy" here even after the writer was fixed.
+        from cli.scheduler import scan_row
+
         for wt in _scheduler.workers:
             if wt.tick_count == 0 or not wt.last_result:
                 continue
-            r = wt.last_result
-            nodes = r.get("nodes", {})
-            # Pod data may not be in last_result if it was a Tier 1-only tick.
-            # Check last_result first, then fall back to the most recent tier 2 result.
-            pods = r.get("pods", {})
-            if not pods.get("total_vms") and hasattr(wt, '_last_pod_result') and wt._last_pod_result:
-                pods = wt._last_pod_result
-            compute_nodes = nodes.get("compute_nodes", 1) or 1
-            total_vms = pods.get("total_vms", 0)
-            sandbox_active = pods.get("sandbox_active", 0)
-            sandbox_failing = pods.get("sandbox_failing", 0)
-            crashloops = pods.get("crashloops", 0)
-            avg_cpu = nodes.get("avg_cpu", 0)
-            hot_nodes = nodes.get("hot_nodes", 0)
-            vms_per_node = round(total_vms / compute_nodes, 1) if compute_nodes else 0
-            health_rate = round((sandbox_active - sandbox_failing) / max(sandbox_active, 1) * 100, 1) if sandbox_active > 0 else 0
-            status = "critical" if avg_cpu and avg_cpu > 80 else "warning" if (avg_cpu and avg_cpu > 70) or hot_nodes > 0 else "healthy"
-            data.append({
-                "cluster": wt.worker.state.name,
-                "timestamp": r.get("timestamp", ""),
-                "nodes": nodes.get("total_nodes", 0),
-                "compute_nodes": compute_nodes,
-                "avg_cpu_pct": avg_cpu,
-                "hot_nodes": hot_nodes,
-                "sandbox_active": sandbox_active,
-                "sandbox_failing": sandbox_failing,
-                "sandbox_crashloop": crashloops,
-                "total_vms": total_vms,
-                "ocp4_cluster_labs": pods.get("ocp4_labs", 0),
-                "vms_per_node": vms_per_node,
-                "health_rate": health_rate,
-                "status": status,
-                "issues": [],
-                "new_failures": pods.get("new_failures", [])[:10],
-                "recovered": pods.get("recovered", [])[:10],
-                "all_sandbox_namespaces": list(getattr(wt.worker.state, 'all_sandbox_namespaces', [])),
-            })
+            data.append(scan_row(wt))
 
     # Priority 2: scan-history files
     if not data:

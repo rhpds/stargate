@@ -81,6 +81,7 @@ def admin_scheduler_stop():
 def admin_scheduler_status():
     """Get scheduler worker status."""
     import api.routers._shared as _shared
+    from cli.scheduler import scan_verdict
 
     if _shared._scheduler is None:
         scan_dir = Path(__file__).parent.parent.parent.parent / "scan-history"
@@ -158,6 +159,14 @@ def admin_scheduler_status():
             w["avg_cpu"] = nodes.get("avg_cpu", 0)
             w["hot_nodes"] = nodes.get("hot_nodes", 0)
             w["node_status"] = nodes.get("status", "unknown")
+            # `node_status` is load only; it says "healthy" for a failed read,
+            # whose zeroes look like an idle cluster. The verdict is the thing
+            # the gauge and the alerts agree on.
+            w["verdict"], w["issues"] = scan_verdict(r)
+            w["last_tick_at"] = (
+                datetime.fromtimestamp(wt.last_tick_at, tz=timezone.utc).isoformat()
+                if wt.last_tick_at else None
+            )
             w["total_vms"] = pods.get("total_vms", 0)
             w["vms_per_node"] = pods.get("vms_per_node", 0)
             w["crashloops"] = pods.get("crashloops", 0)
@@ -223,9 +232,10 @@ def admin_scheduler_status():
         r = wt.last_result
         nodes = r.get("nodes", {})
         pods = r.get("pods", {})
+        verdict = scan_verdict(r)
         latest_scans[cname] = {
             "scan_time": datetime.now(timezone.utc).isoformat(),
-            "status": nodes.get("status", "unknown"),
+            "status": verdict[0],
             "avg_cpu_pct": nodes.get("avg_cpu"),
             "total_vms": pods.get("total_vms", 0),
             "vms_per_node": pods.get("vms_per_node", 0),
@@ -234,7 +244,7 @@ def admin_scheduler_status():
             "sandbox_failing": pods.get("sandbox_failing", 0),
             "sandbox_crashloop": pods.get("crashloops", 0),
             "hot_nodes": nodes.get("hot_nodes", 0),
-            "issues": nodes.get("issues", []),
+            "issues": verdict[1],
             "source": "live",
         }
 

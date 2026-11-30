@@ -73,6 +73,18 @@ cluster_health = Gauge(
     ["cluster"],
 )
 
+#: Unix time of the last completed tier-1 tick, per cluster, republished from
+#: the snapshot's own `scanned_at`. Deliberately a timestamp and not an age
+#: computed here: an age only moves when the publisher runs, and the case this
+#: exists to catch is the publisher no longer running. Prometheus evaluates
+#: `time() - stargate_cluster_last_scan_timestamp_seconds`, which keeps
+#: advancing whether or not a new snapshot arrives.
+cluster_last_scan = Gauge(
+    "stargate_cluster_last_scan_timestamp_seconds",
+    "Unix timestamp of the last completed tier-1 scan, per cluster",
+    ["cluster"],
+)
+
 # Tier-3 freshness is per namespace, not per tick: the cluster-scan snapshot
 # that drives `scanner_clusters_healthy` is refreshed every five minutes and
 # stays fresh while tier 3 is wedged. See api/tier3_freshness.py for how these

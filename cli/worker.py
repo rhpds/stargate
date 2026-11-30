@@ -263,9 +263,20 @@ class ClusterWorker:
             result["nodes"] = t1
             result["tiers_run"].append(1)
             self.state.last_node_scan = now
-            self._tier1_storage_catalog()
-            self.persist_cluster_health()
-            self.persist_storage_catalog_health()
+            if t1.get("error"):
+                # `_tier1_nodes` reports a failed read by returning its own
+                # error dict, so a tick that could not reach the cluster still
+                # completed normally. Hoist it to the top level, where
+                # `scan_verdict` and the history writer look, or the failure is
+                # graded from zeros and the cluster reads as healthy.
+                result["error"] = str(t1["error"])
+            else:
+                # Both evaluations are derived from the node data that just
+                # failed to arrive. Persisting them would re-post the previous
+                # tick's numbers as this tick's evidence.
+                self._tier1_storage_catalog()
+                self.persist_cluster_health()
+                self.persist_storage_catalog_health()
 
         # Tier 2: Pod delta
         if now - self.state.last_pod_scan >= self.TIER2_INTERVAL:
@@ -294,6 +305,19 @@ class ClusterWorker:
                 ["oc", "adm", "top", "nodes", "--no-headers"],
                 capture_output=True, text=True, timeout=15, env=self._env,
             )
+            # A non-zero exit with empty stdout used to fall straight through
+            # the parse loop below: no nodes, zero load, status "healthy". An
+            # unreachable cluster and an idle one were the same result. The
+            # exit code is the only thing that distinguishes them, because
+            # `oc` writes its error to stderr and leaves stdout empty.
+            if r.returncode != 0:
+                detail = (r.stderr or r.stdout or "").strip().splitlines()
+                return {
+                    "error": (
+                        f"oc adm top nodes exited {r.returncode}: "
+                        f"{detail[0] if detail else 'no output'}"
+                    )
+                }
             nodes = []
             compute_count = 0
             total_cpu = 0
@@ -316,6 +340,12 @@ class ClusterWorker:
                     total_cpu += cpu_pct
                     if cpu_pct > 80:
                         hot += 1
+
+            if not nodes:
+                # Exit 0 and no rows is still no data. A cluster with zero
+                # nodes is not a thing this platform runs, so grade it as a
+                # failed read rather than as an idle one.
+                return {"error": "oc adm top nodes returned no nodes"}
 
             avg_cpu = round(total_cpu / compute_count, 1) if compute_count else 0
 

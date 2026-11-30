@@ -151,23 +151,50 @@ spec:
               warnings (the value 1) do not fire this. Check /health, whose
               per-cluster components name the cluster and the reason.
 
-        # A cluster that stops reporting drops its series entirely, so no
-        # label-based rule can see it. Compare the number of clusters that
-        # reported against the fleet list that becomes --clusters. The expected
-        # count is rendered from scanner.clusters so it cannot drift from the
-        # fleet it describes.
+        # A cluster that stops reporting cannot be seen by any label-based
+        # rule, because the series it would have published is absent. This rule
+        # covers the case where the snapshot itself yields fewer clusters than
+        # the fleet: the API could not read one, or read none at all. A cluster
+        # whose individual scan thread died is *not* this — its last row is
+        # re-emitted into every new snapshot, so the count stays at the fleet
+        # size. See StarGateClusterScanStale.
         - alert: StarGateClusterMissing
           expr: count(count by (cluster) (stargate_cluster_health)) < {{ .Values.scanner.clusters | splitList "," | len }}
           for: 20m
           labels:
             severity: warning
           annotations:
-            summary: A cluster has stopped reporting to the scanner
+            summary: A cluster is missing from the scan snapshot
             description: >-
               Fewer clusters are publishing stargate_cluster_health than are in
-              scanner.clusters. A cluster whose scan thread died, or whose tick
-              never completed, stops reporting rather than reporting unhealthy.
-              Check the scheduler log for that cluster.
+              scanner.clusters. This means the newest usable snapshot covers
+              fewer clusters — a read failure, or an empty snapshot. A cluster
+              whose worker thread died is caught by StarGateClusterScanStale
+              instead, because its stale row keeps the count at the fleet size.
+
+        # The "gone" signal. The scan-history writer re-emits a dead worker's
+        # last result every five minutes, and those files live on the shared
+        # volume the API reads, so both the gauge and the snapshot keep looking
+        # current after a cluster stops scanning. The one thing that cannot be
+        # re-emitted is the scan's own timestamp, so age is what still moves.
+        # A timestamp series rather than a precomputed age, because an age only
+        # changes when someone publishes it.
+        - alert: StarGateClusterScanStale
+          expr: >-
+            time() - stargate_cluster_last_scan_timestamp_seconds
+            > {{ .Values.monitoring.clusterStaleSeconds | default 900 }}
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: A cluster has stopped scanning
+            description: >-
+              The last completed tier-1 scan for this cluster is older than
+              {{ .Values.monitoring.clusterStaleSeconds | default 900 }} seconds,
+              three tier-1 intervals. Its worker thread has exited or stopped
+              completing ticks, or the scheduler is no longer writing
+              snapshots at all. Every other gauge for the cluster still shows
+              the last numbers it saw, so it will look healthy here.
 
         # A sustained 5xx rate on the evidence endpoint. Evidence writes are the
         # bulk of the write path (one POST per object per stage), and the
