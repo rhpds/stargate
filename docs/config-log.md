@@ -760,13 +760,20 @@ say. Neither took effect on the running pods, and one of them — the per-cluste
 `stargate_cluster_health` gauge — is written only by a function that exists in
 the new image. Shipping the key without the lock, so to speak.
 
-**Why not Friday:** `#205` separates "this cluster is stressed" from "this
-cluster is gone" and emits a per-cluster verdict; the rules in
-`templates/monitoring.yaml` that consume it are meaningless while no series
-exists. `#206` stops counting truncated or non-answer investigations as
-`complete` and starts pricing per model — the audit it fixes covers the last
-seven days of production data and grows by ~27 rows a day. Both were approved
-out of band with the same instruction that produced the 15:42 rollout.
+**Why not Friday:** `#205` splits capacity pressure out of the failure verdict
+and emits a per-cluster verdict; the rules in `templates/monitoring.yaml` that
+consume it are meaningless while no series exists. `#206` stops counting
+truncated or non-answer investigations as `complete` and starts pricing per
+model — the audit it fixes covers the last seven days of production data and
+grows by ~27 rows a day. Both were approved out of band with the same
+instruction that produced the 15:42 rollout.
+
+Only the *pressure* half of that split works on the running pods. A failed
+tier-1 read was still graded `healthy` — the error is returned inside
+`nodes`, not where the writer looked — and the gone-cluster rule cannot fire at
+all, because a dead worker's last row is re-emitted into every new snapshot.
+That is `#208`, not this repin. What this rollout actually delivered, verified
+below, is the per-cluster gauge and the warn-versus-critical separation.
 
 | When (UTC) | Where | Change | Why | Revert |
 |---|---|---|---|---|
