@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request as urllib_req
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,65 @@ SSL_VERIFY = os.environ.get("STARGATE_SSL_VERIFY", "true").lower() != "false"
 
 COST_PER_1K_PROMPT = float(os.environ.get("STARGATE_LLM_COST_PROMPT", "0.003"))
 COST_PER_1K_COMPLETION = float(os.environ.get("STARGATE_LLM_COST_COMPLETION", "0.006"))
+
+_MODEL_PRICES_ENV = "STARGATE_LLM_PRICES"
+
+
+def _parse_model_prices(raw: str) -> Dict[str, Tuple[float, float]]:
+    """Parse the per-model price table from STARGATE_LLM_PRICES.
+
+    Format: a JSON object mapping a model name (or a name prefix, so a dated
+    deployment id like `claude-sonnet-4-6@2026-01-01` matches its family) to
+    `[prompt, completion]` in USD per 1,000 tokens. An empty or malformed value
+    yields `{}`, so every model falls back to the flat
+    STARGATE_LLM_COST_PROMPT/COMPLETION rate — the behaviour before the table
+    existed. Bad input is logged, never raised: pricing must not be able to
+    take the LLM path down.
+    """
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Ignoring malformed %s: not JSON", _MODEL_PRICES_ENV)
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("Ignoring malformed %s: expected an object", _MODEL_PRICES_ENV)
+        return {}
+    prices: Dict[str, Tuple[float, float]] = {}
+    for name, value in parsed.items():
+        try:
+            prompt_rate, completion_rate = value
+            prices[str(name).lower()] = (float(prompt_rate), float(completion_rate))
+        except (TypeError, ValueError):
+            logger.warning("Ignoring malformed price for %r in %s", name, _MODEL_PRICES_ENV)
+    return prices
+
+
+def model_price(model: str) -> Tuple[float, float]:
+    """(prompt, completion) USD per 1,000 tokens for `model`.
+
+    Longest prefix wins, so `claude-sonnet-4-6@20260101` takes the
+    `claude-sonnet-4-6` entry over a broader `claude` one. With no table
+    configured every model prices at the flat default — one rate for all
+    models, which is what the code did before the table existed.
+    """
+    prices = _parse_model_prices(os.environ.get(_MODEL_PRICES_ENV, ""))
+    if model:
+        target = model.lower()
+        matches = [(k, v) for k, v in prices.items() if target.startswith(k)]
+        if matches:
+            return max(matches, key=lambda kv: len(kv[0]))[1]
+    return (COST_PER_1K_PROMPT, COST_PER_1K_COMPLETION)
+
+
+def estimate_cost(model: str, prompt_tokens, completion_tokens) -> Optional[float]:
+    """USD estimate for one call, or None when the provider reported no usage."""
+    if prompt_tokens is None or completion_tokens is None:
+        return None
+    prompt_rate, completion_rate = model_price(model)
+    return (prompt_tokens / 1000) * prompt_rate + (completion_tokens / 1000) * completion_rate
+
 
 _circuit = CircuitBreaker(failure_threshold=5, cooldown_seconds=60, name="llm")
 
@@ -241,12 +300,7 @@ def call_llm(
     if completion_tokens:
         llm_tokens_total.labels(endpoint=endpoint, type="completion").inc(completion_tokens)
 
-    cost_estimate = None
-    if prompt_tokens is not None and completion_tokens is not None:
-        cost_estimate = (
-            (prompt_tokens / 1000) * COST_PER_1K_PROMPT
-            + (completion_tokens / 1000) * COST_PER_1K_COMPLETION
-        )
+    cost_estimate = estimate_cost(use_model, prompt_tokens, completion_tokens)
 
     metric_id = None
     if db:

@@ -497,6 +497,7 @@ def dashboard_investigate_start(request: Request, req: dict, db: Session = Depen
                 },
                 fallback=result.get("fallback", False),
                 error=result.get("error"),
+                evidence_hash=result.get("evidence_hash"),
             )
             _save_investigation(job_id, {
                 "status": "complete",
