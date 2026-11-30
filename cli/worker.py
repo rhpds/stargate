@@ -52,18 +52,23 @@ def _pick_showroom_host(stdout: str) -> str:
 
 
 VM_STAGES = "namespace-ready,storage-clone-ready,vm-runtime-ready"
+# Nested-cluster labs run their own control plane inside KubeVirt. The outer
+# namespace can be perfectly healthy while that API is down, so these demo
+# types get one more stage: an unauthenticated /readyz probe of the nested
+# control-plane Service. It stays indeterminate when no such Service exists.
+VM_CLUSTER_STAGES = VM_STAGES + ",nested-cluster-api-ready"
 CONTAINER_VM_STAGES = "namespace-ready,deployment-ready,route-ready,storage-clone-ready,vm-runtime-ready,showroom-healthy"
 CONTAINER_STAGES = "namespace-ready,deployment-ready,route-ready,showroom-healthy"
 
 TENANT_STAGES = "namespace-ready,deployment-ready,route-ready,showroom-healthy"
 
 KNOWN_DEMO_TYPES: Dict[str, tuple] = {
-    "ocp4-cluster": ("ocp4-cluster", VM_STAGES),
+    "ocp4-cluster": ("ocp4-cluster", VM_CLUSTER_STAGES),
     "zt-ansiblebu": ("zt-ansible", CONTAINER_VM_STAGES),
     "zt-rhelbu": ("zt-rhel", CONTAINER_VM_STAGES),
     "zt-hpbu": ("zt-hp", CONTAINER_VM_STAGES),
     "agd-v2": ("agd-v2", CONTAINER_STAGES),
-    "openshift-cnv": ("openshift-cnv", VM_STAGES),
+    "openshift-cnv": ("openshift-cnv", VM_CLUSTER_STAGES),
     "ai-quickstarts": ("ai-quickstarts", CONTAINER_STAGES),
     "ai-qs": ("ai-quickstarts", CONTAINER_STAGES),
     "empty-config": ("empty-config", CONTAINER_STAGES),

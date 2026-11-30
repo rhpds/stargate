@@ -309,6 +309,55 @@ def _route_probe_enabled() -> bool:
     return os.environ.get("STARGATE_ROUTE_PROBE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _nested_api_probe_enabled() -> bool:
+    from collectors.openshift.probe_nested_api import nested_api_probe_enabled
+
+    return nested_api_probe_enabled()
+
+
+def _with_nested_api_probe(
+    collected: List[CollectedEvidence],
+    stages: List[str],
+    quiet: bool,
+) -> List[CollectedEvidence]:
+    """Attach a nested control-plane API probe for this namespace.
+
+    The stage only runs when it was requested and ``STARGATE_NESTED_API_PROBE``
+    is set. Like the route probe, this is opt-in: it issues a real HTTP request,
+    and collection has historically been read-only topology. Without it,
+    ``nested_api_ready`` stays unobserved and the stage resolves indeterminate.
+
+    Namespaces with no LoadBalancer Service on 6443 are skipped. There is no
+    nested cluster to probe, and that is not a readiness failure — the stage
+    therefore stays indeterminate rather than failing a non-nested lab.
+    """
+    if "nested-cluster-api-ready" not in stages:
+        return collected
+    if not _nested_api_probe_enabled():
+        return collected
+
+    from collectors.openshift.probe_nested_api import (
+        nested_api_probe_timeout,
+        probe_nested_api,
+        select_control_plane_service,
+    )
+
+    service = select_control_plane_service(collected)
+    if service is None:
+        return collected
+
+    probe = probe_nested_api(service, timeout=nested_api_probe_timeout())
+    if not quiet:
+        status = probe.observed.get("nested_api_status")
+        detail = (
+            f"HTTP {status}"
+            if status is not None
+            else (probe.observed.get("nested_api_error") or "no answer")
+        )
+        print(f"  [probe] {probe.observed.get('nested_api_url')}: {detail}")
+    return collected + [probe]
+
+
 def _with_route_probes(collected: List[CollectedEvidence], quiet: bool) -> List[CollectedEvidence]:
     """Attach HTTP probe evidence for this namespace's Route.
 
@@ -370,10 +419,11 @@ def _cmd_collect_dir(args) -> int:
         for ev in collected:
             print(f"  {ev.resource_kind}: {ev.resource_name}")
 
-    collected = _with_route_probes(collected, quiet=is_json)
-
     rubrics = _load_all_rubrics()
     stages = args.stages.split(",") if args.stages else list(rubrics.keys())
+
+    collected = _with_route_probes(collected, quiet=is_json)
+    collected = _with_nested_api_probe(collected, stages, quiet=is_json)
 
     if not is_json:
         print(f"\nEvaluating {len(stages)} stages...")
