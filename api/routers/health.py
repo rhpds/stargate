@@ -15,6 +15,11 @@ from api.routers._shared import _load_latest_scan
 
 router = APIRouter()
 
+#: The refresh loop republishes Tier-3 freshness every 60s. Past this age the
+#: cached payload no longer describes the cluster, so report it as stale
+#: rather than repeating an old "ok".
+TIER3_MEASUREMENT_STALE_SECONDS = 900
+
 
 @router.get("/metrics")
 def metrics():
@@ -106,15 +111,33 @@ def health(db: Session = Depends(get_db)):
                 if c.get("sweep_age_seconds") is None
                 or c["sweep_age_seconds"] > target
             ]
+            # The payload is a cache, so its freshness is only as good as the
+            # loop that fills it. A dead loop leaves this answering with the
+            # last reading forever; Nov 30 2026 one replica served a
+            # three-day-old snapshot as "ok". Age the measurement out.
+            measured_age = None
+            computed_at = tier3.get("computed_at")
+            if computed_at:
+                try:
+                    measured_age = (
+                        datetime.now(timezone.utc) - datetime.fromisoformat(computed_at)
+                    ).total_seconds()
+                except Exception:
+                    measured_age = None
             components["tier3"] = "stale" if stale else "ok"
+            if measured_age is not None and measured_age > TIER3_MEASUREMENT_STALE_SECONDS:
+                components["tier3"] = "stale"
             components["tier3_detail"] = {
                 "target_seconds": target,
-                "computed_at": tier3.get("computed_at"),
+                "computed_at": computed_at,
+                "measurement_age_seconds": (
+                    round(measured_age) if measured_age is not None else None
+                ),
                 "stale_clusters": stale,
                 "clusters": clusters,
             }
     except Exception as e:
-        logger.debug("Tier-3 freshness status unavailable: %s", e)
+        logger.warning("Tier-3 freshness status unavailable: %s", e)
 
     critical = ("api", "database")
     has_critical_error = any(components.get(k) == "error" for k in critical)
