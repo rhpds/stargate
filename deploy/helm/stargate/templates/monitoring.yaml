@@ -130,22 +130,44 @@ spec:
 
     - name: stargate.scanner
       rules:
-        # The expected count is the fleet list, the same value that becomes
-        # --clusters, so adding a cluster does not need this rule edited and the
-        # rule cannot drift away from the fleet it describes.
-        - alert: StarGateClustersUnhealthy
-          expr: stargate_scanner_clusters_healthy < {{ .Values.scanner.clusters | splitList "," | len }}
+        # `stargate_scanner_clusters_healthy` counts only "healthy", and the
+        # scheduler marks a cluster "warning" for capacity pressure alone
+        # (avg CPU > 70%, any hot node, > 50 VMs/node). Alerting on
+        # `healthy < fleet size` therefore fired on ordinary CPU load — in the
+        # week to 2026-11-30 it was true in 64% of hourly samples, bottoming at
+        # 1 of 5 clusters — while staying silent on a cluster that failed
+        # outright, because a failed tick used to be recorded as "healthy".
+        # Availability and capacity are now separate signals.
+        - alert: StarGateClusterCritical
+          expr: min by (cluster) (stargate_cluster_health) < 1
           for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: A cluster is failing its scan
+            description: >-
+              stargate_cluster_health is 0 for at least one cluster, meaning the
+              latest tier-1 scan reported "critical" or "error". Capacity
+              warnings (the value 1) do not fire this. Check /health, whose
+              per-cluster components name the cluster and the reason.
+
+        # A cluster that stops reporting drops its series entirely, so no
+        # label-based rule can see it. Compare the number of clusters that
+        # reported against the fleet list that becomes --clusters. The expected
+        # count is rendered from scanner.clusters so it cannot drift from the
+        # fleet it describes.
+        - alert: StarGateClusterMissing
+          expr: count(count by (cluster) (stargate_cluster_health)) < {{ .Values.scanner.clusters | splitList "," | len }}
+          for: 20m
           labels:
             severity: warning
           annotations:
-            summary: Fewer clusters are healthy than are in the fleet
+            summary: A cluster has stopped reporting to the scanner
             description: >-
-              stargate_scanner_clusters_healthy is below
-              {{ .Values.scanner.clusters | splitList "," | len }}, the number of
-              clusters in scanner.clusters. One or more clusters are reporting
-              unhealthy from the latest tier-1 snapshot. Check /health, whose
-              per-cluster components name which one.
+              Fewer clusters are publishing stargate_cluster_health than are in
+              scanner.clusters. A cluster whose scan thread died, or whose tick
+              never completed, stops reporting rather than reporting unhealthy.
+              Check the scheduler log for that cluster.
 
         # A sustained 5xx rate on the evidence endpoint. Evidence writes are the
         # bulk of the write path (one POST per object per stage), and the

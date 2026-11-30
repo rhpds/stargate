@@ -6,9 +6,11 @@
 # rendered. api and scanner below are the 2026-11-24 ~22:50 out-of-band release,
 # both built from a clean `git archive 3d3ef9f`; frontend and babylonWorker were
 # not rebuilt and are pinned to the digests already running.
+# api additionally carries the 2026-11-30 out-of-band rollout (#202), built
+# from a clean `git archive c12781d`; the scanner was not rebuilt.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:34660f01a9446482526e1ca5492f425615bd362aaf07112ee365afbbb0576bf4
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:e7399b9671c5304b2e2f3956a4851cc37211fc967f11ab2a3ff188b44491d5a1
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -20,6 +22,10 @@ api:
     STARGATE_INVESTIGATE_PATTERN_DEDUP_HOURS: "2"
     STARGATE_SCAN_SNAPSHOT_RETENTION_DAYS: "7"
     STARGATE_SCAN_SNAPSHOT_CLEANUP_BATCH: "1000"
+    # The database-size budget is measured against the volume it lives on, not
+    # against a plan figure. 300 GB matches the 300Gi PVC expanded on
+    # 2026-11-30; the 60 GB code default reported 121% critical permanently.
+    STARGATE_DB_SIZE_BUDGET_GB: "300"
     STARGATE_GATE_SOURCE_INGESTION: "false"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
     STARGATE_GATE_SLACK_DELIVERY: "false"

@@ -62,6 +62,17 @@ scanner_clusters_healthy = Gauge(
     "Number of healthy clusters from last scan",
 )
 
+#: Per-cluster verdict from the latest tier-1 snapshot. Numeric so a rule can
+#: express "at least one cluster is critical or unreachable" without matching
+#: on label values: 2=healthy, 1=warning, 0=critical or error. The aggregate
+#: `scanner_clusters_healthy` above cannot express that distinction — a
+#: capacity warning and an unreachable cluster both merely lower the count.
+cluster_health = Gauge(
+    "stargate_cluster_health",
+    "Per-cluster scan verdict: 2=healthy, 1=warning, 0=critical or error",
+    ["cluster"],
+)
+
 # Tier-3 freshness is per namespace, not per tick: the cluster-scan snapshot
 # that drives `scanner_clusters_healthy` is refreshed every five minutes and
 # stays fresh while tier 3 is wedged. See api/tier3_freshness.py for how these
