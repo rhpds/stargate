@@ -905,6 +905,60 @@ Two things worth knowing before this is read as fully done:
 `cost_estimate` or `evidence_hash` against. It will show on the next
 investigation, not in this rollout.
 
+## 2026-11-30 — ocpv04 joins the fleet, with a credential minted on the cluster
+
+ocpv04 had no usable scanner credential. `parsec-dev/ocpv-kubeconfigs` holds
+`ocpv05`–`ocpv10` and nothing for ocpv04; the only access on hand was a
+human `cluster-admin` OAuth token, which is not a scanner credential. The
+cluster is also the one that mattered most that day: ~20 minutes of nested-API
+outage with every outer-namespace criterion green, and no StarGate stage able
+to see it.
+
+A dedicated read-only ServiceAccount was therefore minted on ocpv04 itself,
+mirroring what ocpv06 and ocpv09 already use. This is a mutation on a lab
+cluster, and was explicitly approved.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~22:30 | ocpv04, ns `default` | `ServiceAccount stargate-scanner`; ClusterRoleBindings `cluster-reader` and `cluster-monitoring-view` | Exact role set the existing scanner SAs hold on ocpv06/ocpv09 (`cluster-reader-0` → `cluster-reader`, `deepfield-monitoring-view` → `cluster-monitoring-view`). `cluster-reader` alone does not cover `oc adm top nodes`; `cluster-monitoring-view` does. | `oc -n default delete sa stargate-scanner` and delete both ClusterRoleBindings |
+| ~22:31 | ocpv04, ns `default` | Secret `stargate-scanner-token` (`type: kubernetes.io/service-account-token`) | Non-expiring token for the SA. A bound token from `oc create token` expires, and the scanner has no rotation path for it. | `oc -n default delete secret stargate-scanner-token` |
+| ~22:35 | `secret/stargate-kubeconfigs`, ns `stargate` | Added key `kubeconfig-ocpv04` | Canonical name for the cluster (`cli/kubeconfigs.py` resolves `kubeconfig-<cluster>` and nothing else). Mounted at `/opt/app-root/src/secrets/kubeconfig-ocpv04` in both API and scheduler. | `oc -n stargate set data secret/stargate-kubeconfigs --from-literal=... ` or `oc -n stargate patch secret stargate-kubeconfigs --type=json -p='[{"op":"remove","path":"/data/kubeconfig-ocpv04"}]'` |
+
+Verified, from inside the scheduler pod with the mounted file — not from the
+laptop, because the useful question is whether the *scanner* can reach the
+cluster:
+
+| Command | Result |
+|---|---|
+| `oc whoami` | `system:serviceaccount:default:stargate-scanner` |
+| `oc get nodes --no-headers` | 50 |
+| `oc adm top nodes --no-headers` | 50 |
+| `oc get pods -A --no-headers` | 5,980 |
+| `oc get vm -A --no-headers` | 197 |
+| `oc get dv -A --no-headers` | 528 |
+| `oc get pvc -A --no-headers` | 623 |
+| `oc get cephcluster -n openshift-storage` | present |
+| `oc get clusterversion` | `4.20.8 True False` |
+
+Read-only confirmed by `oc auth can-i`: `create pods`, `delete pods`,
+`patch deployments`, `create clusterrolebindings`, `delete namespaces` are all
+`no`; `get secrets` is `no`; `get nodes` and `list pods --all-namespaces` are
+`yes`. The credential is narrower than the human token it replaces.
+
+Two notes for whoever reads this next:
+
+- **`kubeconfig-ocpv04` uses `insecure-skip-tls-verify: true`**, matching every
+  other scanner kubeconfig in the fleet. The API endpoint has no CA in the
+  human kubeconfig either (only `server`), so there is nothing to pin.
+- **The roster change is not live in this entry.** `deploy/helm/stargate/values-infra01.yaml`
+  gained `ocpv04` in the same PR, but `STARGATE_CLUSTERS` is set on the
+  Deployment and the chart change only lands on the next `helm upgrade`. Until
+  then the file is mounted and unused. Adding the cluster is an `oc set env`
+  away and needs no image.
+
+Retire the human token this was bootstrapped from: it is a `*.*/*`
+`OAuthAccessToken` in shell history, not in any secret.
+
 ## 2026-12-03 — read-only review access for one named reviewer
 
 Not a release: no image, no rollout. A role in the database and a RoleBinding in

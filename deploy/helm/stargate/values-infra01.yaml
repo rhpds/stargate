@@ -44,7 +44,13 @@ scanner:
   # resolves); infra01/02 and ocp-us-east-1 are not provisioning clusters and
   # are queried directly by the gap detectors. This single value is both
   # --clusters and STARGATE_CLUSTERS, so it defines the fleet.
-  clusters: ocpv03,ocpv06,ocpv07,ocpv08,ocpv09
+  #
+  # ocpv04 was the largest uncovered cluster: 37 sandbox labs, 197 VMs, and the
+  # one that went dark for ~20 minutes on 2026-11-30 with every outer-namespace
+  # criterion green. It has no kubeconfig in parsec-dev/ocpv-kubeconfigs, so the
+  # scanner credential is a dedicated read-only ServiceAccount minted on the
+  # cluster itself (see docs/config-log.md).
+  clusters: ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09
   tier1: 300
   tier2: 900
   # Must match values.yaml: tier 3 is on its own thread here too, and 600 would

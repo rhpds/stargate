@@ -24,7 +24,7 @@ import pytest
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SCRIPT = PROJECT_DIR / "scripts" / "deploy-infra01.sh"
 VALUES = PROJECT_DIR / "deploy" / "helm" / "stargate" / "values-infra01.yaml"
-FLEET = ["ocpv03", "ocpv06", "ocpv07", "ocpv08", "ocpv09"]
+FLEET = ["ocpv03", "ocpv04", "ocpv06", "ocpv07", "ocpv08", "ocpv09"]
 
 # Captured before `tests/conftest.py` replaces `subprocess.Popen`.
 _REAL_POPEN = subprocess.Popen
@@ -140,7 +140,7 @@ class TestFleetCoverage:
         assert "apply" not in oc_log
 
     def test_a_credential_only_in_the_secret_is_accepted(self, tmp_path):
-        """A laptop holding three of five kubeconfigs can still deploy.
+        """A laptop holding all but one kubeconfig can still deploy.
 
         `oc apply` keeps the keys it does not mention, so a key that is
         already in the secret is coverage. Only having it in neither place —
