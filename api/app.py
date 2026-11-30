@@ -1557,6 +1557,13 @@ def _mv_refresh_loop():
         except Exception as e:
             logger.debug(f"Scanner health check failed: {e}")
 
+        # Outside the block above and outside the `if scans:` guard on purpose.
+        # An unreadable or empty snapshot means we do not know any cluster's
+        # state, and a gauge frozen at yesterday's verdict is a lie. Clearing
+        # drops every series, which is exactly what StarGateClusterMissing
+        # counts; its 20m `for` absorbs a transient read failure.
+        _publish_cluster_health(scans)
+
         # Tier-3 freshness is measured from `runs`, not from the snapshot the
         # block above reads: the snapshot only proves tier 1 ticked. Keep this
         # in its own session and its own try — the loop's session is closed.
@@ -1574,6 +1581,30 @@ def _mv_refresh_loop():
         except Exception:
             logger.exception("Scan-history cleanup failed; refresh loop continues")
         _shutdown_event.wait(60)
+
+
+def _publish_cluster_health(scans: list) -> None:
+    """Expose each cluster's tier-1 verdict as its own gauge series.
+
+    ``scanner_clusters_healthy`` is a single count, so it cannot distinguish a
+    cluster under capacity pressure from one that failed its scan — and until
+    Nov 30 2026 a failed tick was recorded as "healthy" anyway. Two series per
+    replica is the price of an alert that means something: 2=healthy,
+    1=warning, 0=critical or error.
+
+    Labels are cleared each cycle. A cluster that stops reporting therefore
+    loses its series rather than freezing at its last value, which is what lets
+    a count-based rule see it go missing. An empty list clears everything: if
+    the snapshot could not be read, no cluster's state is known.
+    """
+    from api.metrics import cluster_health
+
+    verdicts = {"healthy": 2, "warning": 1}
+    cluster_health.clear()
+    for s in scans:
+        name = s.get("cluster")
+        if name:
+            cluster_health.labels(cluster=name).set(verdicts.get(s.get("status"), 0))
 
 
 def _cleanup_scan_history(max_files: int = 500):

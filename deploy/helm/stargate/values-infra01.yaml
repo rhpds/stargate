@@ -20,6 +20,10 @@ api:
     STARGATE_INVESTIGATE_PATTERN_DEDUP_HOURS: "2"
     STARGATE_SCAN_SNAPSHOT_RETENTION_DAYS: "7"
     STARGATE_SCAN_SNAPSHOT_CLEANUP_BATCH: "1000"
+    # The database-size budget is measured against the volume it lives on, not
+    # against a plan figure. 300 GB matches the 300Gi PVC expanded on
+    # 2026-11-30; the 60 GB code default reported 121% critical permanently.
+    STARGATE_DB_SIZE_BUDGET_GB: "300"
     STARGATE_GATE_SOURCE_INGESTION: "false"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
     STARGATE_GATE_SLACK_DELIVERY: "false"

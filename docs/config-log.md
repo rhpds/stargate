@@ -656,3 +656,61 @@ Retention was working throughout: `Run detail older than 90d deleted: 70812
 rows`, and 14 deleting passes in six hours on the replica whose loop was alive.
 The `Database size 121.4% of 60GB budget (critical)` warning fired 14 times in
 the same window and reached nothing outside the pod — in-app only.
+
+## 2026-11-30 ~16:00 — the size budget now measures the volume, not a plan
+
+`STARGATE_DB_SIZE_BUDGET_GB` was unset, so `api/app.py` used its default of
+**60 GB** — against a **73 GB** database on a **300 Gi** volume. Every refresh
+therefore logged `Database size 121.4% of 60GB budget (critical)`. The check
+that would have caught the disk problem on Friday was, by Monday, permanently
+red; a signal that never clears cannot report growth.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~16:00 | `deploy/stargate-api`, container `api` | `STARGATE_DB_SIZE_BUDGET_GB` unset → **`300`** | `check_db_size_budget` warns at 70% and is critical at 85% of the budget. At 300 GB the 73 GB database reads 24%; the 90-day plateau of 252 GB reads 84%, so warn arrives ~40 days out and critical at 255 GB is a genuine depart-from-plan tripwire. | `oc set env deploy/stargate-api -n stargate --containers=api STARGATE_DB_SIZE_BUDGET_GB-` |
+
+Set with `oc set env --containers=api`, which is not optional: without the flag
+it also rewrites the `oauth-proxy` sidecar, which is how the 27 Nov credential
+strip leaked. Verified after the rollout: `api` carries **52** env entries (51 +
+this one) and `oauth-proxy` still carries **0**. Deployment revision 563; the
+digest was not rebuilt, so this is a config change and not a release.
+
+The value is also recorded in `values-infra01.yaml`, so a future chart apply
+does not silently drop it and return to 60.
+
+## 2026-11-30 ~16:05 — the fleet alert was firing 64% of the week
+
+Found while checking whether anything would have paged for the disk problem.
+Nothing would — see the delivery note below — but the exercise turned up a rule
+that could not have told anyone anything even if it had been routed.
+
+`StarGateClustersUnhealthy` was `stargate_scanner_clusters_healthy <
+<len(scanner.clusters)>`. That gauge counts only `status == "healthy"`, and
+`cli/scheduler.py` sets `warning` for capacity pressure alone: avg CPU above
+70%, any hot node, or more than 50 VMs per node. Measured over the preceding
+seven days it was true in **89 of 139 hourly samples (64%)**, bottoming at **one**
+healthy cluster of five. Separately, a tick that raised was recorded as
+`healthy` — the failure produced no node or pod data, so every threshold
+computed to zero — which means the alert was blind to the one condition it
+existed to detect.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~16:05 | `PrometheusRule/stargate-alerts` (`stargate.scanner` group) | `StarGateClustersUnhealthy` replaced by `StarGateClusterCritical` (`min by (cluster) (stargate_cluster_health) < 1`, 15 m, critical) and `StarGateClusterMissing` (`count(count by (cluster) (stargate_cluster_health)) < 5`, 20 m, warning) | Availability and capacity are different conditions with different severities. Value `2` is healthy, `1` is a capacity warning that fires nothing, `0` is critical or error. The missing-cluster rule exists because a cluster that stops reporting drops its series entirely, which no label-based rule can see. | re-apply the previous rule object from the 30 Nov pre-change manifest, or `git revert` the chart change and re-apply |
+
+Applied to the live object with `oc patch --type=merge`; the chart template is
+updated to match. **The two new rules are inactive and silent until the next API
+image deploys**, because `stargate_cluster_health` does not exist yet — an
+absent metric makes a comparison return no series, so there is no false alarm in
+the gap. That image is the Friday 4 Dec build; this entry does not authorise an
+earlier one.
+
+The noisy alert cleared from Alertmanager on apply. `StarGateEvidenceWriteErrors`
+in the same group is untouched.
+
+**Delivery is still not configured.** All three Alertmanager receivers
+(`Default`, `Watchdog`, `Critical`) have no integration, and the in-app webhook
+is unset, so `check_and_notify` returns `no webhook configured`. Every alert
+above, including the one that was firing, reached nobody. That is a platform
+routing decision, documented in `docs/runbook.md` and deliberately not changed
+here.

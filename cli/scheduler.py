@@ -221,6 +221,51 @@ def tier3_sleep(interval: float, batch_duration: float) -> float:
     return max(0.0, interval - batch_duration)
 
 
+def cluster_snapshot_status(
+    avg_cpu: float = 0,
+    hot_nodes: int = 0,
+    vms_per_node: float = 0,
+    crashloops: int = 0,
+    tick_error: Optional[str] = None,
+) -> tuple:
+    """Grade one cluster from a single tier-1 tick.
+
+    Returns ``(status, issues)`` where status is ``healthy``, ``warning``,
+    ``critical`` or ``error``.
+
+    Capacity pressure is a *warning*, never a failure: avg CPU above 70%, any
+    hot node, or more than 50 VMs per node is ordinary load on a demo platform,
+    and treating it as unhealthy made the fleet alert fire in 64% of hourly
+    samples during the week to 2026-11-30.
+
+    A tick that raised carries no node or pod data, so every threshold computes
+    to zero and the cluster would grade ``healthy``. That is the inversion this
+    function exists to prevent — an unreachable cluster reported as fine — so
+    ``error`` outranks whatever the zeroes would have produced.
+    """
+    if tick_error:
+        return "error", [f"scan error: {tick_error}"[:200]]
+
+    status = "healthy"
+    issues = []
+    if avg_cpu and avg_cpu > 80:
+        status = "critical"
+        issues.append(f"avg CPU {avg_cpu}%")
+    elif avg_cpu and avg_cpu > 70:
+        status = "warning"
+    if hot_nodes > 0:
+        if status == "healthy":
+            status = "warning"
+        issues.append(f"{hot_nodes} nodes >80% CPU")
+    if vms_per_node > 50:
+        if status != "critical":
+            status = "warning"
+        issues.append(f"{vms_per_node} VMs/node (threshold: 30)")
+    if crashloops > 0:
+        issues.append(f"{crashloops} showroom CrashLoopBackOff")
+    return status, issues
+
+
 def cadence_warning(
     cluster: str,
     tick_duration: float,
@@ -378,23 +423,13 @@ class Scheduler:
                 hot_nodes = nodes.get("hot_nodes", 0)
                 vms_per_node = round(total_vms / compute_nodes, 1) if compute_nodes else 0
 
-                status = "healthy"
-                issues = []
-                if avg_cpu and avg_cpu > 80:
-                    status = "critical"
-                    issues.append(f"avg CPU {avg_cpu}%")
-                elif avg_cpu and avg_cpu > 70:
-                    status = "warning"
-                if hot_nodes > 0:
-                    if status == "healthy":
-                        status = "warning"
-                    issues.append(f"{hot_nodes} nodes >80% CPU")
-                if vms_per_node > 50:
-                    if status != "critical":
-                        status = "warning"
-                    issues.append(f"{vms_per_node} VMs/node (threshold: 30)")
-                if crashloops > 0:
-                    issues.append(f"{crashloops} showroom CrashLoopBackOff")
+                status, issues = cluster_snapshot_status(
+                    avg_cpu=avg_cpu,
+                    hot_nodes=hot_nodes,
+                    vms_per_node=vms_per_node,
+                    crashloops=crashloops,
+                    tick_error=r.get("error"),
+                )
 
                 health_rate = 0
                 if sandbox_active > 0:
