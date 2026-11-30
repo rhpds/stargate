@@ -657,6 +657,44 @@ rows`, and 14 deleting passes in six hours on the replica whose loop was alive.
 The `Database size 121.4% of 60GB budget (critical)` warning fired 14 times in
 the same window and reached nothing outside the pod — in-app only.
 
+## 2026-11-30 ~15:42 — an out-of-band API rollout, approved, for a dead thread
+
+The second Monday release in eight days, and for the same species of problem:
+something that stopped working without saying so. Recorded here because the
+Friday rule is the only reason it needs recording.
+
+**Why not Friday:** one of the two API replicas had not refreshed anything
+since 2026-11-27T19:38. Its MV-refresh thread was dead — 0 completions in the
+pod's log window against 716 on its sibling — which meant `/health` served a
+three-day-old Tier-3 measurement as `ok` on that replica, and only one replica
+was running run-detail retention and the database-budget check. The 30 Nov
+volume work (above) made that second consequence more than theoretical: half
+the retention capacity was gone while the disk was at 94%.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 15:40:33 → 15:42:21 | build `stargate-api-358` (108 s) | new image `sha256:e7399b96…` | `#202`, built from a clean `git archive c12781d` via `oc start-build --from-dir`. Main carried both the loop fix and the volume log entry from earlier the same day. | rebuild from `git archive c12781d`; previous digest was api `34660f01…` (build 357) |
+| 15:42:32 / 15:42:53 | `deploy/stargate-api` | api `sha256:34660f01…` → `sha256:e7399b96…`, revision **561 → 562** | The fix only takes effect on the running pods. Both replicas restart with it, so the dead one is replaced rather than restarted into the same image. | `oc set image deploy/stargate-api -n stargate api=image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:34660f01a9446482526e1ca5492f425615bd362aaf07112ee365afbbb0576bf4` |
+
+`stargate-scheduler` was not rebuilt and is untouched at revision 64,
+`sha256:8b2b3860…`. API first remains the rule; here the scanner had no change
+to carry.
+
+Verified after the rollout, not inferred:
+
+- 2/2 pods, both containers ready, **0 restarts**, rev 562.
+- The container spec is byte-identical to the pre-rollout deployment for both
+  containers apart from `image` — same 51 env entries on `api`, same 9 args and
+  **0 env entries** on `oauth-proxy`, so the 27 Nov credential strip survived.
+- Both replicas report fresh Tier-3 measurements (8 s and 20 s old) and agree;
+  previously one served a three-day-old payload. The new `measurement_age_seconds`
+  field makes that visible rather than inferred.
+- 2 MV cycles per pod with 0 `MV refresh failed`, 0 `Scan-history cleanup failed`,
+  0 tracebacks, 0 500s.
+
+Retention was deliberately left at the 90-day default (`STARGATE_RUN_RETENTION_DAYS`
+is not set). The volume expansion made that affordable; see the entry above.
+
 ## 2026-11-30 ~16:00 — the size budget now measures the volume, not a plan
 
 `STARGATE_DB_SIZE_BUDGET_GB` was unset, so `api/app.py` used its default of
@@ -714,3 +752,4 @@ is unset, so `check_and_notify` returns `no webhook configured`. Every alert
 above, including the one that was firing, reached nobody. That is a platform
 routing decision, documented in `docs/runbook.md` and deliberately not changed
 here.
+
