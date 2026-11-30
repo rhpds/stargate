@@ -128,3 +128,9 @@ monitoring:
   tier3StaleSeconds: 7200
   # Live namespaces with no tier-3 attempt at all, for StarGateTier3NeverScanned.
   tier3NeverScannedThreshold: 5
+  # Age at which StarGateClusterScanStale fires, in seconds. Three tier-1
+  # intervals (300 s). The floor is not the interval but the publish path:
+  # scan-history is written every 300 s from the last completed tick, and the
+  # API caches the snapshot for 120 s, so a healthy cluster's published scan
+  # timestamp can legitimately be ~700 s old. Raise this before lowering it.
+  clusterStaleSeconds: 900
