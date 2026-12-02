@@ -1363,6 +1363,16 @@ def _warm_caches():
 @app.on_event("shutdown")
 def on_shutdown():
     _shutdown_event.set()
+    # Let in-flight consumer deliveries finish (bounded) before the process
+    # goes away — they are best-effort but a 3s grace is cheaper than losing
+    # a forward whose event is already persisted.
+    try:
+        if not _event_bus.flush(timeout=3.0):
+            _stargate_logger.warning(
+                "Event consumer deliveries still in flight at shutdown"
+            )
+    except Exception as e:  # noqa: BLE001 — shutdown must not raise
+        _stargate_logger.warning(f"Event bus flush at shutdown failed: {e}")
     logging.getLogger("stargate").info("Shutting down — stopping MV refresh, closing DB pool")
 
 

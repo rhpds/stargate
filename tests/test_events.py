@@ -38,7 +38,73 @@ class TestEventBus:
 
         bus.register_consumer(TestConsumer())
         bus.emit(Event(event_type="evaluation.failed", failure_class="pods_crashlooping"))
+        assert bus.flush(timeout=5)
         assert len(received) == 1
+
+
+class TestAsyncConsumerDispatch:
+    """Consumers must not run on the emitting thread.
+
+    `emit()` is called inline from request handlers; GeoLux delivery retries
+    on 429 for up to 33s. On 2 Dec 2026 that blocked `/runs/.../evaluate` past
+    the scanner's 10s x 3 client timeout and cost three cluster-health
+    evaluations.
+    """
+
+    def test_emit_does_not_block_on_slow_consumer(self):
+        import time as _time
+
+        bus = EventBus()
+        released = []
+
+        class SlowConsumer(LogConsumer):
+            def deliver(self, event):
+                _time.sleep(0.4)
+                released.append(event)
+
+        bus.register_consumer(SlowConsumer())
+        t0 = _time.monotonic()
+        bus.emit(Event(event_type="evaluation.failed", failure_class="pods_crashlooping"))
+        elapsed = _time.monotonic() - t0
+
+        assert elapsed < 0.3, f"emit blocked for {elapsed:.2f}s"
+        assert released == []  # still in flight
+        assert bus.flush(timeout=5)
+        assert len(released) == 1
+
+    def test_backlog_cap_drops_instead_of_blocking(self, monkeypatch):
+        import time as _time
+
+        monkeypatch.setattr("events.bus.DISPATCH_MAX_PENDING", 1)
+        bus = EventBus()
+        gate = []
+
+        class BlockedConsumer(LogConsumer):
+            def deliver(self, event):
+                gate.append(event)
+                _time.sleep(0.5)
+
+        bus.register_consumer(BlockedConsumer())
+        e = Event(event_type="evaluation.failed", failure_class="pods_crashlooping")
+        bus.emit(e)
+        bus.emit(Event(event_type="evaluation.failed", failure_class="pods_crashlooping"))
+
+        assert bus.dispatch_dropped == 1
+        assert len(bus.history) == 2  # history and persistence are unaffected
+        assert bus.flush(timeout=5)
+
+    def test_sync_escape_hatch(self, monkeypatch):
+        monkeypatch.setattr("events.bus._SYNC_DISPATCH", True)
+        bus = EventBus()
+        received = []
+
+        class InlineConsumer(LogConsumer):
+            def deliver(self, event):
+                received.append(event)
+
+        bus.register_consumer(InlineConsumer())
+        bus.emit(Event(event_type="evaluation.failed", failure_class="pods_crashlooping"))
+        assert len(received) == 1  # already delivered, no flush needed
 
 
 class TestFilterAgent:
@@ -245,10 +311,12 @@ class TestFullPipeline:
 
         # First pass
         bus.emit(Event(event_type="evaluation.passed", lab_code="lab1", stage_id="s1", outcome="pass"))
+        assert bus.flush(timeout=5)
         assert len(delivered) == 1
 
         # Second pass — filtered, consumer should NOT receive
         bus.emit(Event(event_type="evaluation.passed", lab_code="lab1", stage_id="s1", outcome="pass"))
+        assert bus.flush(timeout=5)
         assert len(delivered) == 1  # Still 1
 
     def test_only_unclassified_would_reach_llm(self):
