@@ -154,6 +154,46 @@ class TestProbeNestedApi:
         ev = probe_mod.probe_nested_api(collect_service(_service()))
         assert ev.observed["nested_api_ready"] is None
 
+    def test_certificate_failure_is_unobserved(self, monkeypatch):
+        """A self-signed nested API must not read as a broken lab.
+
+        Deployed on 2026-12-03 without this, the probe marked 80 labs failing
+        while `/readyz` answered 200 to the same request with verification off.
+        """
+        self._fake_probe(
+            monkeypatch,
+            status=None,
+            healthy=False,
+            error="[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+            "self-signed certificate in certificate chain",
+        )
+        ev = probe_mod.probe_nested_api(collect_service(_service()))
+        assert ev.observed["nested_api_ready"] is None
+
+    def test_verification_is_off_by_default(self, monkeypatch):
+        seen = {}
+
+        def fake(url, *, path="/", timeout=10, verify=None, namespace=""):
+            seen["verify"] = verify
+            return CollectedEvidence(
+                resource_kind="HttpProbe",
+                resource_name=url + path,
+                namespace=namespace,
+                observed={
+                    "http_status": 200,
+                    "health_endpoint_returns_200": True,
+                    "probe_error": None,
+                    "probed_url": url + path,
+                },
+                source="http-probe",
+            )
+
+        from collectors.openshift import probe_route_health
+
+        monkeypatch.setattr(probe_route_health, "probe_route", fake, raising=False)
+        probe_mod.probe_nested_api(collect_service(_service()))
+        assert seen["verify"] is False
+
     def test_redirect_is_unobserved(self, monkeypatch):
         self._fake_probe(monkeypatch, status=302, healthy=True)
         ev = probe_mod.probe_nested_api(collect_service(_service()))
