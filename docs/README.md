@@ -12,6 +12,7 @@
 | [Config Log](config-log.md) | Record of every config change, with why and how to revert |
 | [Helm Reconciliation](helm-reconciliation.md) | Why the production Helm release is not the source of truth, and what closing that gap would cost |
 | [Runbook](runbook.md) | Operational procedures, troubleshooting, common tasks |
+| [Read-only DB Access](read-only-db-access.md) | The review role: what it can read, what it cannot, and how to revoke it |
 | [Cluster Fleet](cluster-fleet.md) | The measured provisioning fleet, the scan gap, and the method |
 | [Workflows](workflows.md) | Step-through event flow diagrams (scan → evaluate → investigate → review) |
 | [Investigation Workflow](investigation-workflow.md) | The durable investigation lifecycle, budgets, and claim semantics |
