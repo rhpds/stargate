@@ -115,6 +115,39 @@ def _detect_demo_type(namespace: str) -> tuple:
     return (suffix, CONTAINER_STAGES)
 
 
+def looks_like_lab(namespace: str) -> bool:
+    """True for a namespace that belongs to a lab, judging by its name alone.
+
+    Tier 2 has always classified lab space from ``oc get pods -A``, combining
+    the namespace name with what was running in it (``user-*`` counts only
+    when the pod is a showroom). The name-only part is split out so the same
+    rule can be applied to the namespace list, where there is no pod to look
+    at. ``user-*`` is deliberately absent: those namespaces hold showroom pods
+    by definition, so they are already visible to the pod scan.
+    """
+    return (
+        is_lab_namespace(namespace)
+        or namespace.startswith("showroom-")
+        or namespace.startswith("ocp4-cluster-")
+    )
+
+
+def parse_lab_namespaces(stdout: str) -> set:
+    """Lab namespaces from ``oc get namespaces -o name`` output."""
+    names = set()
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        # `oc get ns -o name` prints `namespace/<name>`; plain `--no-headers`
+        # prints a table. Accept both so a caller cannot silently parse the
+        # STATUS column as a namespace.
+        name = line.split("/", 1)[1] if line.startswith("namespace/") else line.split()[0]
+        if looks_like_lab(name):
+            names.add(name)
+    return names
+
+
 @dataclass
 class ClusterState:
     """Cached state for a cluster to enable delta detection."""
@@ -376,8 +409,37 @@ class ClusterWorker:
         except Exception as e:
             return {"error": str(e)}
 
+    def _lab_namespaces(self) -> Optional[set]:
+        """Lab namespaces the cluster has, whether or not anything runs in them.
+
+        ``None`` means the lookup failed, and callers must not read that as
+        "no lab namespaces exist": reporting full coverage because the
+        inventory call broke is the failure mode this exists to catch.
+        """
+        try:
+            r = subprocess.run(
+                ["oc", "get", "namespaces", "-o", "name"],
+                capture_output=True, text=True, timeout=30, env=self._env,
+            )
+        except Exception as e:
+            logger.debug("namespace inventory failed for %s: %s", self.state.name, e)
+            return None
+        if r.returncode != 0:
+            logger.debug(
+                "namespace inventory for %s exited %s: %s",
+                self.state.name, r.returncode, (r.stderr or "").strip()[:200],
+            )
+            return None
+        return parse_lab_namespaces(r.stdout)
+
     def _tier2_pods(self) -> Dict:
-        """Tier 2: Pod status delta — 1 API call."""
+        """Tier 2: pod status delta, plus the lab inventory.
+
+        Two API calls: the pod list that drives the rotation, and the
+        namespace list that says how much of the fleet the rotation cannot
+        see. The second is a good deal cheaper than the first and runs on the
+        same 15-minute tick.
+        """
         try:
             r = subprocess.run(
                 ["oc", "get", "pods", "-A", "--no-headers"],
@@ -401,11 +463,8 @@ class ClusterWorker:
                 key = f"{ns}/{pod}"
                 current_status[key] = status
 
-                is_lab_ns = (
-                    is_lab_namespace(ns)
-                    or ns.startswith("showroom-")
-                    or ns.startswith("ocp4-cluster-")
-                    or (ns.startswith("user-") and "showroom" in pod)
+                is_lab_ns = looks_like_lab(ns) or (
+                    ns.startswith("user-") and "showroom" in pod
                 )
                 if is_lab_ns:
                     sandbox_ns.add(ns)
@@ -446,6 +505,21 @@ class ClusterWorker:
 
             compute_nodes = self.state.node_data.get("compute_nodes", 1) or 1
 
+            # Coverage, not selection. The tier-3 rotation is built from the
+            # pod list above, so a lab whose workloads are all stopped has no
+            # pods and is never a candidate. Count those namespaces here so
+            # that "not scanned" stops being indistinguishable from "nothing to
+            # scan": on 2026-12-03 that was 272 of 1,197 lab namespaces
+            # fleet-wide, and one of them (sandbox-g84r9-ocp4-cluster on
+            # ocpv06) sat in that state for 15 days with no run, no warning
+            # and no trace in any log.
+            #
+            # Selection is deliberately unchanged. Collecting a powered-off
+            # lab would report every VM stage as failed, and "stopped" is not
+            # "broken" — that is a rubric decision, not an inventory one.
+            lab_ns = self._lab_namespaces()
+            unobserved = sorted(lab_ns - sandbox_ns) if lab_ns is not None else None
+
             return {
                 "sandbox_active": len(sandbox_ns),
                 "sandbox_failing": len(failing_ns),
@@ -456,6 +530,9 @@ class ClusterWorker:
                 "new_failures": new_failures[:10],
                 "recovered": recovered[:10],
                 "delta": len(new_failures) > 0 or len(recovered) > 0,
+                "lab_namespaces": len(lab_ns) if lab_ns is not None else None,
+                "unobserved_namespaces": len(unobserved) if unobserved is not None else None,
+                "unobserved_sample": unobserved[:5] if unobserved is not None else None,
             }
 
         except Exception as e:

@@ -741,6 +741,12 @@ through the oauth proxy — the scraper is not a user. Metric names carry the
 - `stargate_tier3_never_scanned{cluster}` — Live namespaces with no tier-3
   attempt at all
 - `stargate_tier3_live_namespaces{cluster}` — Denominator for the two above
+- `stargate_tier3_unobserved_namespaces{cluster}` — Lab namespaces that exist
+  but have no pods, so the tier-3 rotation cannot reach them. Not an error — an
+  unstarted reservation looks like this — but it is the size of the fleet
+  StarGate cannot answer for. Published only from snapshots that carry the
+  measurement, so a missing series means "not measured", never zero. No rule
+  uses it yet; see `docs/cluster-fleet.md`
 
 prometheus_client exports a labelled metric only once a series exists, so a
 metric with no rows yet is absent from `/metrics` rather than zero. `curl` the

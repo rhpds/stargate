@@ -264,6 +264,17 @@ there is a coverage hole the sweep age cannot show. When a whole cluster
 reports no observable attempt, `stargate_tier3_sweep_age_seconds` falls back to
 the retention horizon so the series still exists.
 
+`stargate_tier3_unobserved_namespaces{cluster}` covers a gap neither of those
+can express: lab namespaces that exist but have **no pods**, because every VM
+is stopped. The rotation is built from `oc get pods -A`, so they are never
+candidates for a sweep and never appear in the live set at all. Measured
+2026-12-03: 272 of 1,197 lab namespaces across the scanned clusters
+(`docs/cluster-fleet.md`). This is not a failure — an unstarted reservation
+looks exactly like it — but it is the part of the fleet StarGate cannot answer
+for, so `/health` reports it as `tier3_detail.clusters[].unobserved` and a
+missing snapshot measurement leaves the series absent rather than zero. No
+alert rule uses it yet.
+
 ## Evidence write path
 
 ### STARGATE_EVIDENCE_BATCH

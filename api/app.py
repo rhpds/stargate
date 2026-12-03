@@ -1574,6 +1574,12 @@ def _mv_refresh_loop():
         # counts; its 20m `for` absorbs a transient read failure.
         _publish_cluster_health(scans)
 
+        # Coverage is a snapshot property, not a DB measurement, so it is
+        # published here rather than in tier3_freshness._publish: that path
+        # only iterates clusters that still have live (pod-backed) namespaces,
+        # which is exactly the set this has to see beyond.
+        _publish_coverage(scans)
+
         # Tier-3 freshness is measured from `runs`, not from the snapshot the
         # block above reads: the snapshot only proves tier 1 ticked. Keep this
         # in its own session and its own try — the loop's session is closed.
@@ -1633,6 +1639,37 @@ def _publish_cluster_health(scans: list) -> None:
         if when.tzinfo is None:
             when = when.replace(tzinfo=timezone.utc)
         cluster_last_scan.labels(cluster=name).set(when.timestamp())
+
+
+def _publish_coverage(scans: list) -> None:
+    """Expose how much of each cluster's lab fleet tier 3 cannot see.
+
+    Tier 3 rotates through the scanner's pod-derived namespace list
+    (``all_sandbox_namespaces``), so a lab namespace whose workloads are all
+    stopped is never scanned. That is a legitimate state — a reservation
+    nobody has started — but until 2026-12-03 it was indistinguishable from a
+    healthy lab nobody needed to look at, because neither produced a run. On
+    that date 272 of 1,197 lab namespaces fleet-wide were in that state, one
+    of them for 15 days: ocpv06's ``sandbox-g84r9-ocp4-cluster`` had no run for
+    a fortnight, no warning, and no trace in any log (docs/cluster-fleet.md).
+
+    Series are cleared each cycle and published only from snapshots that
+    actually carry the measurement. A scanner that predates the field, or an
+    inventory call that failed, must not report zero — that would claim the
+    gap is closed exactly when it is unmeasurable.
+    """
+    from api.metrics import tier3_unobserved_namespaces
+
+    tier3_unobserved_namespaces.clear()
+    for s in scans:
+        name = s.get("cluster")
+        value = s.get("unobserved_namespaces")
+        if not name or value is None:
+            continue
+        try:
+            tier3_unobserved_namespaces.labels(cluster=name).set(int(value))
+        except (TypeError, ValueError):
+            continue
 
 
 def _cleanup_scan_history(max_files: int = 500):
