@@ -1031,3 +1031,65 @@ Two things to carry forward from this:
   `prometheus-k8s-0` in `openshift-monitoring`. Querying the latter returns zero
   series and looks like the metrics are broken. Alerting rules are evaluated in
   `thanos-ruler-user-workload`.
+
+## 2026-12-03 ~16:05 — the 3 Dec release, and the probe that had to be withdrawn
+
+Release day moved to Thursday by explicit operator approval. Eight PRs landed in
+one train: `#213` (investigation qualification), `#214` (external-evidence run
+id), `#215` (read-only DB access), `#216` (ownership case), `#209`
+(nested-cluster-api-ready), `#211` (LLM-degraded throttle), `#212` (async
+consumer dispatch), `#210` (ocpv04 credential, rebased over `#215`; the only
+conflict was both appending to this file).
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~16:05 | builds | `stargate-api-361` → api `sha256:0e734763…ad67a0`; `stargate-scanner-55` → scanner `sha256:1d10c863…c9c546` | Clean `git archive 2f43909` via `oc start-build --from-dir` | rebuild from the previous merge commit |
+| ~16:07 | `deploy/stargate-api` | rev 566, api image above | API before scanner, as always | `oc rollout undo` |
+| ~16:10 | `deploy/stargate-api` | rev 567, **same image**; `STARGATE_CLUSTERS` gained `ocpv04` | `#210`'s roster edit lives in the chart, and the chart only lands on a `helm upgrade`; the file was already mounted, so the cluster was one `oc set env` away and needed no build. Confirmed by diffing the two ReplicaSets: the only env change is that variable. | `oc set env deploy/stargate-api -n stargate --containers=api STARGATE_CLUSTERS=ocpv03,ocpv06,ocpv07,ocpv08,ocpv09` |
+| ~16:10 | `deploy/stargate-scheduler` | rev 67, scanner image above; rev 68 adds `STARGATE_NESTED_API_PROBE=true`; rev 69 sets it `false` | The nested stage from `#209` was switched on, then withdrawn ten minutes later — see below | `oc rollout undo deploy/stargate-scheduler` |
+
+**What went wrong in those ten minutes.** The nested-API probe treated a TLS
+handshake failure as "the nested API is not answering", so it marked healthy
+labs failed. `nested_api_not_ready` appeared in exactly three five-minute
+buckets — 7 at 16:10, **76** at 16:15, 34 at 16:20 — and **zero afterwards**,
+because rev 69 disabled the probe at ~16:21. Those 117 rows are wrong and remain
+in the table; they are not backfilled, deliberately, since rewriting evidence is
+worse than a known-bad window. The fix is `#217`: `verify` defaults `False`, and
+a TLS failure is graded `indeterminate` ("we did not learn the answer"), never
+`fail`.
+
+Final state after that release: api rev 567 (`0e734763…`), scheduler rev 69
+(`1d10c863…`, probe `false`), 2/2 API pods, 0 restarts.
+
+## 2026-12-03 ~17:30 — visibility release: #218 and #217, out of band
+
+Again out of band, and again by explicit operator approval ("commit merge and
+build and deploy"). Thursday, not Friday. Neither PR had been reviewed — the
+review rule was overridden in the same instruction — so the trees were checked
+against what CI had tested before building.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~17:28 | merges | `#218` then `#217`; `main` → `1192b5b` | Merge commits, as the rest of the history uses | `git revert -m 1 <merge>` |
+| ~17:30 | builds | `stargate-api-362` → api `sha256:5def238bfc84…`; `stargate-scanner-56` → scanner `sha256:152ac16789de…` | Clean `git archive 1192b5b` via `oc start-build --from-dir`. The merged tree was verified: `git diff 2b91af9 3ed82a2` is empty (`#218`), and `main` differs from `5874f22` (`#217`) only by `#218`'s nine files. | rebuild from the previous merge commit |
+| ~17:33 | `deploy/stargate-api` | rev 568, api image above | Gauge consumer first, so the producer never publishes into a process that cannot read it | `oc rollout undo deploy/stargate-api` |
+| ~17:35 | `deploy/stargate-scheduler` | rev 70, scanner image above; rev 71 adds `STARGATE_NESTED_API_PROBE=true` (preserved `--containers=scheduler`) | The scanner is the coverage producer, and `#217` is what makes the probe safe to re-enable | `oc set env deploy/stargate-scheduler -n stargate --containers=scheduler STARGATE_NESTED_API_PROBE=false` |
+
+Verified after the rollout, from inside the pods:
+
+| Check | Result |
+|---|---|
+| `deploy/stargate-api` | rev 568, 2/2 containers ready, 0 restarts, `/health` `{"status":"ok"}` |
+| `deploy/stargate-scheduler` | rev 71, 1/1, `md5sum cli/worker.py` identical to `1192b5b:cli/worker.py` |
+| tier-3 sweeps resumed | 94–111 runs per cluster in the 20 minutes after the restart, latest 17:46 |
+| scan snapshot `scan-20261203-174218.json` | 6 rows, all carrying `lab_namespaces` / `unobserved_namespaces` |
+| `stargate_tier3_unobserved_namespaces` | ocpv03 39, ocpv04 1, ocpv06 57, ocpv07 82, ocpv08 41, ocpv09 60 |
+| `/health` → `tier3_detail.clusters[]` | `unobserved` + `unobserved_sample` populated for all six |
+| nested stage, 20 min after re-enable | **277 indeterminate, 49 pass, 0 fail** |
+| DB migration | none — this release adds no Alembic revision |
+
+Two things deliberately left alone: `stargate-beat` (api `7d3e51fc…`) and
+`stargate-babylon-worker` (scanner `945cc2f3…`) keep their own pinned digests;
+neither the coverage metric nor the probe fix touches them. And no alert rule
+uses the new gauge yet — it ships dark until the number has been watched against
+real fleet traffic (272–280 of ~1,197 lab namespaces on the day it was built).
