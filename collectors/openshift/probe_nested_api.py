@@ -24,8 +24,17 @@ Tri-state discipline, same as ``probe_route_health``:
 * 2xx is **ready** (True).
 * A 4xx/5xx response or a refused connection is **observed not ready**
   (False). Something answered, or nothing was listening.
-* A timeout or DNS failure is **unobserved** (None). The probe learned nothing,
-  and the stage must stay indeterminate rather than claim the lab is broken.
+* A timeout, DNS failure or TLS verification failure is **unobserved** (None).
+  The probe learned nothing, and the stage must stay indeterminate rather than
+  claim the lab is broken.
+* TLS verification is off by default. The nested control plane serves the
+  *nested* cluster's own self-signed CA; there is no CA to pin out here, and the
+  destination is not attacker-chosen — it comes from the namespace's own
+  Service object. Verifying it would only ever produce
+  `CERTIFICATE_VERIFY_FAILED`, which reads as "not ready" on a lab that is
+  healthy. That is exactly the failure this default removes: on 2026-12-03 the
+  first deployment of this probe marked 80 labs failing while `/readyz` returned
+  200 to the same probe with verification disabled.
 * No control-plane Service, or one with no LoadBalancer ingress yet, is also
   unobserved. The lab may simply not have a nested cluster; that is not a
   readiness failure.
@@ -152,19 +161,40 @@ def _ready_from_probe(probe: CollectedEvidence) -> tuple[Optional[bool], Optiona
         if 300 <= status < 400:
             return None, status, error or f"redirect (HTTP {status})"
         return False, status, error
+    if healthy is False and _is_tls_failure(error):
+        # The server answered, and its certificate is the nested cluster's own.
+        # That is not evidence about readiness, so it must not become a fail.
+        return None, None, error
     if healthy is False:
         # Refused connection: something was supposed to be listening and was not.
         return False, None, error
     return None, None, error
 
 
+_TLS_FAILURE_MARKERS = (
+    "certificate_verify_failed",
+    "certificate verify failed",
+    "ssl",
+)
+
+
+def _is_tls_failure(error: Optional[str]) -> bool:
+    text = (error or "").lower()
+    return any(marker in text for marker in _TLS_FAILURE_MARKERS)
+
+
 def probe_nested_api(
     service: CollectedEvidence,
     *,
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
-    verify: Optional[bool] = None,
+    verify: bool = False,
 ) -> CollectedEvidence:
-    """GET ``<load-balancer>/readyz`` once and report what was observed."""
+    """GET ``<load-balancer>/readyz`` once and report what was observed.
+
+    ``verify`` defaults to False for the reason in the module docstring: the
+    certificate belongs to the nested cluster, not to anything this probe can
+    validate.
+    """
     url = nested_api_url(service)
     if url is None:
         return _evidence(

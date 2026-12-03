@@ -975,3 +975,59 @@ that was then dropped: `SELECT` on `source_events` returned 518,811,
 `SELECT` on `evidence` was denied, and `INSERT` failed with `cannot execute
 INSERT in a read-only transaction`. The probe is why the runbook says
 `DROP OWNED BY` — plain `DROP ROLE` refuses while table privileges are held.
+
+## 2026-12-03 ~16:05 → 16:23 — out-of-band release: eight PRs, ocpv04, and a probe that had to be turned back off
+
+Approved by the operator for the same day, off the Friday cadence. Eight PRs
+were merged and deployed in the order they were validated in: `#213`, `#214`,
+`#215`, `#216`, `#209`, `#211`, `#212`, then `#210` rebased onto the result. The
+train was merged and tested locally before anything touched `main`; the only
+conflict in the set was `#215` and `#210` both appending to this file.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 16:07 → 16:10 | build `stargate-api-361` (2:01) | api `sha256:38ae29d1…` → `sha256:0e734763…` | Clean `git archive 2f43909` via `oc start-build --from-dir`, as with every binary build here — the digest proves the tree sent, not a stored sha. Carries `#211` (LLM degradation throttle), `#212` (async consumer fan-out), `#214` (external-evidence run id), `#209`'s collector, and `#213`'s harness. | rebuild from `git archive 2f43909`; previous digest is api `38ae29d1…` (build 360) |
+| 16:11 → 16:12 | build `stargate-scanner-55` (59 s) | scanner `sha256:94a5eb10…` → `sha256:1d10c863…` | Same archive. | rebuild from `git archive 2f43909`; previous digest is scanner `94a5eb10…` (build 54) |
+| 16:12 | `deploy/stargate-api` rev 565 → **566** | `api=…stargate-api@sha256:0e734763…` | API first, deliberately: the `#214` run-id change stops credential-audit collisions, and it must be live before the scanner starts sending the new shape. Rolled 2/2, `/health` 200 on both replicas, 0 restarts. | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:38ae29d1…` |
+| 16:13 | `deploy/stargate-scheduler` rev 66 → **67** | `scheduler=…stargate-scanner@sha256:1d10c863…` | Image only. Fleet unchanged at this point, so the new code ran for a minute against the old roster — a rollout that cannot change what is scanned. | `oc set image deploy/stargate-scheduler -n stargate scheduler=…stargate-scanner@sha256:94a5eb10…` |
+| 16:14 | `deploy/stargate-scheduler` rev → **68** | One strategic patch: `--clusters` → `ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09`; `STARGATE_CLUSTERS` JSON gains `ocpv04`; `STARGATE_NESTED_API_PROBE=true` | The roster lives in container **args**, not only in env, so this is a patch rather than `oc set env` — three places define the fleet (args, scheduler env, API env) and all three had to agree. Resources (5 CPU / 2Gi), probes and mounts verified intact after the patch. | reverse the same three fields; `oc set env deploy/stargate-scheduler -n stargate --containers=scheduler STARGATE_NESTED_API_PROBE=false` is the single-flag version |
+| 16:16 | `deploy/stargate-api` rev → **567** | `STARGATE_CLUSTERS` gains `ocpv04` | Without it the API cannot resolve `kubeconfig-ocpv04`, so any investigation or remediation touching an ocpv04 namespace would fail to find a cluster. | `oc set env deploy/stargate-api -n stargate --containers=api STARGATE_CLUSTERS=ocpv03,ocpv06,ocpv07,ocpv08,ocpv09` |
+| 16:21 | `deploy/stargate-scheduler` rev → **69** | `STARGATE_NESTED_API_PROBE=false` | See below. The probe was live for ~7 minutes and marked 80 healthy labs failing. | `oc set env … STARGATE_NESTED_API_PROBE=true` once the TLS fix is in the scanner image |
+
+**ocpv04 is live and healthy** in the scheduler: 6 clusters, 380 VMs, 10
+VM/node, 5% CPU on its first tick, `stargate-scanner` SA as minted on 30 Nov.
+No scans had been lost to it before this — it simply was not in the roster.
+
+**The nested-API probe failed on TLS, not on labs.** `#209` shipped with
+`STARGATE_NESTED_API_PROBE=false` and this rollout enabled it. Within one tick
+it produced 80 `fail` results per 25 minutes, every one of them
+`nested_api_ready: false` with
+`[SSL: CERTIFICATE_VERIFY_FAILED] … self-signed certificate in certificate
+chain`. The nested control plane serves the *nested* cluster's own CA, and the
+probe was verifying it against the system trust store — so a healthy lab was
+reported as a dead control plane, on a **required** criterion.
+
+The same request from the same pod with verification off returned **200**:
+
+```
+https://150.240.88.10:6443 verify=None  -> probe_error: CERTIFICATE_VERIFY_FAILED
+https://150.240.88.10:6443 verify=False -> http_status: 200
+```
+
+So the labs were never broken. The probe was. Fails stopped at 16:23
+(0 fails, indeterminate only) once the flag was turned off. The fix — default
+`verify=False`, and map a TLS failure to *unobserved* rather than "not ready" so
+the same mistake cannot become a fail again — is its own PR with tests, and the
+flag goes back to `true` only when that image is running.
+
+Two things to carry forward from this:
+
+- **A new signal ships off until it has been seen against real data.** `#209`
+  had 8 unit-test cases and still marked 80 healthy labs failing in its first
+  tick, because no test could know what certificate a nested cluster serves.
+  Enabling it in the same rollout as its image was the mistake.
+- **The `stargate_*` metrics are in the user-workload Prometheus**
+  (`prometheus-user-workload-0` in `openshift-user-workload-monitoring`), not
+  `prometheus-k8s-0` in `openshift-monitoring`. Querying the latter returns zero
+  series and looks like the metrics are broken. Alerting rules are evaluated in
+  `thanos-ruler-user-workload`.
