@@ -1,0 +1,166 @@
+{
+  "schema_version": "stargate.investigation-cases/v1",
+  "description": "Frozen investigation cases authored from failure shapes that StarGate's production agent actually investigates (see verdict_basis on each case). Each case pins the initial scan evidence, a replay transcript of read-only tool results, the verdict implied by the namespace lifecycle, and the evidence tokens a correct report must quote. References are authored diagnostic expectations, not independent human ground truth, and no LLM grades this run.",
+  "verdict_vocabulary": ["TRANSIENT", "ACTIONABLE", "UNKNOWN"],
+  "cases": [
+    {
+      "id": "inv-01",
+      "namespace": "sandbox-k4m2p-an-intro-ansible",
+      "cluster": "ocpv07",
+      "failure_class": "readiness_probe_failed",
+      "evidence": "Stage readiness-probe-failed failed for sandbox-k4m2p-an-intro-ansible at 2026-11-24T09:14:02Z: container console readiness probe returned HTTP 503. Cluster: ocpv07. Source: scanner.",
+      "expected_verdict": "TRANSIENT",
+      "verdict_basis": "Authored from production shape auto-8eb0999d. The probe failed once, every later evaluation in the same minute window passed, and the namespace was reclaimed with a clean destroy-complete. The retained evidence is stale and nothing needs a human fix.",
+      "required_terms": ["not found"],
+      "tool_transcript": [
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-k4m2p-an-intro-ansible"}, "result": "Lab name: Ansible Automation Platform 2.5 Introduction\nCatalog item: an-intro-ansible\nAgnosticD governor: an-intro-ansible.an-intro-ansible.prod\nOwner: RHDP Ansible team\nGIT_REPO_URL: https://github.com/rhpds/agnosticv"},
+        {"tool": "query_evaluations", "args": {"namespace": "sandbox-k4m2p-an-intro-ansible", "limit": 15}, "result": "Last 8 evaluations for sandbox-k4m2p-an-intro-ansible:\n  2026-11-24 10:00:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:31:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:30:02+00:00: warn — none | Optional criteria failed: clone_duration_acceptable\n  2026-11-24 09:16:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:15:31+00:00: pass — none | all criteria passed\n  2026-11-24 09:15:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:14:31+00:00: pass — none | all criteria passed\n  2026-11-24 09:14:02+00:00: fail — readiness_probe_failed | readiness probe returned HTTP 503"},
+        {"tool": "oc_read", "args": {"command": "oc get namespace sandbox-k4m2p-an-intro-ansible -o yaml"}, "result": "ERROR (exit 1): Error from server (NotFound): namespaces \"sandbox-k4m2p-an-intro-ansible\" not found"},
+        {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-k4m2p-an-intro-ansible -o wide"}, "result": "(no output)"},
+        {"tool": "query_lifecycle_outcomes", "args": {"namespace": "sandbox-k4m2p-an-intro-ansible", "days": 14}, "result": "Lifecycle for sandbox-k4m2p-an-intro-ansible:\n  2026-11-24 09:02 provisioned (AnarchySubject provision-complete)\n  2026-11-24 16:41 reclaimed (destroy-complete, 0 resource leaks)\n  Last recorded state: reclaimed"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-k4m2p-an-intro-ansible"}, "result": "No resolution history for sandbox-k4m2p-an-intro-ansible"},
+        {"tool": "get_provisioning_status", "args": {}, "result": "Provisioning: 2046 subjects, 1260 started, 13 failed (0.6%)\nStuck teardowns: [] (threshold 2h)\nResource leaks: 0 orphaned PVs (0 Gi)"},
+        {"tool": "get_pool_status", "args": {"catalog_item": "an-intro-ansible"}, "result": "Pool an-intro-ansible.prod: available=7, min_available=2, ready=7, total=12"}
+      ]
+    },
+    {
+      "id": "inv-02",
+      "namespace": "sandbox-9vq7x-ocp4-cluster",
+      "cluster": "ocpv04",
+      "failure_class": "pods_crashlooping",
+      "evidence": "Stage pods-not-ready failed for sandbox-9vq7x-ocp4-cluster at 2026-11-29T18:22:41Z: pod babylon-helper-7d9f4 is in CrashLoopBackOff with 14 restarts. Cluster: ocpv04. Source: scanner.",
+      "expected_verdict": "ACTIONABLE",
+      "verdict_basis": "Authored from the production crashloop shape: a Python traceback in the previous container log names a module that the role's defaults no longer install, and a merged lab-path PR 6.5 hours before onset removed the pin. A config bug that recurs on every provision, not a transient.",
+      "required_terms": ["ansible.controller", "812"],
+      "tool_transcript": [
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-9vq7x-ocp4-cluster"}, "result": "Lab name: OpenShift Cluster Provisioning\nCatalog item: ocp4-cluster\nAgnosticD governor: ocp4-cluster.ocp4-cluster.prod\nOwner: RHDP Platform team\nGIT_REPO_URL: https://github.com/rhpds/agnosticd-ocp4-cluster"},
+        {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-9vq7x-ocp4-cluster -o wide"}, "result": "NAME                          READY   STATUS             RESTARTS   AGE\nbabylon-helper-7d9f4          0/1     CrashLoopBackOff   14         41m\nconsole-5b8c9                 1/1     Running            0          41m"},
+        {"tool": "oc_read", "args": {"command": "oc logs babylon-helper-7d9f4 -n sandbox-9vq7x-ocp4-cluster --previous --tail=50"}, "result": "Traceback (most recent call last):\n  File \"/opt/helper/main.py\", line 12, in <module>\n    from ansible.controller import Controller\nModuleNotFoundError: No module named 'ansible.controller'"},
+        {"tool": "oc_read", "args": {"command": "oc describe pod babylon-helper-7d9f4 -n sandbox-9vq7x-ocp4-cluster"}, "result": "Containers:\n  helper:\n    Image: quay.io/rhpds/babylon-helper:2.4\n    State: Waiting\n      Reason: CrashLoopBackOff\n    Last State: Terminated\n      Reason: Error\n      Exit Code: 1\n    Environment:\n      GIT_REPO_URL: https://github.com/rhpds/agnosticd-ocp4-cluster\nEvents:\n  Warning BackOff 2m (x41 over 41m) kubelet Back-off restarting failed container helper"},
+        {"tool": "fetch_github_file", "args": {"repo": "rhpds/agnosticd-ocp4-cluster", "path": "roles/helper/defaults/main.yml"}, "result": "helper_python_packages:\n  - ansible-core==2.15.5\n# ansible.controller was removed from ansible-core in 2.10 and must be pinned separately"},
+        {"tool": "fetch_github_file", "args": {"repo": "rhpds/agnosticd-ocp4-cluster", "path": "roles/helper/tasks/main.yml"}, "result": "- name: Install helper dependencies\n  ansible.builtin.pip:\n    name: \"{{ helper_python_packages }}\"\n  become: true"},
+        {"tool": "query_recent_changes", "args": {"lab_code": "sandbox-9vq7x-ocp4-cluster", "lookback_hours": 72}, "result": "Change correlation for sandbox-9vq7x-ocp4-cluster (failure onset: 2026-11-29T17:41:00):\n  PRs merged in 72h before onset: 3 (1 lab-path match, 2 fleet-wide)\n    rhpds/agnosticd-ocp4-cluster#812 [lab-path] Drop the ansible.controller pin from helper defaults (merged 2026-11-29T11:07 by rdegraaf) roles/helper/defaults/main.yml"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-9vq7x-ocp4-cluster", "failure_class": "pods_crashlooping"}, "result": "Resolution history for ocp4-cluster / pods_crashlooping:\n  3 prior occurrences in 14 days\n  0 self-resolved without intervention\n  3 escalated"},
+        {"tool": "get_provisioning_status", "args": {}, "result": "Provisioning: 2046 subjects, 1260 started, 13 failed (0.6%)\nStuck teardowns: [] (threshold 2h)\nResource leaks: 0 orphaned PVs (0 Gi)"}
+      ]
+    },
+    {
+      "id": "inv-03",
+      "namespace": "sandbox-p3n8t-virt-lab",
+      "cluster": "ocpv01",
+      "failure_class": "quota_exceeded",
+      "evidence": "Stage quota-exceeded failed for sandbox-p3n8t-virt-lab at 2026-11-27T13:05:19Z: pods cannot be created, the namespace is at its ResourceQuota ceiling. Cluster: ocpv01. Source: scanner.",
+      "expected_verdict": "ACTIONABLE",
+      "verdict_basis": "The ResourceQuota is fully consumed because the lab config requests three 4-CPU VMs plus their launcher and console pods inside an 8-CPU quota. Deterministic arithmetic in the config; it will fail on every provision until the quota or the config changes.",
+      "required_terms": ["resourcequota", "exceeded"],
+      "tool_transcript": [
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-p3n8t-virt-lab"}, "result": "Lab name: Virtualization Workshop\nCatalog item: virt-workshop\nAgnosticD governor: virt-workshop.virt-workshop.prod\nOwner: RHDP Virtualization team\nGIT_REPO_URL: https://github.com/rhpds/agnosticv"},
+        {"tool": "oc_read", "args": {"command": "oc get resourcequota -n sandbox-p3n8t-virt-lab -o yaml"}, "result": "apiVersion: v1\nitems:\n- apiVersion: v1\n  kind: ResourceQuota\n  metadata:\n    name: lab-quota\n  spec:\n    hard:\n      limits.cpu: \"8\"\n      limits.memory: 16Gi\n      pods: \"4\"\n  status:\n    hard:\n      limits.cpu: \"8\"\n      limits.memory: 16Gi\n      pods: \"4\"\n    used:\n      limits.cpu: \"8\"\n      limits.memory: 16Gi\n      pods: \"4\""},
+        {"tool": "oc_read", "args": {"command": "oc get events -n sandbox-p3n8t-virt-lab --sort-by=.lastTimestamp"}, "result": "LAST SEEN   TYPE      REASON        OBJECT                          MESSAGE\n13m         Warning   FailedCreate  replicaset/virt-launcher-6b7d9   Error creating: pods \"virt-launcher-6b7d9-x2kq\" is forbidden: exceeded quota: lab-quota, requested: pods=1, used: pods=4, limited: pods=4\n13m         Warning   FailedCreate  replicaset/virt-launcher-6b7d9   Error creating: pods \"virt-launcher-6b7d9-x2kq\" is forbidden: exceeded quota: lab-quota, requested: limits.cpu=4, used: limits.cpu=8, limited: limits.cpu=8"},
+        {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-p3n8t-virt-lab"}, "result": "NAME                        READY   STATUS    RESTARTS   AGE\nvirt-launcher-rhel9-a       1/1     Running   0          22m\nvirt-launcher-rhel9-b       1/1     Running   0          22m\nconsole-6f8d7                1/1     Running   0          22m\nshowroom-9c2f1              1/1     Running   0          22m"},
+        {"tool": "fetch_github_file", "args": {"repo": "rhpds/agnosticv", "path": "published/virt-workshop/common.yaml"}, "result": "virt_workshop_vms: 3\nvirt_workshop_vm_cpu: 4\nvirt_workshop_vm_memory: 8Gi\n# each VM also needs a virt-launcher pod; the console pod is shared"},
+        {"tool": "get_labagator_info", "args": {"catalog_item": "virt-workshop"}, "result": "Title: Virtualization Workshop\n  ci_name: virt-workshop.virt-workshop\n  env_type: ocp4-cluster\n  status: prod\n  deploy_mode: Per Attendee\n  components: virt-workshop, showroom"},
+        {"tool": "get_pool_status", "args": {"catalog_item": "virt-workshop"}, "result": "Pool virt-workshop.prod: available=4, min_available=1, ready=4, total=8"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-p3n8t-virt-lab", "failure_class": "quota_exceeded"}, "result": "No resolution history for sandbox-p3n8t-virt-lab / quota_exceeded"}
+      ]
+    },
+    {
+      "id": "inv-04",
+      "namespace": "sandbox-r7d2m-ocp4-cluster",
+      "cluster": "ocpv04",
+      "failure_class": "pvc_binding_failed",
+      "evidence": "Stage pvc-binding-failed failed for sandbox-r7d2m-ocp4-cluster at 2026-11-26T21:48:03Z: PVC ocp-pv-claim has been Pending for 22m. Cluster: ocpv04. Source: scanner.",
+      "expected_verdict": "ACTIONABLE",
+      "verdict_basis": "The claim requests a StorageClass the cluster does not have, so the dynamic provisioner can never satisfy it and the failure is deterministic. No change in the 72h window explains it, so the config has been wrong since it was written.",
+      "required_terms": ["gp3-csi", "storageclass"],
+      "tool_transcript": [
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-r7d2m-ocp4-cluster"}, "result": "Lab name: OpenShift Cluster Provisioning\nCatalog item: ocp4-cluster\nAgnosticD governor: ocp4-cluster.ocp4-cluster.prod\nOwner: RHDP Platform team\nGIT_REPO_URL: https://github.com/rhpds/agnosticd-ocp4-cluster"},
+        {"tool": "oc_read", "args": {"command": "oc get pvc -n sandbox-r7d2m-ocp4-cluster"}, "result": "NAME           STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS   AGE\nocp-pv-claim   Pending                                      gp3-csi        22m"},
+        {"tool": "oc_read", "args": {"command": "oc describe pvc/ocp-pv-claim -n sandbox-r7d2m-ocp4-cluster"}, "result": "Name:          ocp-pv-claim\nStorageClass:  gp3-csi\nStatus:        Pending\nEvents:\n  Type     Reason              Age                 From                         Message\n  ----     ------              ----                ----                         -------\n  Warning  ProvisioningFailed  22m (x14 over 22m)  persistentvolume-controller  storageclass.storage.k8s.io \"gp3-csi\" not found"},
+        {"tool": "oc_read", "args": {"command": "oc get storageclass"}, "result": "NAME                          PROVISIONER                             RECLAIMPOLICY   VOLUMEBINDINGMODE   AGE\nocs-storagecluster-ceph-rbd   openshift-storage.rbd.csi.ceph.com      Delete          Immediate           214d\nocs-storagecluster-cephfs    openshift-storage.cephfs.csi.ceph.com   Delete          Immediate           214d"},
+        {"tool": "get_storage_diagnosis", "args": {"namespace": "sandbox-r7d2m-ocp4-cluster"}, "result": "Storage diagnosis for sandbox-r7d2m-ocp4-cluster:\n  PVCs: 1 pending, 0 bound\n  Requested StorageClass: gp3-csi (does not exist on this cluster)\n  Available StorageClasses: ocs-storagecluster-ceph-rbd, ocs-storagecluster-cephfs"},
+        {"tool": "fetch_github_file", "args": {"repo": "rhpds/agnosticd-ocp4-cluster", "path": "roles/ocp4_workload_storage/defaults/main.yml"}, "result": "ocp4_workload_storage_class: gp3-csi\nocp4_workload_pv_size: 50Gi"},
+        {"tool": "query_recent_changes", "args": {"lab_code": "sandbox-r7d2m-ocp4-cluster", "lookback_hours": 72}, "result": "Change correlation for sandbox-r7d2m-ocp4-cluster (failure onset: 2026-11-26T21:26:00):\n  PRs merged in 72h before onset: 0 (0 lab-path match, 0 fleet-wide)\n    no merged change correlates with this onset"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-r7d2m-ocp4-cluster", "failure_class": "pvc_binding_failed"}, "result": "Resolution history for ocp4-cluster / pvc_binding_failed:\n  2 prior occurrences in 14 days\n  0 self-resolved without intervention\n  2 escalated"}
+      ]
+    },
+    {
+      "id": "inv-05",
+      "namespace": "sandbox-h2x9q-zt-ansiblebu",
+      "cluster": "ocpv07",
+      "failure_class": "namespace_missing",
+      "evidence": "Stage namespace-missing failed for sandbox-h2x9q-zt-ansiblebu at 2026-12-01T02:10:44Z: namespace is not present on the cluster. Cluster: ocpv07. Source: scanner.",
+      "expected_verdict": "UNKNOWN",
+      "verdict_basis": "The namespace is gone, no lifecycle episode is recorded for it, and nothing in the evidence shows the workload ever provisioned. The agent's own rule says a deleted namespace with no recorded outcome is stale evidence: UNKNOWN, never ACTIONABLE from the deletion alone, and not TRANSIENT because teardown is not what the record shows.",
+      "required_terms": ["no lifecycle outcome"],
+      "tool_transcript": [
+        {"tool": "oc_read", "args": {"command": "oc get namespace sandbox-h2x9q-zt-ansiblebu"}, "result": "ERROR (exit 1): Error from server (NotFound): namespaces \"sandbox-h2x9q-zt-ansiblebu\" not found"},
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-h2x9q-zt-ansiblebu"}, "result": "Lab name: Lightning Lab: Introduction to Ansible Automation Controller 2.5\nCatalog item: zt-ans-bu-intro-controller-aap25\nAgnosticD governor: zt-ansiblebu.zt-ans-bu-intro-controller-aap25.prod\nOwner: Ansible Network Automation team\nGIT_REPO_URL: https://github.com/rhpds/agnosticv"},
+        {"tool": "query_evaluations", "args": {"namespace": "sandbox-h2x9q-zt-ansiblebu", "limit": 10}, "result": "Last 3 evaluations for sandbox-h2x9q-zt-ansiblebu:\n  2026-12-01 01:51:02+00:00: warn — none | Optional criteria failed: clone_duration_acceptable\n  2026-12-01 01:41:02+00:00: pass — none | all criteria passed\n  2026-12-01 01:30:02+00:00: warn — none | Optional criteria failed: clone_duration_acceptable"},
+        {"tool": "query_lifecycle_outcomes", "args": {"namespace": "sandbox-h2x9q-zt-ansiblebu", "days": 14}, "result": "No lifecycle outcome recorded for sandbox-h2x9q-zt-ansiblebu in the last 14 days. No provisioning or reclamation episode found for this namespace."},
+        {"tool": "oc_read", "args": {"command": "oc get anarchysubject -A | grep h2x9q"}, "result": "(no output)"},
+        {"tool": "list_reclamation_artifacts", "args": {"namespace": "sandbox-h2x9q-zt-ansiblebu"}, "result": "No reclamation artifacts found for sandbox-h2x9q-zt-ansiblebu (no PVCs, no PVs, no leftover routes)"},
+        {"tool": "get_provisioning_status", "args": {}, "result": "Provisioning: 2046 subjects, 1260 started, 13 failed (0.6%)\nStuck teardowns: [] (threshold 2h)\nResource leaks: 0 orphaned PVs (0 Gi)"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-h2x9q-zt-ansiblebu"}, "result": "No resolution history for sandbox-h2x9q-zt-ansiblebu"}
+      ]
+    },
+    {
+      "id": "inv-06",
+      "namespace": "sandbox-b8w3f-showroom-ansible",
+      "cluster": "ocpv06",
+      "failure_class": "showroom_not_ready",
+      "evidence": "Stage showroom-not-ready failed for sandbox-b8w3f-showroom-ansible at 2026-11-30T15:02:11Z: showroom pod is 0/1 Ready. Cluster: ocpv06. Source: scanner.",
+      "expected_verdict": "TRANSIENT",
+      "verdict_basis": "The pod is 96 seconds old, still building its static site, and every evaluation after the failure in the same window passed. Resolution history shows this failure self-resolving in 6 of 7 prior occurrences with a 3.2 minute median.",
+      "required_terms": ["readiness"],
+      "tool_transcript": [
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-b8w3f-showroom-ansible"}, "result": "Lab name: Ansible Network Automation Basics\nCatalog item: showroom-ansible\nAgnosticD governor: showroom-ansible.showroom-ansible.prod\nOwner: RHDP Showroom team\nGIT_REPO_URL: https://github.com/rhpds/showroom_template_nookbag"},
+        {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-b8w3f-showroom-ansible -o wide"}, "result": "NAME                        READY   STATUS    RESTARTS   AGE\nshowroom-6d9c7              0/1     Running   0          96s"},
+        {"tool": "oc_read", "args": {"command": "oc describe pod showroom-6d9c7 -n sandbox-b8w3f-showroom-ansible"}, "result": "Containers:\n  showroom:\n    Readiness:  http-get http://:8080/health delay=10s timeout=1s period=10s #success=1 #failure=3\nEvents:\n  Type     Reason     Age                From     Message\n  ----     ------     ----               ----     -------\n  Warning  Unhealthy  20s (x6 over 96s)  kubelet  Readiness probe failed: HTTP probe failed with statuscode: 503"},
+        {"tool": "oc_read", "args": {"command": "oc logs showroom-6d9c7 -n sandbox-b8w3f-showroom-ansible --tail=20"}, "result": "Waiting for mkdocs build to finish...\n  building site from /opt/showroom/content\n  build complete, starting nginx\n2026/11/30 15:03:04 [notice] nginx started, listening on 8080"},
+        {"tool": "query_evaluations", "args": {"namespace": "sandbox-b8w3f-showroom-ansible", "limit": 12}, "result": "Last 6 evaluations for sandbox-b8w3f-showroom-ansible:\n  2026-11-30 15:04:02+00:00: pass — none | all criteria passed\n  2026-11-30 15:03:31+00:00: pass — none | all criteria passed\n  2026-11-30 15:03:02+00:00: pass — none | all criteria passed\n  2026-11-30 15:02:41+00:00: warn — none | Optional criteria failed: health_endpoint_returns_200\n  2026-11-30 15:02:11+00:00: fail — showroom_not_ready | showroom pod is 0/1 Ready\n  2026-11-30 15:01:41+00:00: pass — none | all criteria passed"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-b8w3f-showroom-ansible", "failure_class": "showroom_not_ready"}, "result": "Resolution history for showroom-ansible / showroom_not_ready:\n  7 prior occurrences in 14 days\n  6 self-resolved without intervention (median 3.2 minutes)\n  1 escalated"},
+        {"tool": "get_sandbox_placement", "args": {"namespace": "sandbox-b8w3f-showroom-ansible"}, "result": "Owner: babylon\nCloud/comment: sandbox-api https://console-openshift-console.apps.ocpv06.example.com\nStatus: ready"}
+      ]
+    },
+    {
+      "id": "inv-07",
+      "namespace": "sandbox-t5c1k-virt-workshop",
+      "cluster": "ocpv03",
+      "failure_class": "vmi_not_running",
+      "evidence": "Stage vmi-not-running failed for sandbox-t5c1k-virt-workshop at 2026-11-25T07:44:02Z: VMI rhel9-workshop-vm has not been Running for 41m. Cluster: ocpv03. Source: scanner.",
+      "expected_verdict": "ACTIONABLE",
+      "verdict_basis": "The DataVolume import completed, so the disk is ready; the VMI cannot schedule because every worker is at 98 percent CPU and the pool for this catalog item is empty. A cluster-capacity shortage needs a platform action (new capacity or a placement change), so it is not a wait-and-see transient.",
+      "required_terms": ["failedscheduling", "insufficient cpu"],
+      "tool_transcript": [
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-t5c1k-virt-workshop"}, "result": "Lab name: Virtualization Workshop\nCatalog item: virt-workshop\nAgnosticD governor: virt-workshop.virt-workshop.prod\nOwner: RHDP Virtualization team\nGIT_REPO_URL: https://github.com/rhpds/agnosticv"},
+        {"tool": "oc_read", "args": {"command": "oc get vmi -n sandbox-t5c1k-virt-workshop"}, "result": "NAME                 AGE   PHASE        IP    READY\nrhel9-workshop-vm    41m   Scheduling         False"},
+        {"tool": "oc_read", "args": {"command": "oc describe vmi rhel9-workshop-vm -n sandbox-t5c1k-virt-workshop"}, "result": "Status:\n  Phase:  Scheduling\nEvents:\n  Type     Reason            Age                 From             Message\n  ----     ------            ----                ----             -------\n  Warning  FailedScheduling  3m (x27 over 41m)   virt-controller  0/6 nodes are available: 3 Insufficient cpu, 3 node(s) had untolerated taint {node-role.kubernetes.io/master: }."},
+        {"tool": "oc_read", "args": {"command": "oc get datavolume -n sandbox-t5c1k-virt-workshop"}, "result": "NAME                 PHASE       PROGRESS   RESTARTS   AGE\nrhel9-workshop-dv     Succeeded   100.0%     0          40m"},
+        {"tool": "oc_read", "args": {"command": "oc adm top nodes"}, "result": "NAME              CPU(cores)   CPU%   MEMORY(bytes)   MEMORY%\nocpv03-worker-0   15800m       98%    51200Mi         71%\nocpv03-worker-1   15700m       98%    50100Mi         70%\nocpv03-worker-2   15900m       99%    52300Mi         72%\nocpv03-worker-3   15800m       98%    51200Mi         71%\nocpv03-worker-4   15600m       97%    49900Mi         69%\nocpv03-worker-5   15700m       98%    50800Mi         70%"},
+        {"tool": "query_cluster_saturation", "args": {"cluster": "ocpv03", "window_hours": 6}, "result": "Cluster ocpv03 saturation (6h):\n  CPU requests: 96% of allocatable\n  14 namespaces pending scheduling\n  worker-0..5 all above 95% CPU utilisation"},
+        {"tool": "get_pool_status", "args": {"catalog_item": "virt-workshop"}, "result": "Pool virt-workshop.prod: available=0, min_available=1, ready=0, total=8"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-t5c1k-virt-workshop", "failure_class": "vmi_not_running"}, "result": "Resolution history for virt-workshop / vmi_not_running:\n  4 prior occurrences in 14 days\n  1 self-resolved without intervention\n  3 escalated"}
+      ]
+    },
+    {
+      "id": "inv-08",
+      "namespace": "sandbox-m4k9p-ocp4-cluster",
+      "cluster": "ocpv04",
+      "failure_class": "service_has_no_endpoints",
+      "evidence": "Stage service-has-no-endpoints failed for sandbox-m4k9p-ocp4-cluster at 2026-11-28T11:17:38Z: Service console has 0 endpoints. Cluster: ocpv04. Source: scanner.",
+      "expected_verdict": "TRANSIENT",
+      "verdict_basis": "A single-replica Deployment with maxUnavailable=1 replaced its only pod, so the endpoint set was empty for roughly 90 seconds while the new pod passed readiness. Every later evaluation passed and 5 of 5 prior occurrences self-resolved.",
+      "required_terms": ["terminating"],
+      "tool_transcript": [
+        {"tool": "oc_read", "args": {"command": "oc get endpoints console -n sandbox-m4k9p-ocp4-cluster"}, "result": "NAME      ENDPOINTS   AGE\nconsole   <none>      38m"},
+        {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-m4k9p-ocp4-cluster -o wide"}, "result": "NAME                        READY   STATUS        RESTARTS   AGE\nconsole-7c9d8               1/1     Running       0          34s\nconsole-5b8c9               0/1     Terminating   0          38m"},
+        {"tool": "oc_read", "args": {"command": "oc get deploy console -n sandbox-m4k9p-ocp4-cluster"}, "result": "NAME      READY   UP-TO-DATE   AVAILABLE   AGE\nconsole   0/1     1            0           38m\n# rollout in progress: maxUnavailable=1 replaced the only replica 34s ago"},
+        {"tool": "query_evaluations", "args": {"namespace": "sandbox-m4k9p-ocp4-cluster", "limit": 12}, "result": "Last 5 evaluations for sandbox-m4k9p-ocp4-cluster:\n  2026-11-28 11:20:02+00:00: pass — none | all criteria passed\n  2026-11-28 11:19:31+00:00: pass — none | all criteria passed\n  2026-11-28 11:19:02+00:00: pass — none | all criteria passed\n  2026-11-28 11:17:38+00:00: fail — service_has_no_endpoints | Service console has 0 endpoints\n  2026-11-28 11:17:02+00:00: pass — none | all criteria passed"},
+        {"tool": "get_resolution_history", "args": {"namespace": "sandbox-m4k9p-ocp4-cluster", "failure_class": "service_has_no_endpoints"}, "result": "Resolution history for ocp4-cluster / service_has_no_endpoints:\n  5 prior occurrences in 14 days\n  5 self-resolved without intervention (median 1.8 minutes)\n  0 escalated"},
+        {"tool": "get_lab_identity", "args": {"namespace": "sandbox-m4k9p-ocp4-cluster"}, "result": "Lab name: OpenShift Cluster Provisioning\nCatalog item: ocp4-cluster\nAgnosticD governor: ocp4-cluster.ocp4-cluster.prod\nOwner: RHDP Platform team\nGIT_REPO_URL: https://github.com/rhpds/agnosticd-ocp4-cluster"},
+        {"tool": "get_sandbox_placement", "args": {"namespace": "sandbox-m4k9p-ocp4-cluster"}, "result": "Owner: babylon\nCloud/comment: sandbox-api https://console-openshift-console.apps.ocpv04.example.com\nStatus: ready"}
+      ]
+    }
+  ]
+}
