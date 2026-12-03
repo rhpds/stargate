@@ -7,6 +7,7 @@ unhealthy_endpoints, healthy_count, unhealthy_count — with model ids like
 """
 
 import json
+import time
 from unittest.mock import patch
 
 import pytest
@@ -211,6 +212,7 @@ def test_run_health_check_emits_events(client, monkeypatch):
     config-invalid models in metadata."""
     from api.routers._shared import _event_bus
     _event_bus.history.clear()
+    monkeypatch.setattr("collectors.llm_health._announced", {})
 
     fake_report = {
         "gateways": {"racmaas": "native"},
@@ -253,6 +255,115 @@ def test_run_health_check_emits_events(client, monkeypatch):
     assert e.metadata["failing_models"] == ["gpt-oss-120b", "qwen3-235b"]
     assert e.metadata["config_invalid_models"] == ["converse-x"]
     assert "remediation" in e.metadata
+    _event_bus.history.clear()
+
+
+def _degraded_report(models, config_invalid=()):
+    """Minimal probe_gateways-shaped report for the announcement tests."""
+    return {
+        "gateways": {"racmaas": "native"},
+        "models_probed": len(models), "passing": 0, "warned": 0,
+        "failing": len(models),
+        "failing_models": [f"racmaas/{m}" for m in models],
+        "config_invalid": len(config_invalid),
+        "config_invalid_models": [f"racmaas/{m}" for m in config_invalid],
+        "slow_models": [],
+        "results": [
+            {"gateway": "racmaas", "model": m, "outcome": "fail",
+             "failure_class": "model_endpoint_error", "message": "conn",
+             "probed_at": "2026-12-01T21:00:00+00:00"}
+            for m in models
+        ],
+        "probed_at": "2026-12-01T21:00:00+00:00",
+    }
+
+
+def test_degraded_announcement_survives_bus_churn(client, monkeypatch):
+    """One announcement per gateway per TTL even when the event-bus ring
+    buffer rolls over between probes.
+
+    Regression: dedup used to scan _event_bus.history, a 1000-event ring
+    buffer that on a busy bus expires inside the 15m probe interval — the
+    same chronic failure re-announced every other probe (4 paired
+    primary/racmaas events per 90m in production on 1 Dec 2026).
+    """
+    from api.routers._shared import _event_bus
+    from db.database import Base
+    from tests.conftest import TestSession, test_engine
+
+    _event_bus.history.clear()
+    monkeypatch.setattr("collectors.llm_health._announced", {})
+    monkeypatch.setattr("collectors.llm_health.probe_gateways",
+                        lambda force=False: _degraded_report(["gpt-oss-120b"]))
+    monkeypatch.setattr("collectors.llm_health.record_probe_evaluations",
+                        lambda report, db: 0)
+
+    from collectors.llm_health import run_health_check
+
+    Base.metadata.create_all(bind=test_engine)
+    db = TestSession()
+    try:
+        run_health_check(db, force=True)
+        assert len([e for e in _event_bus.history
+                    if e.event_type == "llm_gateway_degraded"]) == 1
+
+        # Bus churn: the announcement itself scrolls out of history. The
+        # throttle must hold anyway — this is the regression.
+        _event_bus.history.clear()
+        run_health_check(db, force=True)
+    finally:
+        db.rollback()
+        db.close()
+
+    assert not [e for e in _event_bus.history
+                if e.event_type == "llm_gateway_degraded"]
+    _event_bus.history.clear()
+
+
+def test_degraded_announcement_repeats_after_ttl_or_recovery(client, monkeypatch):
+    """The throttle releases on TTL expiry and, sooner, on recovery."""
+    from api.routers._shared import _event_bus
+    from db.database import Base
+    from tests.conftest import TestSession, test_engine
+
+    _event_bus.history.clear()
+    announced = {"racmaas": time.time() - 10}
+    monkeypatch.setattr("collectors.llm_health._announced", announced)
+    monkeypatch.setattr("collectors.llm_health.record_probe_evaluations",
+                        lambda report, db: 0)
+    monkeypatch.setattr("collectors.llm_health.probe_gateways",
+                        lambda force=False: _degraded_report(["gpt-oss-120b"]))
+
+    from collectors.llm_health import run_health_check
+
+    Base.metadata.create_all(bind=test_engine)
+    db = TestSession()
+    try:
+        # Inside the TTL: silent, and the timestamp is not refreshed.
+        run_health_check(db, force=True)
+        assert not [e for e in _event_bus.history
+                    if e.event_type == "llm_gateway_degraded"]
+
+        # Past the TTL: announces again.
+        announced["racmaas"] = time.time() - (3600 + 1)
+        run_health_check(db, force=True)
+        assert len([e for e in _event_bus.history
+                    if e.event_type == "llm_gateway_degraded"]) == 1
+        _event_bus.history.clear()
+
+        # Healthy on one probe, failing on the next: announces immediately.
+        monkeypatch.setattr("collectors.llm_health.probe_gateways",
+                            lambda force=False: _degraded_report([]))
+        run_health_check(db, force=True)
+        assert announced == {}
+        monkeypatch.setattr("collectors.llm_health.probe_gateways",
+                            lambda force=False: _degraded_report(["gpt-oss-120b"]))
+        run_health_check(db, force=True)
+        assert len([e for e in _event_bus.history
+                    if e.event_type == "llm_gateway_degraded"]) == 1
+    finally:
+        db.rollback()
+        db.close()
     _event_bus.history.clear()
 
 

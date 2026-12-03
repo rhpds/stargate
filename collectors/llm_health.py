@@ -52,6 +52,17 @@ HEALTH_TIMEOUT_SECONDS = float(os.environ.get("STARGATE_LLM_HEALTH_ENDPOINT_TIME
 _health_cache: Dict[str, Any] = {"data": None, "ts": 0.0}
 _CACHE_TTL = 300
 
+# Degradation announcements are throttled per gateway by a timestamp, not by
+# scanning the event bus. The bus history is an in-memory ring buffer of 1000
+# events; on a busy bus it rolls over well inside the 15m probe interval, so a
+# chronic failure re-announced on every other probe. Observed in production
+# 1 Dec 2026: four paired primary/racmaas announcements per 90m instead of one
+# per gateway-hour. Keys are gateway names; values are epoch seconds.
+ANNOUNCE_TTL_SECONDS = float(
+    os.environ.get("STARGATE_LLM_HEALTH_ANNOUNCE_SECONDS", "3600")
+)
+_announced: Dict[str, float] = {}
+
 
 def _targets() -> List[Dict[str, str]]:
     """Gateway targets: explicit config + the primary LiteLLM gateway."""
@@ -302,7 +313,9 @@ def run_health_check(db, force: bool = False) -> Dict[str, Any]:
     """Probe, record evaluations, and emit degradation events.
 
     Shared by the dashboard endpoint and the scheduled background loop —
-    one code path for the whole health pipeline.
+    one code path for the whole health pipeline. Announcements are throttled
+    per gateway to one per ANNOUNCE_TTL_SECONDS, tracked by timestamp rather
+    than by event-bus history (which rolls over inside the probe interval).
     """
     import logging
 
@@ -315,19 +328,23 @@ def run_health_check(db, force: bool = False) -> Dict[str, Any]:
         )
         recorded = 0
 
-    if report.get("failing"):
+    gateways_failing = sorted({f.split("/")[0] for f in report.get("failing_models", [])})
+    now_ts = time.time()
+
+    # Recovered gateways drop out of the throttle so a *new* failure announces
+    # immediately rather than waiting out the TTL.
+    for gw in [g for g in _announced if g not in gateways_failing]:
+        _announced.pop(gw, None)
+
+    announce = [
+        gw for gw in gateways_failing
+        if now_ts - _announced.get(gw, 0.0) >= ANNOUNCE_TTL_SECONDS
+    ]
+    if announce:
         from events.models import Event as StarGateEvent
         from api.routers._shared import _event_bus
 
-        recent = {
-            (e.metadata or {}).get("gateway")
-            for e in _event_bus.history
-            if e.event_type == "llm_gateway_degraded"
-        }
-        gateways_failing = sorted({f.split("/")[0] for f in report["failing_models"]})
-        for gw in gateways_failing:
-            if gw in recent:
-                continue
+        for gw in announce:
             failing = [f.split("/", 1)[1] for f in report["failing_models"] if f.startswith(gw + "/")]
             _event_bus.emit(StarGateEvent(
                 event_type="llm_gateway_degraded",
@@ -352,6 +369,7 @@ def run_health_check(db, force: bool = False) -> Dict[str, Any]:
                     ),
                 },
             ))
+            _announced[gw] = now_ts
 
     report["evaluations_recorded"] = recorded
     return report
