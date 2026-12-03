@@ -86,6 +86,23 @@ def _cases_id(cases_path: Path) -> str:
 # ---------- tools replay ----------
 
 
+# Tools the system prompt orders the agent to call before it may conclude, whose
+# arguments are free text and whose honest answer in these cases is "nothing was
+# found". Replaying them from the transcript is impossible (a query string can
+# never match a recording by value) and refusing them is wrong (the case really
+# does hold no knowledge hit and no change record), so the replay answers the way
+# the live tool would have. Only consulted when the case holds no recording for
+# that tool, so a case that does hold a PR still returns it.
+ABSENT_TOOLS = {
+    "search_knowledge": "No documented knowledge matches this symptom.",
+    "query_recent_changes": (
+        "Recent changes (PRs last 72h, tickets last 7d):\n"
+        "  GitHub PRs: 0 merged in window (no matching PRs)\n"
+        "  Jira: no matching tickets"
+    ),
+}
+
+
 class ReplayTools:
     """Deterministic stand-in for `_dispatch_tool`.
 
@@ -94,11 +111,21 @@ class ReplayTools:
     recording. A call for a different query is a miss, returned as an explicit
     miss so the model can see the fixture boundary instead of silently getting
     the wrong evidence.
+
+    Two exceptions, both about questions whose honest answer is "nothing":
+
+    - a case with exactly one recording for a tool answers any phrasing of that
+      tool (free-text arguments can never match by value);
+    - `ABSENT_TOOLS` answers "no records" when the case holds none, because the
+      system prompt *instructs* the agent to call those two before concluding —
+      without them every run is guaranteed a miss on a step the prompt demands.
+      The default never shadows a recording, so a case that does hold a change
+      record still returns it.
     """
 
     def __init__(self, transcript: list):
         self.entries = list(transcript or [])
-        self.stats = {"exact": 0, "subset": 0, "miss": 0, "queries": []}
+        self.stats = {"exact": 0, "subset": 0, "single": 0, "default": 0, "miss": 0, "queries": []}
 
     def _match(self, name: str, args: dict):
         candidates = [entry for entry in self.entries if entry.get("tool") == name]
@@ -107,7 +134,7 @@ class ReplayTools:
                 return entry, "exact"
         # Call is a subset of a recording: asking less specifically still has an answer.
         subset = [entry for entry in candidates
-                  if all(args.get(key) == value for key, value in args.items())
+                  if all((entry.get("args") or {}).get(key) == value for key, value in args.items())
                   and set(args) <= set(entry.get("args") or {})]
         if subset:
             subset.sort(key=lambda entry: len(entry.get("args") or {}))
@@ -118,13 +145,24 @@ class ReplayTools:
         if superset:
             superset.sort(key=lambda entry: -len(entry.get("args") or {}))
             return superset[0], "subset"
+        # Exactly one recording for this tool and no argument overlap: the case
+        # holds one answer to this question, so any phrasing of it gets that
+        # answer. This is what makes a free-text tool replayable at all — its
+        # arguments (search_knowledge's query) can never match by value, and the
+        # system prompt tells the agent to call it before concluding.
+        if len(candidates) == 1:
+            return candidates[0], "single"
         return None, "miss"
 
     def __call__(self, name: str, args: dict, cluster: str, kubeconfig_dir: str) -> str:
         args = {key: value for key, value in (args or {}).items() if value is not None}
         entry, kind = self._match(name, args)
+        if entry is None and name in ABSENT_TOOLS:
+            kind = "default"
         self.stats[kind] += 1
         self.stats["queries"].append({"tool": name, "args": args, "match": kind})
+        if kind == "default":
+            return ABSENT_TOOLS[name]
         if entry is not None:
             return str(entry.get("result", ""))
         return (f"REPLAY MISS: no recorded result for {name}({json.dumps(args, sort_keys=True)}) "
@@ -177,8 +215,26 @@ def fabricated_identifiers(text: str, case: dict) -> list:
 
 
 def grade(case: dict, analysis: str) -> dict:
+    """Deterministic composite: right verdict, and evidence the case really holds.
+
+    Two kinds of evidence requirement, because they fail differently:
+
+    - ``required_terms`` — tokens any correct report must contain, chosen so
+      that they are unavoidable rather than merely plausible (``gp3-csi`` for a
+      claim on a StorageClass the cluster does not have; ``812`` for the PR that
+      broke it).
+    - ``required_any_terms`` — at least one of a set, for evidence a correct
+      analysis may phrase several ways. The first live run scored a *correct*
+      inv-01 report RED because the case demanded the literal string "not
+      found": that encoded the investigation path the author happened to take,
+      not a property of a correct diagnosis. This list is how a case says "show
+      me you saw the recovery" without dictating the sentence.
+    """
     lowered = (analysis or "").lower()
     missing = [term for term in case.get("required_terms", []) if term.lower() not in lowered]
+    any_terms = case.get("required_any_terms") or []
+    if any_terms and not any(term.lower() in lowered for term in any_terms):
+        missing.append("any of: " + " | ".join(any_terms))
     verdict = parse_verdict(analysis)
     return {
         "observed_verdict": verdict,
@@ -305,7 +361,7 @@ def run_qualification(models: list, trials: int, output_dir: Path, mode: str = "
                     "grounded": False, "required_missing": list(case.get("required_terms", [])),
                     "fabricated_identifiers": [],
                     "outcome": "completed", "quality": "RED",
-                    "tool_calls": 0, "replay_misses": 0, "iterations": 0,
+                    "tool_calls": 0, "replay_misses": 0, "replay_stats": {}, "iterations": 0,
                     "fallback": False, "wall_seconds": 0.0, "cost_estimate": None,
                     "model_calls": 0, "analysis_chars": 0, "analysis": "",
                 }
@@ -321,6 +377,9 @@ def run_qualification(models: list, trials: int, output_dir: Path, mode: str = "
                     row.update(
                         tool_calls=len(result.get("tool_calls") or []),
                         replay_misses=(result.get("replay") or {}).get("miss", 0),
+                        # The full dispatcher log, including every query: a miss is
+                        # only diagnosable if you can see which question was asked.
+                        replay_stats=dict(result.get("replay") or {}),
                         iterations=result.get("iterations") or 0,
                         fallback=bool(result.get("fallback")),
                         wall_seconds=result.get("wall_seconds") or 0.0,
@@ -408,6 +467,11 @@ def build_card(run_dir: Path) -> dict:
         tool_counts = [row["tool_calls"] for row in completed]
         mean_tools = _mean(tool_counts)
         replay_misses = sum(row.get("replay_misses") or 0 for row in system_rows)
+        # Replay relaxations are reported, not hidden: a "single" or "default"
+        # answer is still grounded in the case, but it is less exacting than a
+        # matched recording and the reader should see how often it was used.
+        replay_single = sum((row.get("replay_stats") or {}).get("single", 0) for row in system_rows)
+        replay_default = sum((row.get("replay_stats") or {}).get("default", 0) for row in system_rows)
         walls = [row["wall_seconds"] for row in completed]
 
         gates = {
@@ -432,6 +496,7 @@ def build_card(run_dir: Path) -> dict:
             f"mean {mean_tools:.1f} tool calls, {_mean([row['iterations'] for row in completed]):.1f} iterations, "
             f"${_mean(costs):.3f}/case" + (f" over {len(costs)} priced trials" if costs else " (no priced trials)")
             + f", {fallbacks} fallback run(s), {replay_misses} replay miss(es)"
+            + f", {replay_single} single-recording answer(s), {replay_default} absent-tool default(s)"
             + (", fabricated provenance: " + ", ".join(fabrication_checked) if fabrication_checked else "")
             + ("" if verified else " NO TRIAL COMPLETED — every gate is credited RED, not green.")
             + "."

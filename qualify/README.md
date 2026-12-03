@@ -96,8 +96,16 @@ export STARGATE_LITELLM_API_KEY=<runtime key>
   **not** from the incumbent model's own report. A reference cannot drift
   toward whatever the model already says.
 - Grading is deterministic and composite: the verdict word must match **and**
-  the report must quote the evidence term that decides the case. A model that
+  the report must quote the evidence that decides the case. A model that
   guesses the majority verdict scores zero on the composite.
+- Evidence is required two ways, because they fail differently.
+  `required_terms` are tokens any correct report must contain, chosen so they
+  are unavoidable (`gp3-csi` for a claim on a StorageClass the cluster lacks).
+  `required_any_terms` is a set of which at least one must appear, for evidence
+  a correct analysis may phrase several ways: the first live run scored a
+  *correct* report RED for missing the literal string "not found", which
+  encoded the author's investigation path rather than a property of the
+  diagnosis.
 - Fabricated provenance is checked and reported: naming a cluster or sandbox
   the case never showed is the failure mode a verdict-only metric cannot see.
 - No LLM grades this run. Tool-call count, iterations, wall time, cost and
@@ -117,7 +125,12 @@ The transcript is recorded, so the card's evidence label is `REHEARSAL`: it
 measures verdict agreement, evidence citation and cost on eight authored
 cases, not root-cause quality on novel failures, and not the live-cluster
 tool path. A model that asks for evidence the case does not hold gets an
-explicit `REPLAY MISS`, which is counted rather than silently ignored. No
+explicit `REPLAY MISS`, which is counted rather than silently ignored. Two
+replay relaxations are also counted and reported on the card, so a reader can
+see how much of a run rested on them: a tool the case records exactly once
+answers any phrasing of that tool (free-text arguments cannot match by value),
+and `search_knowledge` / `query_recent_changes` — which the system prompt
+orders the agent to call — answer "no records" when the case holds none. No
 authorization, no remediation authority, and a passing card does not exempt
 the agent from re-qualification as prompts, tools or models change.
 

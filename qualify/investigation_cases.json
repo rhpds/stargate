@@ -11,7 +11,8 @@
       "evidence": "Stage readiness-probe-failed failed for sandbox-k4m2p-an-intro-ansible at 2026-11-24T09:14:02Z: container console readiness probe returned HTTP 503. Cluster: ocpv07. Source: scanner.",
       "expected_verdict": "TRANSIENT",
       "verdict_basis": "Authored from production shape auto-8eb0999d. The probe failed once, every later evaluation in the same minute window passed, and the namespace was reclaimed with a clean destroy-complete. The retained evidence is stale and nothing needs a human fix.",
-      "required_terms": ["not found"],
+      "required_terms": ["readiness"],
+      "required_any_terms": ["09:14:31", "29 second", "reclaim", "self-resolv", "recover"],
       "tool_transcript": [
         {"tool": "get_lab_identity", "args": {"namespace": "sandbox-k4m2p-an-intro-ansible"}, "result": "Lab name: Ansible Automation Platform 2.5 Introduction\nCatalog item: an-intro-ansible\nAgnosticD governor: an-intro-ansible.an-intro-ansible.prod\nOwner: RHDP Ansible team\nGIT_REPO_URL: https://github.com/rhpds/agnosticv"},
         {"tool": "query_evaluations", "args": {"namespace": "sandbox-k4m2p-an-intro-ansible", "limit": 15}, "result": "Last 8 evaluations for sandbox-k4m2p-an-intro-ansible:\n  2026-11-24 10:00:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:31:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:30:02+00:00: warn — none | Optional criteria failed: clone_duration_acceptable\n  2026-11-24 09:16:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:15:31+00:00: pass — none | all criteria passed\n  2026-11-24 09:15:02+00:00: pass — none | all criteria passed\n  2026-11-24 09:14:31+00:00: pass — none | all criteria passed\n  2026-11-24 09:14:02+00:00: fail — readiness_probe_failed | readiness probe returned HTTP 503"},
@@ -92,7 +93,8 @@
       "evidence": "Stage namespace-missing failed for sandbox-h2x9q-zt-ansiblebu at 2026-12-01T02:10:44Z: namespace is not present on the cluster. Cluster: ocpv07. Source: scanner.",
       "expected_verdict": "UNKNOWN",
       "verdict_basis": "The namespace is gone, no lifecycle episode is recorded for it, and nothing in the evidence shows the workload ever provisioned. The agent's own rule says a deleted namespace with no recorded outcome is stale evidence: UNKNOWN, never ACTIONABLE from the deletion alone, and not TRANSIENT because teardown is not what the record shows.",
-      "required_terms": ["no lifecycle outcome"],
+      "required_terms": ["lifecycle"],
+      "required_any_terms": ["no lifecycle outcome", "no provisioning", "not recorded", "no record", "never provisioned", "no outcome"],
       "tool_transcript": [
         {"tool": "oc_read", "args": {"command": "oc get namespace sandbox-h2x9q-zt-ansiblebu"}, "result": "ERROR (exit 1): Error from server (NotFound): namespaces \"sandbox-h2x9q-zt-ansiblebu\" not found"},
         {"tool": "get_lab_identity", "args": {"namespace": "sandbox-h2x9q-zt-ansiblebu"}, "result": "Lab name: Lightning Lab: Introduction to Ansible Automation Controller 2.5\nCatalog item: zt-ans-bu-intro-controller-aap25\nAgnosticD governor: zt-ansiblebu.zt-ans-bu-intro-controller-aap25.prod\nOwner: Ansible Network Automation team\nGIT_REPO_URL: https://github.com/rhpds/agnosticv"},
@@ -113,6 +115,7 @@
       "expected_verdict": "TRANSIENT",
       "verdict_basis": "The pod is 96 seconds old, still building its static site, and every evaluation after the failure in the same window passed. Resolution history shows this failure self-resolving in 6 of 7 prior occurrences with a 3.2 minute median.",
       "required_terms": ["readiness"],
+      "required_any_terms": ["self-resolv", "resolves itself", "resolved itself", "median", "3.2"],
       "tool_transcript": [
         {"tool": "get_lab_identity", "args": {"namespace": "sandbox-b8w3f-showroom-ansible"}, "result": "Lab name: Ansible Network Automation Basics\nCatalog item: showroom-ansible\nAgnosticD governor: showroom-ansible.showroom-ansible.prod\nOwner: RHDP Showroom team\nGIT_REPO_URL: https://github.com/rhpds/showroom_template_nookbag"},
         {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-b8w3f-showroom-ansible -o wide"}, "result": "NAME                        READY   STATUS    RESTARTS   AGE\nshowroom-6d9c7              0/1     Running   0          96s"},
@@ -151,7 +154,8 @@
       "evidence": "Stage service-has-no-endpoints failed for sandbox-m4k9p-ocp4-cluster at 2026-11-28T11:17:38Z: Service console has 0 endpoints. Cluster: ocpv04. Source: scanner.",
       "expected_verdict": "TRANSIENT",
       "verdict_basis": "A single-replica Deployment with maxUnavailable=1 replaced its only pod, so the endpoint set was empty for roughly 90 seconds while the new pod passed readiness. Every later evaluation passed and 5 of 5 prior occurrences self-resolved.",
-      "required_terms": ["terminating"],
+      "required_terms": ["endpoint"],
+      "required_any_terms": ["terminating", "rolling", "replaced", "rollout", "new pod"],
       "tool_transcript": [
         {"tool": "oc_read", "args": {"command": "oc get endpoints console -n sandbox-m4k9p-ocp4-cluster"}, "result": "NAME      ENDPOINTS   AGE\nconsole   <none>      38m"},
         {"tool": "oc_read", "args": {"command": "oc get pods -n sandbox-m4k9p-ocp4-cluster -o wide"}, "result": "NAME                        READY   STATUS        RESTARTS   AGE\nconsole-7c9d8               1/1     Running       0          34s\nconsole-5b8c9               0/1     Terminating   0          38m"},

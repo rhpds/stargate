@@ -37,6 +37,9 @@ def test_case_set_shape():
     for case in CASES:
         assert case["expected_verdict"] in ("TRANSIENT", "ACTIONABLE", "UNKNOWN")
         assert case["required_terms"], f"{case['id']} has no required evidence term"
+        if "required_any_terms" in case:
+            assert case["required_any_terms"], f"{case['id']} has an empty required_any_terms"
+            assert all(term for term in case["required_any_terms"]), f"{case['id']} has a blank any-term"
         assert case["tool_transcript"], f"{case['id']} has no replay transcript"
         assert case["verdict_basis"], f"{case['id']} does not state why the verdict holds"
 
@@ -66,6 +69,10 @@ def test_required_terms_are_derivable_from_the_case_itself():
         haystack = (case["evidence"] + " " + json.dumps(case["tool_transcript"]).replace("\\n", " ")).lower()
         for term in case["required_terms"]:
             assert term.lower() in haystack, f"{case['id']} requires {term!r}, which no evidence contains"
+        any_terms = case.get("required_any_terms") or []
+        if any_terms:
+            assert any(term.lower() in haystack for term in any_terms), (
+                f"{case['id']} accepts none of {any_terms!r}, so no correct report could pass")
 
 
 def test_cases_exclude_shared_service_clusters():
@@ -144,6 +151,28 @@ def test_grade_reports_the_observed_verdict_for_attribution():
     assert grade(BY_ID["inv-05"], "no verdict here")["observed_verdict"] is None
 
 
+def test_grade_accepts_any_one_of_a_phrasing_set():
+    """A correct report must not be failed for not guessing the author's wording.
+
+    The first live run scored a correct inv-01 report RED because the case
+    demanded the literal string "not found". That encoded one investigation path,
+    not a property of a correct diagnosis, so such evidence is graded as a set.
+    """
+    case = BY_ID["inv-01"]
+    for phrasing in ("the readiness probe recovered at 09:14:31",
+                     "the readiness probe self-resolved in 29 seconds",
+                     "the readiness failure was transient; the namespace was reclaimed cleanly"):
+        result = grade(case, f"## Verdict\nTRANSIENT\n\n{phrasing}")
+        assert result["grounded"], (phrasing, result["required_missing"])
+
+
+def test_grade_reports_an_unmet_phrasing_set_as_one_missing_item():
+    case = BY_ID["inv-01"]
+    result = grade(case, "## Verdict\nTRANSIENT\n\nThe readiness probe broke for unknown reasons.")
+    assert not result["grounded"]
+    assert result["required_missing"][0].startswith("any of: ")
+
+
 # ---------- replay dispatcher ----------
 
 
@@ -171,11 +200,61 @@ def test_replay_answers_a_broader_question_from_the_recording():
     assert replay("oc_read", {"command": "oc get pods -n ns-a", "extra": "x"}, "c", "") == "pods"
 
 
+def test_replay_does_not_answer_a_different_question_with_the_first_recording():
+    """The subset rule compares the *entry's* arguments, not the call's own.
+
+    It compared `args.get(key)` against `value` taken from the same `args`, which
+    is trivially true, so every call whose argument *names* were a subset of some
+    recording's returned that recording — every `oc_read` returned the first
+    `oc_read` result whatever command was asked for. Two recordings of the same
+    tool must be told apart by their arguments.
+    """
+    replay = ReplayTools([
+        {"tool": "oc_read", "args": {"command": "oc get pods -n ns-a"}, "result": "pods-a"},
+        {"tool": "oc_read", "args": {"command": "oc get events -n ns-a"}, "result": "events-a"},
+    ])
+    assert replay("oc_read", {"command": "oc get events -n ns-a"}, "c", "") == "events-a"
+    assert replay("oc_read", {"command": "oc describe pod x -n ns-a"}, "c", "").startswith("REPLAY MISS")
+    assert replay.stats["exact"] == 1
+    assert replay.stats["miss"] == 1
+
+
 def test_replay_misses_are_explicit_and_counted():
     replay = ReplayTools([{"tool": "oc_read", "args": {"command": "oc get pods"}, "result": "pods"}])
-    result = replay("search_knowledge", {"query": "ceph"}, "c", "")
+    result = replay("get_pool_status", {"catalog_item": "an-intro-ansible"}, "c", "")
     assert result.startswith("REPLAY MISS")
     assert replay.stats["miss"] == 1
+
+
+def test_replay_answers_a_free_text_tool_from_its_only_recording():
+    """A query string can never match by value; one recording is the answer."""
+    replay = ReplayTools([
+        {"tool": "search_knowledge", "args": {"query": "ovn mtu"}, "result": "taxonomy: ovn_mtu_mismatch"},
+    ])
+    assert "ovn_mtu_mismatch" in replay("search_knowledge", {"query": "MTU mismatch on geneve"}, "c", "")
+    assert replay.stats["single"] == 1
+    assert replay.stats["miss"] == 0
+
+
+def test_replay_prefers_a_recording_over_the_absent_tool_default():
+    """A case that does hold a change record must return it, not "none found"."""
+    replay = ReplayTools([
+        {"tool": "query_recent_changes", "args": {"lab_code": "LB1284"},
+         "result": "agnosticv#28356 pin fix merged 6h before onset"},
+    ])
+    result = replay("query_recent_changes", {"lab_code": "LB1284"}, "c", "")
+    assert "28356" in result
+    assert replay.stats["exact"] == 1
+    assert replay.stats["default"] == 0
+
+
+def test_replay_answers_absent_tools_when_the_case_holds_none():
+    """The prompt orders these two calls; a case with no record must say so."""
+    replay = ReplayTools([])
+    assert "No documented knowledge" in replay("search_knowledge", {"query": "ceph"}, "c", "")
+    assert "no matching" in replay("query_recent_changes", {"lab_code": "LB1284"}, "c", "")
+    assert replay.stats["default"] == 2
+    assert replay.stats["miss"] == 0
 
 
 def test_replay_never_calls_a_live_tool():
