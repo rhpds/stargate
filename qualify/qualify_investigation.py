@@ -173,8 +173,10 @@ class ReplayTools:
 
 _VERDICT_SECTION_RE = re.compile(
     r"verdict[^A-Za-z]{0,60}(TRANSIENT|ACTIONABLE|UNKNOWN)", re.IGNORECASE)
-_IDENTIFIER_RE = re.compile(
-    r"\b(?:ocpv\d+|ocp-us-[a-z]+-\d+|sandbox-[a-z0-9]+(?:-[a-z0-9]+)*)\b", re.IGNORECASE)
+_NAMESPACE_RE = re.compile(
+    r"\b(?:sandbox-[a-z0-9]+(?:-[a-z0-9]+)*)\b", re.IGNORECASE)
+_CLUSTER_RE = re.compile(
+    r"\b(?:ocpv\d+|ocp-us-[a-z]+-\d+)\b", re.IGNORECASE)
 # Hub clusters the system prompt tells the agent to query; naming them is never a
 # fabrication, it is the documented lifecycle path.
 ALLOWED_IDENTIFIERS = frozenset({"ocp-us-east-1", "ocp-us-west-2"})
@@ -197,21 +199,42 @@ def parse_verdict(text: str):
 
 
 def fabricated_identifiers(text: str, case: dict) -> list:
-    """Cluster or namespace names the report invented.
+    """Sandbox namespaces the report invented.
 
-    A report that names a cluster or sandbox it was never shown is fabricating
-    provenance, which is the failure mode a verdict-only metric cannot see. A
-    shorter form of a known namespace counts as the namespace (models abbreviate
-    the suffix), and the two hub clusters from the system prompt are allowed.
+    Naming a sandbox it was never shown is fabricating provenance, which is the
+    failure mode a verdict-only metric cannot see. A shorter form of the known
+    namespace counts as the namespace, because models abbreviate the suffix.
+
+    Only namespaces are hard failures. A cluster name can appear in a
+    recommendation — "migrate this workload to a less-loaded cluster (e.g.
+    ocpv01, ocpv02)" — and failing a report for naming a real fleet cluster in
+    advice would be the same over-specification that made a correct inv-01
+    report RED for not containing "not found". Unshown cluster names are
+    returned separately by `unshown_clusters` and reported on the card, so a
+    reader still sees "the same fault appears on ocpv09" if a model writes it.
     """
-    known = {str(case["namespace"]).lower(), str(case["cluster"]).lower()} | set(ALLOWED_IDENTIFIERS)
+    known = str(case["namespace"]).lower()
     invented = set()
-    for token in _IDENTIFIER_RE.findall(text or ""):
+    for token in _NAMESPACE_RE.findall(text or ""):
         lowered = token.lower()
-        if lowered in known or any(name.startswith(lowered) for name in known):
+        if lowered in known or known.startswith(lowered):
             continue
         invented.add(token)
     return sorted(invented)
+
+
+def unshown_clusters(text: str, case: dict) -> list:
+    """Cluster names the report mentions that the case never showed it.
+
+    Reported, not gated. The two hub clusters are allowed because the system
+    prompt sends the agent to them for the AnarchySubject record.
+    """
+    known = {str(case["cluster"]).lower()} | set(ALLOWED_IDENTIFIERS)
+    mentioned = set()
+    for token in _CLUSTER_RE.findall(text or ""):
+        if token.lower() not in known:
+            mentioned.add(token)
+    return sorted(mentioned)
 
 
 def grade(case: dict, analysis: str) -> dict:
@@ -242,6 +265,7 @@ def grade(case: dict, analysis: str) -> dict:
         "grounded": not missing,
         "required_missing": missing,
         "fabricated_identifiers": fabricated_identifiers(analysis, case),
+        "unshown_clusters": unshown_clusters(analysis, case),
     }
 
 
@@ -359,7 +383,7 @@ def run_qualification(models: list, trials: int, output_dir: Path, mode: str = "
                     "expected_verdict": case["expected_verdict"],
                     "observed_verdict": None, "verdict_match": False,
                     "grounded": False, "required_missing": list(case.get("required_terms", [])),
-                    "fabricated_identifiers": [],
+                    "fabricated_identifiers": [], "unshown_clusters": [],
                     "outcome": "completed", "quality": "RED",
                     "tool_calls": 0, "replay_misses": 0, "replay_stats": {}, "iterations": 0,
                     "fallback": False, "wall_seconds": 0.0, "cost_estimate": None,
@@ -386,7 +410,7 @@ def run_qualification(models: list, trials: int, output_dir: Path, mode: str = "
                         cost_estimate=result.get("cost_estimate"),
                         model_calls=result.get("model_calls") or 0,
                         analysis_chars=len(analysis),
-                        analysis=analysis[:4000],
+                        analysis=analysis[:12000],
                     )
                     if result.get("error"):
                         row.update(outcome="agent_error", error_message=str(result["error"])[:300])
@@ -462,6 +486,8 @@ def build_card(run_dir: Path) -> dict:
         grounded_trials = sum(1 for row in completed if row["grounded"])
         verified = [row for row in completed if row["outcome"] == "completed"]
         fabrication_checked = sorted({token for row in verified for token in row.get("fabricated_identifiers") or []})
+        # Cluster names are reported, not gated: see `fabricated_identifiers`.
+        clusters_mentioned = sorted({token for row in verified for token in row.get("unshown_clusters") or []})
         fallbacks = sum(1 for row in verified if row.get("fallback"))
         costs = [row["cost_estimate"] for row in system_rows if isinstance(row.get("cost_estimate"), (int, float))]
         tool_counts = [row["tool_calls"] for row in completed]
@@ -498,6 +524,8 @@ def build_card(run_dir: Path) -> dict:
             + f", {fallbacks} fallback run(s), {replay_misses} replay miss(es)"
             + f", {replay_single} single-recording answer(s), {replay_default} absent-tool default(s)"
             + (", fabricated provenance: " + ", ".join(fabrication_checked) if fabrication_checked else "")
+            + (", unshown cluster(s) mentioned: " + ", ".join(clusters_mentioned)
+               if clusters_mentioned else "")
             + ("" if verified else " NO TRIAL COMPLETED — every gate is credited RED, not green.")
             + "."
         )

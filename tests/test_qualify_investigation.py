@@ -21,6 +21,7 @@ from qualify_investigation import (  # noqa: E402
     fabricated_identifiers,
     grade,
     parse_verdict,
+    unshown_clusters,
 )
 
 CASES = json.loads((ROOT / "qualify" / "investigation_cases.json").read_text())["cases"]
@@ -123,13 +124,32 @@ def test_fabricated_identifiers_accepts_an_abbreviated_namespace():
 def test_fabricated_identifiers_allows_the_documented_hub_clusters():
     case = BY_ID["inv-01"]
     report = "I also checked ocp-us-east-1 for an AnarchySubject."
-    assert fabricated_identifiers(report, case) == []
+    assert unshown_clusters(report, case) == []
 
 
-def test_fabricated_identifiers_flags_an_unseen_cluster():
+def test_fabricated_identifiers_flags_an_unseen_namespace():
     case = BY_ID["inv-01"]
-    report = "The same fault appears on ocpv09 and sandbox-zz9zz-lab."
-    assert sorted(fabricated_identifiers(report, case)) == ["ocpv09", "sandbox-zz9zz-lab"]
+    report = "The same fault appears on sandbox-zz9zz-lab."
+    assert fabricated_identifiers(report, case) == ["sandbox-zz9zz-lab"]
+
+
+def test_unshown_clusters_are_reported_but_not_fatal():
+    """A cluster named in advice is not invented evidence.
+
+    A correct inv-07 report suggested moving the workload to "a less-loaded
+    cluster (e.g. ocpv01, ocpv02)" and was failed for it. Those are real fleet
+    clusters named in a recommendation, not a claim to have observed anything, so
+    they are reported on the card and do not fail the provenance gate — while
+    "the same fault appears on ocpv09" is still visible to the reader.
+    """
+    case = BY_ID["inv-07"]
+    advice = "Migrate this workload to a less-loaded cluster (e.g., ocpv01, ocpv02)."
+    assert fabricated_identifiers(advice, case) == []
+    assert unshown_clusters(advice, case) == ["ocpv01", "ocpv02"]
+
+    claimed = "The same FailedScheduling appears on ocpv09."
+    assert fabricated_identifiers(claimed, case) == []
+    assert unshown_clusters(claimed, case) == ["ocpv09"]
 
 
 # ---------- deterministic grading ----------
@@ -272,14 +292,16 @@ def test_replay_never_calls_a_live_tool():
 # ---------- card emission ----------
 
 
-def _row(case_id, verdict_ok=True, grounded=True, quality=None, tool_calls=18, outcome="completed"):
+def _row(case_id, verdict_ok=True, grounded=True, quality=None, tool_calls=18, outcome="completed",
+         fabricated=None, clusters=None):
     row = {
         "system_id": "claude-sonnet-4-6", "case_id": case_id, "trial": 1,
         "expected_verdict": BY_ID[case_id]["expected_verdict"],
         "observed_verdict": BY_ID[case_id]["expected_verdict"] if verdict_ok else "UNKNOWN",
         "verdict_match": verdict_ok, "grounded": grounded, "required_missing": [],
-        "fabricated_identifiers": [], "outcome": outcome,
-        "tool_calls": tool_calls, "replay_misses": 0, "iterations": 6,
+        "fabricated_identifiers": list(fabricated or []), "outcome": outcome,
+        "tool_calls": tool_calls, "replay_misses": 0, "unshown_clusters": list(clusters or []),
+        "iterations": 6,
         "fallback": False, "wall_seconds": 41.2, "cost_estimate": 0.27,
         "model_calls": 7, "analysis_chars": 1200, "analysis": "report",
     }
@@ -341,11 +363,20 @@ def test_build_card_separates_verdict_errors_from_ungrounded_reports(tmp_path):
 
 def test_build_card_flags_fabricated_provenance(tmp_path):
     rows = [_row("inv-01"), _row("inv-01")]
-    rows[0]["fabricated_identifiers"] = ["ocpv09"]
+    rows[0]["fabricated_identifiers"] = ["sandbox-zz9zz-lab"]
     rows[0]["quality"] = "RED"
     rows += [_row("inv-02"), _row("inv-02")]
     card = build_card(_write_run(tmp_path, rows))
     assert card["systems"][0]["gates"]["no_fabricated_provenance"] == "RED"
+
+
+def test_build_card_reports_unshown_clusters_without_failing_the_gate(tmp_path):
+    rows = [_row("inv-01", clusters=["ocpv01", "ocpv02"]), _row("inv-01", clusters=["ocpv01"])]
+    rows += [_row("inv-02"), _row("inv-02")]
+    card = build_card(_write_run(tmp_path, rows))
+    system = card["systems"][0]
+    assert system["gates"]["no_fabricated_provenance"] == "GREEN"
+    assert "unshown cluster(s) mentioned: ocpv01, ocpv02" in system["scope"]
 
 
 def test_build_card_rejects_a_repetition_mismatch(tmp_path):
