@@ -106,3 +106,16 @@ tier3_live_namespaces = Gauge(
     "Live sandbox namespaces the scanner is rotating through",
     ["cluster"],
 )
+
+#: Lab namespaces the cluster has but tier 3 cannot reach: the namespace
+#: exists and nothing runs in it, so no pod puts it in the rotation. Kept
+#: separate from `tier3_live_namespaces` because they answer different
+#: questions — that one is "how far behind is the sweep", this one is "how
+#: much of the fleet is not in the sweep at all". A lab in this state is not
+#: necessarily broken (it may be a reservation nobody has started), but
+#: StarGate currently cannot say either way, and silence is not evidence.
+tier3_unobserved_namespaces = Gauge(
+    "stargate_tier3_unobserved_namespaces",
+    "Lab namespaces with no pods, invisible to the tier-3 rotation",
+    ["cluster"],
+)

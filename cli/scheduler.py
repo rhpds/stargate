@@ -360,6 +360,14 @@ def scan_row(wt) -> Dict:
         "new_failures": pods.get("new_failures", [])[:10],
         "recovered": pods.get("recovered", [])[:10],
         "all_sandbox_namespaces": list(getattr(wt.worker.state, "all_sandbox_namespaces", [])),
+        # Inventory coverage. Tier 3's rotation is pod-derived, so a lab whose
+        # workloads are all stopped is never a candidate; these three carry
+        # how many such namespaces exist so the API can tell "not scanned"
+        # apart from "nothing to scan". `None` means the lookup failed — which
+        # is not the same as zero, and must not be published as if it were.
+        "lab_namespaces": pods.get("lab_namespaces"),
+        "unobserved_namespaces": pods.get("unobserved_namespaces"),
+        "unobserved_sample": pods.get("unobserved_sample"),
     }
 
 

@@ -146,6 +146,25 @@ def compute(db, scan_data, now: Optional[datetime] = None) -> List[Dict]:
         if stamp is not None:
             last_at[namespace] = stamp
 
+    # Coverage travels with the snapshot, not with `runs`: these namespaces
+    # have no run by definition, which is the whole point of reporting them.
+    unobserved: Dict[str, Optional[int]] = {}
+    unobserved_samples: Dict[str, List[str]] = {}
+    for entry in scan_data or []:
+        if not isinstance(entry, dict):
+            continue
+        cluster = entry.get("cluster")
+        count = entry.get("unobserved_namespaces")
+        if not cluster or count is None:
+            continue
+        try:
+            unobserved[cluster] = int(count)
+        except (TypeError, ValueError):
+            continue
+        unobserved_samples[cluster] = [
+            ns for ns in (entry.get("unobserved_sample") or []) if isinstance(ns, str)
+        ][:5]
+
     clusters: List[Dict] = []
     for cluster in sorted(live):
         names = live[cluster]
@@ -160,6 +179,12 @@ def compute(db, scan_data, now: Optional[datetime] = None) -> List[Dict]:
             "live": len(names),
             "scanned": len(names) - len(unseen),
             "never_scanned": len(unseen),
+            # Lab namespaces the cluster has that no pod puts in the rotation,
+            # so `live` cannot include them. `None` when the snapshot predates
+            # the measurement or the inventory call failed — never 0, which
+            # would report full coverage from missing data.
+            "unobserved": unobserved.get(cluster),
+            "unobserved_sample": unobserved_samples.get(cluster, []),
             "sweep_age_seconds": round(ages[-1][0]) if ages else None,
             "last_scan_age_seconds": round(ages[0][0]) if ages else None,
             # The names an operator needs in order to look at the laggards.

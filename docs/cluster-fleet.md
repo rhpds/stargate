@@ -40,6 +40,57 @@ wrong answer first:
   `ocpv02` also serve `apps.ocpv01.rhdp.net` / `apps.ocpv02.rhdp.net`, so
   name-pattern guessing is not a substitute for reading where labs landed.
 
+## The labs we scan on paper but never look at
+
+A second gap sits inside the covered clusters, and unlike dfw3 it leaves no
+trace at all.
+
+Tier 2 builds the tier-3 rotation from `oc get pods -A`: a namespace joins
+`all_sandbox_namespaces` only when something is running in it. A lab whose
+workloads are all stopped therefore has no pods, is never a tier-3 candidate,
+and produces no run — which reads exactly like a healthy lab nobody needed to
+look at. Measured 2026-12-03 on the six scanned clusters:
+
+| | Count |
+|---|---|
+| Lab namespaces present | **1,197** |
+| …with at least one pod (the rotation) | 925 |
+| …with **zero** pods (invisible to tier 3) | **272** (22.7%) |
+
+By cluster: ocpv07 82, ocpv09 59, ocpv06 54, ocpv08 41, ocpv03 36, ocpv04 0.
+Sampled namespaces (`sandbox-4bpgx-ocp4-cluster`, `sandbox-54pjf…`,
+`sandbox-5s6qd…`) are not leftovers: bastion plus three control planes,
+DataVolumes at 100%, and every `VirtualMachine` in `Stopped`. These are
+provisioned reservations nobody has started.
+
+The case that surfaced it: **`sandbox-g84r9-ocp4-cluster` on ocpv06 had no
+tier-3 run for 15 days** (last: 2026-11-18 19:18Z), with no warning and no log
+line. It was absent from 215 of the 223 surviving scan snapshots and appeared
+only on 2026-12-03 at 16:19Z — because all five of its pods were created at
+16:08Z that afternoon. The lag was never in selection: `select_namespace_batch`
+orders by attempt time and covers all 152 pod-backed namespaces hourly (300
+runs/h, 152–180 distinct namespaces per hour for the preceding 20 h). The
+namespace was simply never offered to it. A scheduler restart at 16:21Z was
+coincidental; the rotation picked the lab up at 16:44Z because the lab came
+back, not because the process was replaced.
+
+This is measured now, not fixed. `stargate_tier3_unobserved_namespaces{cluster}`
+is published from each scan snapshot, and `/health`'s `tier3_detail.clusters[]`
+carries `unobserved` (plus a five-name sample) beside `live` and
+`never_scanned`. It ships with no alert rule: the number has not been watched
+against real fleet data yet, and a rule written before the baseline would
+either flap on normal churn or be muted on sight. An unmeasured snapshot — an
+older scanner, or an inventory call that failed — publishes **no series**
+rather than zero, so "we could not look" cannot be mistaken for full coverage.
+
+Scanning those 272 is deliberately *not* part of this. Collecting a powered-off
+lab would report `vm-runtime-ready` (and probably `route-ready`) as failures
+hourly, roughly doubling fleet-wide `fail` volume and declaring every unstarted
+reservation broken. "Stopped" is not "broken", so the change needs a rubric
+decision first — the same tri-state reasoning as
+`contracts/outcome_contracts.py` — and then capacity: ocpv07 already has 321
+lab namespaces against a 300/h rotation at `--batch 25`.
+
 ## Method
 
 1. List `AnarchySubject`s on the Babylon control plane (`ocp-us-east-1`,
