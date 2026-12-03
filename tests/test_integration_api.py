@@ -1,5 +1,7 @@
 """API tests for integration, dashboard, events, and constraints endpoints."""
 
+from datetime import datetime, timezone
+
 import pytest
 
 
@@ -59,6 +61,74 @@ class TestExternalEvidence:
         assert record.started_at is not None
         assert record.completed_at is not None
         assert record.cluster_name == "ocpv-infra01"
+
+
+class TestExternalEvidenceCollisions:
+    """The id must be unique per observation, not per second.
+
+    The credential-replication audit posts one report per drifted credential, so
+    several land in the same second. With a second-granularity id every report
+    after the first raised a unique violation and returned HTTP 500 — 3 of 3
+    reports on 2 Dec, losing drift evidence the audit had just detected.
+    """
+
+    @pytest.fixture
+    def frozen_clock(self, monkeypatch):
+        from api.routers import integration as integration_router
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 2, 4, 15, 7, tzinfo=timezone.utc)
+
+        monkeypatch.setattr(integration_router, "datetime", _Frozen)
+
+    def _post(self, client, **overrides):
+        payload = {
+            "source": "credential-replication",
+            "lab_code": "(credential)",
+            "cluster_name": "ocpv-infra01",
+            "outcome": "fail",
+            "error_summary": "aap_image_admin_password grew by 26 copies",
+        }
+        payload.update(overrides)
+        return client.post("/integration/external-evidence", json=payload)
+
+    def test_two_different_reports_in_one_second_both_land(self, client, db, frozen_clock):
+        from db.models import RunRecord
+
+        first = self._post(client)
+        second = self._post(client, error_summary="rh1-2027-lb1284-lightspeed grew by 20 copies")
+
+        assert first.status_code == 201
+        assert second.status_code == 201
+        assert first.json()["run_id"] != second.json()["run_id"]
+        assert first.json()["deduplicated"] is False
+        assert second.json()["deduplicated"] is False
+
+        db.expire_all()
+        ids = {first.json()["run_id"], second.json()["run_id"]}
+        rows = db.query(RunRecord).filter(RunRecord.run_id.in_(ids)).all()
+        assert len(rows) == 2
+
+    def test_replaying_the_same_report_is_idempotent(self, client, db, frozen_clock):
+        from db.models import RunRecord
+
+        first = self._post(client)
+        replay = self._post(client)
+
+        assert replay.status_code == 201
+        assert replay.json()["run_id"] == first.json()["run_id"]
+        assert replay.json()["deduplicated"] is True
+
+        db.expire_all()
+        rows = db.query(RunRecord).filter(RunRecord.run_id == first.json()["run_id"]).all()
+        assert len(rows) == 1
+
+    def test_run_id_keeps_the_documented_prefix(self, client, frozen_clock):
+        """Anything reading `ext-<source>-<timestamp>` must still find it."""
+        run_id = self._post(client).json()["run_id"]
+        assert run_id.startswith("ext-credential-replication-20261202-041507-")
 
 
 class TestFeedback:
