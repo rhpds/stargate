@@ -60,9 +60,13 @@ Role '$ROLE' is in place. Connection details:
   password  oc get secret $SECRET -n $NAMESPACE -o jsonpath='{.data.password}' | base64 -d
 
 The NetworkPolicy only admits the app's own pods, so reach it from a local
-port-forward rather than from another namespace:
+port-forward rather than from another namespace. That grant alone is not
+enough: `oc port-forward` also does a `get pods` on the target before it opens
+the tunnel, pinned per pod name by
 
-  oc port-forward -n $NAMESPACE deploy/stargate-postgres 5433:5432
+  ./scripts/refresh-readonly-portforward.sh <user> <prefix>
+
+which prints the exact `oc port-forward pod/...` line to hand over.
 
 Read-only, 60s statement timeout, no access to evidence/ or the credential
 tables. See docs/read-only-db-access.md.
