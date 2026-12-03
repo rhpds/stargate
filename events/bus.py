@@ -4,13 +4,44 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, wait as _wait_futures
 from datetime import datetime, timezone
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Set
 
 from events.models import Event
 
 logger = logging.getLogger(__name__)
+
+# Consumer delivery runs off the caller's thread. Consumers talk to other
+# systems over the network with their own retries — GeoLux (3 attempts, 10 s
+# timeout, 1 s + 2 s backoff = 33 s worst case) — and `emit()` is called
+# inline from request handlers. That blocked the write path: on 2 Dec 2026
+# three `cluster-health` evaluations were lost because `/runs/.../evaluate`
+# held for the scanner's 10 s × 3 client timeout while a GeoLux 429 retried.
+# The event itself is persisted synchronously; forwarding is best-effort.
+DISPATCH_WORKERS = int(os.environ.get("STARGATE_EVENT_DISPATCH_WORKERS", "2"))
+DISPATCH_MAX_PENDING = int(
+    os.environ.get("STARGATE_EVENT_DISPATCH_MAX_PENDING", "500")
+)
+# Escape hatch: STARGATE_EVENT_DISPATCH=sync restores the old in-line delivery.
+_SYNC_DISPATCH = os.environ.get("STARGATE_EVENT_DISPATCH", "async").strip().lower() == "sync"
+
+_pool: Optional[ThreadPoolExecutor] = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool() -> ThreadPoolExecutor:
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = ThreadPoolExecutor(
+                max_workers=max(1, DISPATCH_WORKERS),
+                thread_name_prefix="event-consumer",
+            )
+        return _pool
 
 
 class EventBus:
@@ -22,6 +53,11 @@ class EventBus:
         self.history: List[Event] = []
         self.max_history: int = 1000
         self._db_persist: bool = True
+        # In-flight consumer deliveries, so flush() and the backlog cap have
+        # something to count. Cleared as futures complete.
+        self._pending: Set = set()
+        self._pending_lock = threading.Lock()
+        self.dispatch_dropped: int = 0
 
     def register_nanoagent(self, agent: Nanoagent):
         self.nanoagents.append(agent)
@@ -73,13 +109,60 @@ class EventBus:
         except Exception:
             pass
 
-        # Deliver to consumers
-        for consumer in self.consumers:
-            if consumer.should_receive(event):
-                try:
-                    consumer.deliver(event)
-                except Exception as e:
-                    logger.error(f"Consumer {consumer.name} failed: {e}")
+        # Deliver to consumers — off the caller's thread, so a slow or
+        # rate-limited downstream cannot stall the request that emitted.
+        receivers = [c for c in self.consumers if c.should_receive(event)]
+        if receivers:
+            self._dispatch(event, receivers)
+
+    def _dispatch(self, event: Event, receivers: List["EventConsumer"]):
+        if _SYNC_DISPATCH:
+            self._deliver(event, receivers)
+            return
+
+        with self._pending_lock:
+            if len(self._pending) >= DISPATCH_MAX_PENDING:
+                self.dispatch_dropped += 1
+                logger.warning(
+                    "Event consumer backlog at %d; dropped delivery for %s %s "
+                    "(%d dropped since start). Event is persisted; forwarding is "
+                    "best-effort.",
+                    DISPATCH_MAX_PENDING, event.event_type, event.event_id,
+                    self.dispatch_dropped,
+                )
+                return
+            future = _get_pool().submit(self._deliver, event, receivers)
+            self._pending.add(future)
+
+        future.add_done_callback(self._forget)
+
+    def _forget(self, future):
+        with self._pending_lock:
+            self._pending.discard(future)
+
+    def _deliver(self, event: Event, receivers: List["EventConsumer"]):
+        for consumer in receivers:
+            try:
+                consumer.deliver(event)
+            except Exception as e:
+                logger.error(f"Consumer {consumer.name} failed: {e}")
+
+    def flush(self, timeout: float = 30.0) -> bool:
+        """Block until in-flight consumer deliveries finish (tests, shutdown).
+
+        Returns False if they did not finish within `timeout`.
+        """
+        import time as _t
+        deadline = _t.monotonic() + timeout
+        while True:
+            with self._pending_lock:
+                pending = list(self._pending)
+            if not pending:
+                return True
+            remaining = deadline - _t.monotonic()
+            if remaining <= 0:
+                return False
+            _wait_futures(pending, timeout=remaining)
 
     def _persist_event(self, event: Event):
         """Persist event to SQLite for durability across restarts."""
