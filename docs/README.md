@@ -25,6 +25,7 @@
 | [Proof Lab Ecosystem](proof-lab-ecosystem.md) | Detection-to-proven auto-remediation pipeline |
 | [Functional Alignment](functional-alignment-coverage.md) | Gate-by-gate implementation, test, deployment, and promotion status |
 | [Frontend Redesign Plan](frontend-redesign-plan.md) | The question-first IA: six pages, drawers, verdict banners |
+| [Investigation Ownership](investigation-ownership-case.md) | 30 days of measurements, including the numbers that argue against it |
 
 ## Agent access (MCP)
 
