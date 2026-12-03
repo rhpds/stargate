@@ -1,8 +1,11 @@
 """Integration endpoints — external evidence, feedback, lab status."""
 
+import hashlib
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db.database import get_db
@@ -19,6 +22,42 @@ from api.routers._shared import _event_bus, require_admin
 
 router = APIRouter()
 
+# Fields that identify one external observation. They must stay whatever the row
+# persists plus whatever downstream classification reads — anything excluded here
+# can make two genuinely different observations share an id.
+_OBSERVATION_FIELDS = (
+    "source", "session_id", "session_name", "workshop_url", "lab_code",
+    "cluster_name", "outcome", "steps_passed", "steps_failed", "error_summary",
+)
+
+
+def _observation_fingerprint(req: ExternalEvidenceRequest) -> str:
+    """Short, stable fingerprint of what was observed (never of when)."""
+    payload = json.dumps(
+        {field: getattr(req, field, None) for field in _OBSERVATION_FIELDS},
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()[:8]
+
+
+def _external_run_id(req: ExternalEvidenceRequest, observed_at: datetime) -> str:
+    """One id per external observation.
+
+    This used to be ``ext-{source}-{YYYYmmdd-HHMMSS}``, which is only unique if
+    a producer posts at most one observation per second. The credential-replication
+    audit does not: when it finds several drifted credentials it posts a report
+    for each, and every report after the first in the same second hit a unique
+    violation on ``ix_runs_run_id`` and returned HTTP 500 — three of three
+    reports on 2 Dec, losing the drift evidence the audit had just detected.
+
+    The payload fingerprint makes distinct observations in the same second
+    distinct, while a retry of the same observation maps back to the same id so
+    the endpoint is idempotent instead of duplicating a failure.
+    """
+    return (f"ext-{req.source}-{observed_at.strftime('%Y%m%d-%H%M%S')}"
+            f"-{_observation_fingerprint(req)}")
+
 
 @router.post("/integration/external-evidence", status_code=201)
 def receive_external_evidence(req: ExternalEvidenceRequest, db: Session = Depends(get_db), _auth=Depends(require_admin)):
@@ -29,46 +68,63 @@ def receive_external_evidence(req: ExternalEvidenceRequest, db: Session = Depend
     external evidence invisible to every time-bounded query — the fleet
     snapshots, the cadence checks, and the coverage windows all filter on
     ``started_at``, so these rows existed but were never in scope.
-    """
-    observed_at = datetime.now(timezone.utc)
-    run_id = f"ext-{req.source}-{observed_at.strftime('%Y%m%d-%H%M%S')}"
-    run = Run(
-        run_id=run_id,
-        demo_id=f"external-{req.source}",
-        namespace=req.workshop_url or req.lab_code or "external",
-        requested_by=req.source,
-        status=RunStatus.COMPLETED if req.outcome == "pass" else RunStatus.FAILED,
-        rubric_version="external",
-        started_at=observed_at,
-        completed_at=observed_at,
-    )
-    repository.create_run(db, run)
 
+    Re-posting the identical observation within the same second is idempotent:
+    it returns the existing ``run_id`` with ``deduplicated: true`` and does not
+    emit a second evaluation event, so a retry cannot double-count a failure.
+    """
     from db.models import RunRecord
+
+    observed_at = datetime.now(timezone.utc)
+    run_id = _external_run_id(req, observed_at)
+
     record = db.query(RunRecord).filter(RunRecord.run_id == run_id).first()
+    created = record is None
+    if created:
+        run = Run(
+            run_id=run_id,
+            demo_id=f"external-{req.source}",
+            namespace=req.workshop_url or req.lab_code or "external",
+            requested_by=req.source,
+            status=RunStatus.COMPLETED if req.outcome == "pass" else RunStatus.FAILED,
+            rubric_version="external",
+            started_at=observed_at,
+            completed_at=observed_at,
+        )
+        try:
+            repository.create_run(db, run)
+        except IntegrityError:
+            # Another worker inserted the same observation between the lookup and
+            # the insert. The row is now there; adopt it instead of failing.
+            db.rollback()
+            created = False
+        record = db.query(RunRecord).filter(RunRecord.run_id == run_id).first()
+
     if record:
         record.lab_code = req.lab_code
         record.cluster_name = req.cluster_name
         db.commit()
 
-    from events.models import Event as StarGateEvent
-    _event_bus.emit(StarGateEvent(
-        event_type="evaluation.passed" if req.outcome == "pass" else "evaluation.failed",
-        run_id=run_id,
-        lab_code=req.lab_code,
-        cluster_name=req.cluster_name,
-        outcome=req.outcome,
-        message=req.error_summary,
-        metadata={
-            "source": req.source,
-            "session_id": req.session_id,
-            "session_name": req.session_name,
-            "steps_passed": req.steps_passed,
-            "steps_failed": req.steps_failed,
-        },
-    ))
+    if created:
+        from events.models import Event as StarGateEvent
+        _event_bus.emit(StarGateEvent(
+            event_type="evaluation.passed" if req.outcome == "pass" else "evaluation.failed",
+            run_id=run_id,
+            lab_code=req.lab_code,
+            cluster_name=req.cluster_name,
+            outcome=req.outcome,
+            message=req.error_summary,
+            metadata={
+                "source": req.source,
+                "session_id": req.session_id,
+                "session_name": req.session_name,
+                "steps_passed": req.steps_passed,
+                "steps_failed": req.steps_failed,
+            },
+        ))
 
-    return {"run_id": run_id, "source": req.source, "outcome": req.outcome}
+    return {"run_id": run_id, "source": req.source, "outcome": req.outcome,
+            "deduplicated": not created}
 
 
 @router.post("/integration/feedback/{run_id}")
