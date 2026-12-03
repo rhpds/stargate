@@ -101,6 +101,40 @@ no observation. `STARGATE_ROUTE_PROBE_TIMEOUT` (default 10s) bounds each
 request. With the flag unset, collection remains read-only topology and
 route-ready stays indeterminate, exactly as before.
 
+### Nested-cluster API readiness
+
+A nested-cluster lab (`ocp4-cluster`, `openshift-cnv`) runs its own control
+plane inside KubeVirt. Every outer-namespace criterion can pass — VMs Running,
+`AgentConnected=true`, DataVolumes bound — while the nested API server is
+refused, and KubeVirt reports the VM healthy throughout. `vm-runtime-ready`
+therefore cannot observe this failure; it does not know a nested cluster
+exists.
+
+The stage `nested-cluster-api-ready` closes that gap with one credential-free
+observation. A `LoadBalancer` Service on port 6443 in the namespace publishes
+the API; the probe issues a single GET to `https://<ingress>:6443/readyz`,
+which is unauthenticated. `control_plane_service_exists` is topology, readable
+without a probe. `nested_api_ready` is tri-state:
+
+| Observation | `nested_api_ready` | Why |
+|-------------|--------------------|-----|
+| 2xx | `true` | The control plane is serving |
+| 4xx/5xx | `false` | Something answered with an error |
+| connection refused | `false` | Nothing is listening |
+| 3xx | `null` (unobserved) | A redirect is not a readiness answer |
+| timeout / DNS failure | `null` (unobserved) | The probe learned nothing |
+| no 6443 LoadBalancer | `null` (unobserved) | The lab may not be a nested cluster |
+
+The entry criterion is optional, so a namespace without a control-plane
+Service is not failed for lacking one; with `nested_api_ready` unobserved the
+stage resolves `indeterminate`. Only an observed non-ready API with a present
+control-plane Service fails, as `nested_api_not_ready`.
+
+The probe is off by default: `cli/stargate.py collect-dir` runs it only when
+`STARGATE_NESTED_API_PROBE` is set and the stage was requested.
+`STARGATE_NESTED_API_PROBE_TIMEOUT` (falling back to
+`STARGATE_ROUTE_PROBE_TIMEOUT`, default 10s) bounds the request.
+
 
 An Anarchy job's `completeTimestamp` establishes termination, not success.
 Explicit `successful` status supports success; explicit failed/error/canceled

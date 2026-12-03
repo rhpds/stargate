@@ -1,8 +1,13 @@
 """CLI tests — validate-rubric, evaluate, collect-dir."""
 
+from pathlib import Path
+
 import pytest
 
 from cli.stargate import main
+
+
+RUBRIC_DIR = Path(__file__).parent.parent / "rubrics" / "platform"
 
 
 class TestValidateRubric:
@@ -12,7 +17,7 @@ class TestValidateRubric:
         out = capsys.readouterr().out
         assert "namespace-ready" in out
         assert "deployment-ready" in out
-        assert "Validated 13 rubrics" in out
+        assert f"Validated {len(list(RUBRIC_DIR.glob('*.yaml')))} rubrics" in out
 
     def test_validate_single_file(self, capsys):
         rc = main(["validate-rubric", "rubrics/platform/namespace-ready.yaml"])

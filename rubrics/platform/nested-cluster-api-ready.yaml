@@ -1,0 +1,37 @@
+id: nested-cluster-api-ready
+version: v0.1.0
+stage: nested-cluster-api-ready
+# A nested cluster installs for tens of minutes; a snapshot-probe stage should
+# not inherit that budget, because the probe itself is one short GET. The value
+# is informational, like every other rubric's timeout_seconds.
+timeout_seconds: 900
+entry_criteria:
+  # Topology only: a LoadBalancer Service on 6443 either exists or it does not.
+  # Optional, so a non-nested namespace is not failed for lacking one. When it
+  # is absent nothing is probed and nested_api_ready stays unobserved.
+  - name: control_plane_service_exists
+    required: false
+exit_criteria:
+  # Required, but tri-state: null (timeout, DNS failure, no probe) makes the
+  # stage indeterminate, not failed. See
+  # docs/evidence-observation-semantics.md.
+  - name: nested_api_ready
+    required: true
+outcomes:
+  pass:
+    when: all_required_exit_criteria_pass
+  warn:
+    when: optional_criteria_fail
+  fail:
+    when: any_required_exit_criteria_fail
+failure_classes:
+  nested_api_not_ready:
+    when:
+      - control_plane_service_exists == true
+      - nested_api_ready == false
+    recommended_action: inspect_nested_cluster_api
+allowed_remediations:
+  - inspect_nested_cluster_api
+forbidden_remediations:
+  - delete_namespace
+  - delete_source_snapshot

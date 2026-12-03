@@ -1783,3 +1783,16 @@
   - oc get catalogsource -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,STATE:.status.connectionState.lastObservedState,CREATED:.metadata.creationTimestamp
   - oc get installplan -A --no-headers | grep -c Pending || true
   forbidden_when: []
+- id: inspect_nested_cluster_api
+  risk: low
+  mode: recommend_only
+  scope: namespace
+  requires_approval: false
+  allowed_when:
+  - failure_class == nested_api_not_ready
+  commands:
+  - oc get svc -n {namespace} -o wide | grep 6443
+  - oc get events -n {namespace} --sort-by=.lastTimestamp
+  - oc get vmi -n {namespace} -o wide
+  forbidden_when:
+  - namespace == openshift-*

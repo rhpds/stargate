@@ -166,6 +166,13 @@ def collect_pods(data: Dict) -> CollectedEvidence:
 def collect_service(data: Dict) -> CollectedEvidence:
     metadata = data.get("metadata", {})
     spec = data.get("spec", {})
+    # A LoadBalancer Service's externally reachable address lives in
+    # status.loadBalancer.ingress, not in spec. A nested-cluster lab's
+    # control-plane API is exposed only that way, so the address has to be
+    # collected here: it is the sole routing input a probe has.
+    ingress = (
+        (data.get("status") or {}).get("loadBalancer") or {}
+    ).get("ingress") or []
     return CollectedEvidence(
         resource_kind="Service",
         resource_name=metadata.get("name", "unknown"),
@@ -175,6 +182,7 @@ def collect_service(data: Dict) -> CollectedEvidence:
             "selector": spec.get("selector", {}),
             "ports": spec.get("ports", []),
             "type": spec.get("type", "ClusterIP"),
+            "load_balancer_ingress": ingress,
         },
     )
 

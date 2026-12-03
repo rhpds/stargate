@@ -261,6 +261,36 @@ def normalize_for_showroom_healthy(evidence_list: List[CollectedEvidence]) -> Di
     return result
 
 
+def normalize_for_nested_cluster_api_ready(evidence_list: List[CollectedEvidence]) -> Dict[str, Any]:
+    """Merge nested-cluster API evidence into rubric-evaluable keys.
+
+    Existence is topology and is readable without a probe: a LoadBalancer
+    Service on 6443 either exists or it does not. Readiness is only ever known
+    from a probe result. With the probe disabled — or with no Service to probe
+    — ``nested_api_ready`` stays ``None`` and the stage resolves indeterminate,
+    never a failure (see docs/evidence-observation-semantics.md).
+    """
+    from collectors.openshift.probe_nested_api import select_control_plane_service
+
+    result = {
+        "control_plane_service_exists": select_control_plane_service(evidence_list) is not None,
+        "nested_api_ready": None,
+        "nested_api_url": "",
+        "nested_api_status": None,
+        "nested_api_error": None,
+    }
+    for ev in evidence_list:
+        if ev.resource_kind != "NestedClusterApi":
+            continue
+        if ev.observed.get("control_plane_service_exists"):
+            result["control_plane_service_exists"] = True
+        result["nested_api_ready"] = ev.observed.get("nested_api_ready")
+        result["nested_api_url"] = ev.observed.get("nested_api_url") or result["nested_api_url"]
+        result["nested_api_status"] = ev.observed.get("nested_api_status")
+        result["nested_api_error"] = ev.observed.get("nested_api_error")
+    return result
+
+
 def normalize_for_cluster_health(evidence_list: List[CollectedEvidence]) -> Dict[str, Any]:
     result = {
         "cluster_reachable": False,
@@ -287,6 +317,7 @@ STAGE_NORMALIZERS = {
     "smoke-test-ready": normalize_for_smoke_test_ready,
     "storage-clone-ready": normalize_for_storage_clone_ready,
     "vm-runtime-ready": normalize_for_vm_runtime_ready,
+    "nested-cluster-api-ready": normalize_for_nested_cluster_api_ready,
     "model-endpoint-ready": normalize_for_model_endpoint_ready,
     "provision-complete": normalize_for_provision_complete,
     "showroom-healthy": normalize_for_showroom_healthy,
