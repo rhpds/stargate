@@ -8,13 +8,26 @@ read the data without that.
 Grant, re-apply after a migration, or rotate the password:
 
 ```bash
-./scripts/grant-readonly-db.sh            # role stargate_ro
-./scripts/grant-readonly-db.sh alexey_ro  # a named role per reviewer
+./scripts/grant-readonly-db.sh                     # role stargate_ro
+STARGATE_RO_SECRET=alexey-ro-db \
+  ./scripts/grant-readonly-db.sh alexey_ro         # a named role per reviewer
 ```
 
 The script creates the role, applies `scripts/postgres/readonly_role.sql`, and
-stores the password in `secret/stargate-ro-db` in the `stargate` namespace. It
-never prints the password.
+stores the password in the Secret named by `STARGATE_RO_SECRET` — default
+`stargate-ro-db`, and `alexey-ro-db` for `alexey_ro`. It never prints the
+password. One Secret per named role, so revoking one reviewer neither disturbs
+another nor leaves two people holding the same credential.
+
+Re-running the script **reuses** an existing Secret, so rotating a password
+means deleting it first:
+
+```bash
+oc delete secret alexey-ro-db -n stargate
+STARGATE_RO_SECRET=alexey-ro-db ./scripts/grant-readonly-db.sh alexey_ro
+```
+
+Only the password changes; the role is re-created with the same grants.
 
 ## What it can read
 
@@ -82,36 +95,79 @@ Not privileges by good intentions — the role has `SELECT` and nothing else:
 
 ## Connecting
 
+Two permissions are needed, and the second one is the one that gets missed.
+
 The `stargate-postgres-ingress` NetworkPolicy only admits the app's own pods, so
 a reviewer's own namespace cannot reach the ClusterIP. Use a port-forward, which
 goes through the kubelet and is not subject to the policy:
 
 ```bash
-oc port-forward -n stargate deploy/stargate-postgres 5433:5432
-psql "host=localhost port=5433 dbname=stargate user=stargate_ro sslmode=disable"
+oc port-forward -n stargate pod/<postgres-pod> 5433:5432
+psql "host=localhost port=5433 dbname=stargate user=alexey_ro sslmode=disable"
 ```
 
-That requires `create pods/portforward` in the `stargate` namespace. Bind it
-narrowly rather than granting `edit`:
+`oc port-forward` performs a `get pods` on the target **before** it opens the
+tunnel, even when the pod name is given explicitly. With only the portforward
+grant the command fails with `cannot get pods`, which reads like the grant is
+missing when it is not.
+
+| Permission | Why |
+|---|---|
+| `create pods/portforward` | the tunnel itself |
+| `get pods`, one name via `resourceNames` | the target check every `port-forward` does first |
+
+`get pods` must **not** be granted namespace-wide. Several deployments carry
+`STARGATE_DATABASE_URL` as a literal env value — `user=stargate`, the
+**superuser** — so a broad pod read hands over exactly the credential this role
+exists to avoid. `resourceNames` scopes it to the postgres pod, which also means
+the grant goes stale when that pod is recreated. Pin both halves with:
+
+```bash
+./scripts/refresh-readonly-portforward.sh alkazako@redhat.com alexey
+```
+
+Re-run it after any postgres rollout, node drain, or restart. Otherwise the
+reviewer's tunnel starts failing with a `get pods` error that looks like a
+revocation but is only a stale pod name. The script prints the exact
+`oc port-forward pod/...` line to hand over; the reviewer cannot derive it
+themselves, because listing pods is (deliberately) not granted.
+
+Creating the first half by hand, if you prefer the explicit form:
 
 ```bash
 oc create role stargate-portforward -n stargate --verb=create \
   --resource=pods/portforward
 oc create rolebinding alexey-portforward -n stargate \
-  --role=stargate-portforward --user=<user>
+  --role=stargate-portforward --user=alkazako@redhat.com
 ```
+
+**On this path the password is not the gate.** `pg_hba.conf` carries
+`host all all 127.0.0.1/32 trust`, and a port-forward arrives on loopback, so a
+session through the tunnel is not challenged for a password at all — measured:
+`alexey_ro` logs in over loopback with an empty password. The boundary is the
+RBAC grant (one pod, `get` + `create pods/portforward`), not the Secret. Treat
+the password as a real credential anyway: it is what a network-routed client
+would authenticate with, and it is what you rotate if that tunnel grant ever
+widens.
 
 ## Revoking
 
 ```bash
 oc delete rolebinding alexey-portforward -n stargate
-oc delete secret stargate-ro-db -n stargate
+oc delete rolebinding alexey-postgres-get -n stargate
+oc delete role alexey-postgres-get -n stargate
+oc delete secret alexey-ro-db -n stargate
 oc exec -n stargate deploy/stargate-postgres -- psql -U stargate -d stargate -c "
   SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-   WHERE usename = 'stargate_ro';
-  DROP OWNED BY stargate_ro;
-  DROP ROLE IF EXISTS stargate_ro"
+   WHERE usename = 'alexey_ro';
+  DROP OWNED BY alexey_ro;
+  DROP ROLE IF EXISTS alexey_ro"
 ```
+
+All of it matters, not just the database half: dropping the role while the
+tunnel grant stands leaves the reviewer holding working access they can no
+longer use, which is fine, but dropping the tunnel while the role and Secret
+stand leaves a live credential in the namespace. Remove both.
 
 `DROP OWNED BY` is required: `DROP ROLE` refuses while the role still holds
 table privileges, and drops any objects it created (there are none — the role
