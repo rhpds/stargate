@@ -5,6 +5,12 @@ what it reads, what it writes, and the rule that constrains it. Every claim here
 is anchored to a module; where the doc says "measured", the number came from the
 running system rather than from arithmetic.
 
+A rendered reading view lives beside this file —
+[`workflow-architecture.html`](workflow-architecture.html) — with the same ten
+diagrams plus the gate table, the environment variables and the numbers of
+record per stage. This markdown file is the source of truth; change both
+together.
+
 The stages, in the order evidence travels:
 
 | # | Stage | One sentence | Code |
@@ -203,11 +209,12 @@ flowchart TD
   IND --> EVI["evaluation.indeterminate"]
 ```
 
-**Rubrics, not code.** `rubrics/platform/*.yaml` — `namespace-ready`,
+**Rubrics, not code.** `rubrics/platform/*.yaml` — fourteen files: `namespace-ready`,
 `deployment-ready`, `route-ready`, `smoke-test-ready`, `showroom-healthy`,
 `vm-runtime-ready`, `provision-complete`, `destroy-complete`,
-`nested-cluster-api-ready`, `cluster-health`, `storage-catalog-health`. Adding a
-stage means adding a file, not a branch.
+`nested-cluster-api-ready`, `cluster-health`, `storage-catalog-health`,
+`storage-clone-ready`, `model-endpoint-ready`, `run-created`. Adding a stage
+means adding a file, not a branch.
 
 **The rule that bites.** `warn` means *no required criterion failed*, so it is
 not a fault and must not feed the investigation queue. The investigation consumer
@@ -333,19 +340,23 @@ flowchart TD
   SCAN --> ATT
   CONS --> ATT
 
-  ATT["should_auto_investigate()<br/>attention: stuck / anomalous /<br/>provisioning / expected"]
+  ATT["should_auto_investigate()<br/>0 · RHDP namespace only<br/>1–2 · attention: stuck / anomalous /<br/>provisioning / expected"]
   ATT -->|expected| SKIP["skip, reason logged"]
-  ATT -->|stuck or anomalous| D1{"1 · namespace dedup<br/>any class, 4 h"}
-  D1 -->|seen| SKIP
-  D1 -->|new| D2{"2 · known diagnosis<br/>ACTIONABLE, same class, 24 h"}
-  D2 -->|hit| RECUR["recurrence attached to<br/>the existing investigation<br/>(no new spend)"]
-  D2 -->|miss| D3{"3 · pattern dedup<br/>same catalog+failure+cluster, 2 h"}
-  D3 -->|covered| SKIP
-  D3 -->|new| D4{"4 · per-catalog rate limit<br/>3/hour"}
-  D4 -->|over| SKIP
-  D4 -->|ok| D5{"5 · daily budget<br/>200/day, anomalous budget 0"}
-  D5 -->|over| SKIP
-  D5 -->|ok| Q["InvestigationsRecord<br/>trigger_type=auto_{attention}"]
+  ATT -->|stuck or anomalous| D3{"3 · namespace dedup<br/>any class, 4 h"}
+  D3 -->|seen| SKIP
+  D3 -->|new| D4{"4 · known diagnosis<br/>ACTIONABLE, same class, 24 h"}
+  D4 -->|hit| RECUR["recurrence attached to<br/>the existing investigation<br/>(no new spend)"]
+  D4 -->|miss| D5{"5 · pattern dedup<br/>same catalog+failure+cluster, 2 h"}
+  D5 -->|covered| SKIP
+  D5 -->|new| D6{"6 · per-catalog rate limit<br/>3/hour"}
+  D6 -->|over| SKIP
+  D6 -->|ok| D7{"7 · daily budget<br/>200/day · 7b: anomalous 0 (off)"}
+  D7 -->|over| SKIP
+  D7 -->|ok| D8{"8 · resolution profile<br/>self-resolves ≥ 50% → watch_and_wait"}
+  D8 -->|watch and wait| SKIP
+  D8 -->|investigate| D9{"9 · learned suppression<br/>3 of last 5 investigations TRANSIENT"}
+  D9 -->|suppressed| SKIP
+  D9 -->|unless zero passes in 4 h| Q["InvestigationsRecord<br/>trigger_type=auto_{attention}"]
 
   Q --> AGENT["investigation_agent.run_investigation()"]
 
@@ -374,18 +385,23 @@ flowchart TD
 ```
 
 **Admission is the architecture.** `attention_classifier.should_auto_investigate`
-is a five-step ladder, and every step is cheaper than the one below it: ignore
-anything that is not an RHDP namespace; classify attention against a 7-day
-baseline (`stuck`, `anomalous`, `provisioning`, `expected`); skip a namespace
-investigated in the last 4 h; attach a recurrence to a known ACTIONABLE
-diagnosis for the same class within 24 h instead of paying to re-find it;
-then pattern dedup (2 h), per-catalog rate limit (3/h) and the daily budget
-(200/day, with a separate budget for `anomalous` that defaults to 0 and is
-therefore off unless someone turns it on). A lab that fails the same optional
-criterion every day is `expected`, and the whole point is that it never reaches
-the model. The producers add their own caps on top — `_scan_for_investigations`
-takes at most 10 per scan. Measured cost when a failure does reach the model:
-1,059 investigations in 30 days, $117.33, $0.11 each.
+is a ladder of nine checks, laid out as steps 0–9 in the code (1 and 2 are one
+attention test, 7b a sub-budget of 7), and every step is cheaper than the one
+below it: ignore anything that is not an RHDP namespace; classify attention
+against a 7-day baseline (`stuck`, `anomalous`, `provisioning`, `expected`); skip a
+namespace investigated in the last 4 h; attach a recurrence to a known
+ACTIONABLE diagnosis for the same class within 24 h instead of paying to
+re-find it; then pattern dedup (2 h), per-catalog rate limit (3/h), the daily
+budget (200/day, with a separate budget for `anomalous` that defaults to 0 and
+is therefore off unless someone turns it on), a resolution-profile skip when
+the class self-resolves at least half the time, and learned suppression when
+three of the last five investigations of that class returned `TRANSIENT` —
+overridden if the lab has had no passing evaluation for 4 h. A lab that fails
+the same optional criterion every day is `expected`, and the whole point is
+that it never reaches the model. The producers add their own caps on top —
+`_scan_for_investigations` takes at most 10 per scan. Measured cost when a
+failure does reach the model: 1,059 investigations in 30 days, $117.33, $0.11
+each.
 
 **Tools are read-only, and the prompt says so.** `oc_read` is the only path to a
 cluster; the rest read StarGate's own tables, GitHub, Poolbagator, Babylon and
@@ -419,7 +435,7 @@ flowchart TD
   ADJ --> REVIEW
   REVIEW --> CHK{"judge decision<br/>supported / disputed /<br/>insufficient_evidence"}
 
-  CHK --> CHECKS["consistency checks:<br/>invalid_reviewer, verdict_disagreement,<br/>judge_agreement_mismatch,<br/>unsupported_original_claims,<br/>unsupported_reviewer_claims, unknown_verdict"]
+  CHK --> CHECKS["consistency checks:<br/>invalid_reviewer, verdict_disagreement,<br/>judge_agreement_mismatch,<br/>judge_reviewer_verdict_mismatch,<br/>unsupported_original_claims,<br/>unsupported_reviewer_claims, unknown_verdict"]
 
   CHECKS -->|supported, no failed check| MS["status = model_supported<br/>reason =<br/>model_agreement_not_human_verification"]
   CHECKS -->|otherwise| NHR["status = needs_human_review<br/>reason = the failed checks"]
@@ -485,7 +501,7 @@ flowchart TD
   G1 -->|allowed| G0{"gate 0 · lab execution mode"}
 
   G0 -->|recommend_only| B2["skipped_recommend_only"]
-  G0 -->|low_risk_auto / medium_auto| G0B{"risk ceiling, then rate limit<br/>max_actions_per_hour"}
+  G0 -->|low_risk_auto / full_auto| G0B{"risk ceiling, then rate limit<br/>max_actions_per_hour"}
 
   G0B -->|no command under ceiling| B5["skipped_risk_too_high"]
   G0B -->|over limit| B3["skipped_rate_limit"]
@@ -505,9 +521,10 @@ flowchart TD
 
 **Two tiers of remediation.** Kubernetes-native actions run against the workload
 cluster; RHDP-managed actions go through Anarchy/Poolboy. The lab's
-`execution_mode` (`recommend_only`, `low_risk_auto`, `medium_auto`) decides which
+`execution_mode` (`recommend_only`, `low_risk_auto`, `full_auto`) decides which
 is even possible, and `recommend_only` is the default — a lab that has not opted
-in cannot be touched by an automatic path.
+in cannot be touched by an automatic path. `full_auto` still caps at medium-risk
+catalog commands; it is not an unbounded mode.
 
 **The gates are ordered by cost of failure, not by code layout.** Six checks
 across four numbered gates (the numbering really does start at −1, because the
@@ -640,6 +657,8 @@ it in `docs/config-log.md`:
 
 ## See also
 
+- [workflow-architecture.html](workflow-architecture.html) — this document as a
+  styled page, with every stage's gates, env vars and numbers expanded
 - [architecture.md](architecture.md) — components, deployment topology
 - [diagrams.md](diagrams.md) — the same system at a coarser grain
 - [workflows.md](workflows.md) — provisioning and reclamation lifecycles
