@@ -15,6 +15,7 @@
 | [Read-only DB Access](read-only-db-access.md) | The review role: what it can read, what it cannot, and how to revoke it |
 | [Cluster Fleet](cluster-fleet.md) | The measured provisioning fleet, the scan gap, and the method |
 | [Workflows](workflows.md) | Step-through event flow diagrams (scan → evaluate → investigate → review) |
+| [Workflow Architecture](workflow-architecture.md) | One diagram per pipeline stage: discover, evaluate, correlate, classify, investigate, RCA, remediate, verify — with the rule that constrains each. [HTML version](workflow-architecture.html) adds the gates, thresholds and env vars per stage |
 | [Investigation Workflow](investigation-workflow.md) | The durable investigation lifecycle, budgets, and claim semantics |
 | [Production Plan](stargate-production-plan.md) | Deployment architecture, scaling, monitoring |
 
