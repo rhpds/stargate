@@ -1156,3 +1156,41 @@ password:
 
 Not changed: the `stargate-postgres-ingress` NetworkPolicy (the tunnel goes
 through the kubelet), and the 11 excluded relations.
+
+## 2026-12-07 ~19:50 — an out-of-band rollout for a feed that only advanced when someone looked
+
+Three PRs, merged in order and shipped the same evening because the second one
+fixes a live blind spot rather than a cosmetic one: the reclamation feed had
+been frozen since 3 Dec, so every investigation of a teardown ran without
+lifecycle evidence.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 19:41–19:45 | `main` | `#220` → `cafb0cf`, `#221` → `e846682`, `#222` → `a02110f`, merged one at a time and each verified green before the next | `#222` schedules the AAP cache refresh and publishes three investigation metrics; `#220` fixes the reviewer's port-forward; `#221` is the workflow-architecture doc (static, no runtime surface). | `git revert -m 1 a02110f` (then `e846682`, `cafb0cf`) |
+| 19:47 | build `stargate-api-364` | api `sha256:5def238b…` → `sha256:0de1400c…` (98 s) | Built at `a02110f` with `oc start-build --from-dir=.` from a clean checkout (`git status` empty), so the tree sent is the merge commit. Build 363 was the same tree via `git archive` + `--from-file` and **failed**: the binary builder received `stargate-src-a02110f.tar` as a single file and looked for `Containerfile` at the top of an unextracted archive. `--from-dir` is the form that works; the archive route is a dead end, recorded so nobody retries it. | rebuild from `a02110f`; previous digest api `sha256:5def238bfc84f1f3f368ed5d21d70c3ad835df68c604c86ac08a3a63b7d3e0ea` |
+| 19:49 | `deploy/stargate-api` | image → `sha256:0de1400c…`, revision 568 → 569, ReplicaSet `stargate-api-55c587b4c8`; `limits.cpu: 2` and the `oauth-proxy` sidecar untouched | API first, as always. No scanner build: none of the three PRs touches `cli/`, `collectors/` or `engine/`, so `deploy/stargate-scheduler` was left at `sha256:152ac167…` deliberately — a rebuild would have been a no-op image with a new digest to trust. | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:5def238bfc84f1f3f368ed5d21d70c3ad835df68c604c86ac08a3a63b7d3e0ea` |
+
+The change is small and the measurement is the point. Before the rollout, the
+`_shared._aap_cache` that `_record_gap_detections` reads was written only at
+startup and by a `/dashboard/deployments` page load, so reclamation ground
+truth advanced when a human happened to look: 10 zero-days in the three weeks
+to 7 Dec, and a batch of **1,325** `lifecycle_complete` records written at
+**18:46** — during this session, by a page load, not by any schedule.
+
+After the rollout, with no dashboard interaction at all:
+
+| Check | Result |
+|---|---|
+| `_shadow_mode_loop` order in the running image | `_auto_resolve_incidents` → `_refresh_aap_cache` → `_record_gap_detections` (`inspect.getsource` inside the pod, so it is the deployed artifact and not the checkout) |
+| first gap cycle after start (19:57) | `Gap detections: 348 evaluation records created, 1542 refreshed` |
+| `lifecycle_complete` rows written since the new pods started | 506 |
+| `stargate_lifecycle_outcome_age_seconds` | **3,798 s before**, **38 s after** — the gauge the feed cannot fake, because refreshed gap episodes keep their own timestamps current |
+| `stargate_investigation_review_backlog` | 3,069 |
+| `stargate_investigations_by_verdict` (7 d) | `TRANSIENT 76`, `ACTIONABLE 69`, `none 10`, `UNKNOWN 4` |
+| pods / `/health` / restarts | 2/2 ready, 200 in 0.18 s, 0 restarts |
+
+Not fixed by this rollout, and not claimed to be: `query_lifecycle_outcomes`
+still matches on `lab_code`, and no gap record has ever carried a `sandbox-*`
+lab_code, so a namespace still cannot find its own reclamation. The feed is now
+current; it is not yet addressable. That is the namespace→lab_code identity
+bridge, still an open decision.
