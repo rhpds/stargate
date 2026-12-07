@@ -119,3 +119,37 @@ tier3_unobserved_namespaces = Gauge(
     "Lab namespaces with no pods, invisible to the tier-3 rotation",
     ["cluster"],
 )
+
+# Investigation classification quality. Published from the API refresh loop
+# (see api/investigation_metrics.py), not computed at scrape time: these are
+# aggregates, and /metrics is scraped every 15 s and sits behind the probes.
+#: Windowed (default 7 days, `STARGATE_INVESTIGATION_METRIC_WINDOW_DAYS`), not
+#: lifetime: a lifetime count only grows, so it can never show the unclassified
+#: share falling. `none` means a report completed without stating a verdict —
+#: a compliance failure, not a diagnosis of "unknown".
+investigations_by_verdict = Gauge(
+    "stargate_investigations_by_verdict",
+    "Investigations created in the recent window, by verdict (none = no verdict stated)",
+    ["verdict"],
+)
+
+#: Completed investigations nobody has reviewed. Review is the durable
+#: classification channel: an approval writes a KnowledgeEntry keyed
+#: `lab_code:failure_class`, which later investigations match. The queue was
+#: 3,153 deep against 9 reviewed when this gauge was added, and nothing
+#: surfaced that.
+investigation_review_backlog = Gauge(
+    "stargate_investigation_review_backlog",
+    "Completed investigations awaiting human review",
+)
+
+#: Age of the newest *newly written* reclamation record. Deliberately not the
+#: newest gap-evaluation timestamp: `_record_gap_detections` refreshes existing
+#: episodes' `evaluated_at` every cycle, so a stalled feed keeps looking fresh.
+#: Only a new teardown can produce a new record, which is what makes this age
+#: the signal that a dead feed cannot fake. The feed stopped on 2026-12-03 and
+#: nothing noticed.
+lifecycle_outcome_age = Gauge(
+    "stargate_lifecycle_outcome_age_seconds",
+    "Age of the newest newly written reclamation record (feed liveness)",
+)

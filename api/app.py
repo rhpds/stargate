@@ -366,6 +366,7 @@ def _shadow_mode_loop():
             with background_session() as db:
                 run_shadow_cycle(db, max_failures=100)
                 _auto_resolve_incidents(db)
+                _refresh_aap_cache()
                 _record_gap_detections(db)
                 try:
                     from db.repository import link_remediation_verification
@@ -539,6 +540,53 @@ def _acquire_gap_lock(db) -> bool:
     except Exception as exc:
         logging.getLogger("stargate").warning("gap lock probe failed: %s", exc)
         return True  # fail open: correct for single-replica, duplicate-safe enough otherwise
+
+
+#: Do not re-fetch AAP more often than this from the shadow loop. The collector
+#: caches for five minutes on its own; this only stops the loop's own cadence
+#: from deciding it is always stale.
+_AAP_CACHE_MIN_REFRESH_SECONDS = 240.0
+
+
+def _refresh_aap_cache():
+    """Keep the in-process AAP cache current for lifecycle gap detection.
+
+    ``_record_gap_detections`` reads ``_shared._aap_cache`` to learn which
+    destroy jobs finished. That cache used to be written only by
+    ``_warm_caches`` — which runs once, at startup — and by the deployments
+    dashboard, which refreshes it only when someone loads the page. So the
+    reclamation ground truth advanced whenever a human happened to look at
+    the dashboard, and stopped when nobody did: 10 zero-days in the three
+    weeks before 2026-12-07, and no new ``lifecycle_complete`` record after
+    the 3 Dec deploy. Every investigation since then reported "no lifecycle
+    outcome recorded" and had to answer UNKNOWN about teardowns that had in
+    fact succeeded.
+
+    Called from the shadow loop, which already runs every five minutes. The
+    collector has its own TTL cache, so a call here is usually a dict lookup;
+    the freshness check below keeps even that off the hot path.
+    """
+    # Swallow here rather than at the call site: the caller is a maintenance
+    # loop whose remaining work (gap detection, incident resolution) must not
+    # be skipped because AAP was briefly unreachable.
+    try:
+        from api.routers import _shared
+        from collectors.aap.collect_aap import collect_aap_jobs
+
+        cache = getattr(_shared, "_aap_cache", None) or {}
+        try:
+            age = _time.time() - float(cache.get("ts") or 0.0)
+        except (TypeError, ValueError):
+            age = None
+        if age is not None and age < _AAP_CACHE_MIN_REFRESH_SECONDS:
+            return
+
+        data = collect_aap_jobs()
+        if not data:
+            return
+        _shared._aap_cache = {"data": data, "ts": _time.time()}
+    except Exception as e:
+        logging.getLogger("stargate").debug("AAP cache refresh skipped: %s", e)
 
 
 def _record_gap_detections(db):
@@ -1400,6 +1448,12 @@ def _mv_refresh_loop():
                 repository.refresh_pipeline_stages(db)
             with diagnostic_stage("refresh.labs"):
                 repository.refresh_lab_eval_summary(db)
+            try:
+                from api.investigation_metrics import refresh as refresh_investigation_metrics
+                with diagnostic_stage("refresh.investigation_metrics"):
+                    refresh_investigation_metrics(db)
+            except Exception as e:
+                logger.debug(f"Investigation metrics refresh skipped: {e}")
             try:
                 from api.contracts import record_source_fetch
                 record_source_fetch("stargate_db")
