@@ -1093,3 +1093,66 @@ Two things deliberately left alone: `stargate-beat` (api `7d3e51fc…`) and
 neither the coverage metric nor the probe fix touches them. And no alert rule
 uses the new gauge yet — it ships dark until the number has been watched against
 real fleet traffic (272–280 of ~1,197 lab namespaces on the day it was built).
+
+## 2026-12-03 ~18:10 — the reviewer's access did not work, and the first fix would have leaked the superuser
+
+The morning's grant (`~15:30` above) created the role, the Secret and the
+portforward RoleBinding, and read as complete. It was not: nothing had been
+tried from the reviewer's identity. Exercising it as `alkazako@redhat.com`
+turned up two defects and one near-miss.
+
+**Defect — the tunnel fails with `cannot get pods`.** `oc port-forward` does a
+`get pods` on the target before it opens the tunnel, even when the pod name is
+given explicitly. With only `create pods/portforward` the command is refused:
+
+```
+Error from server (Forbidden): pods "stargate-postgres-789985659d-s749s" is
+forbidden: User "alkazako@redhat.com" cannot get resource "pods" ...
+```
+
+Handing over the pod name does not help — the check is the same. And
+`oc auth can-i create pods/portforward --as=…` answers **no** while the raw
+SubjectAccessReview answers **true**, because the 4.21 client mangles the
+subresource against the 4.18 server; the `can-i` answer would have hidden the
+working half of the grant.
+
+**Near-miss — `get pods` cannot be granted namespace-wide.** Every deployment
+that carries `STARGATE_DATABASE_URL` carries it as a literal env value, and it
+is `user=stargate` with a 20-character password: the **superuser**. A broad pod
+read would have handed over exactly the credential the role exists to avoid. The
+grant is scoped with `resourceNames` to the postgres pod instead.
+
+**Defect — the password is not the gate, and the Secret is unreachable anyway.**
+`alexey_ro` has no `get secrets`, so `secret/alexey-ro-db` was never readable by
+him. It turns out not to matter on this path: `pg_hba.conf` carries
+`host all all 127.0.0.1/32 trust` and a port-forward arrives on loopback, so the
+session is not challenged for a password at all — measured by logging in as
+`alexey_ro` with an empty password. The boundary is the RBAC grant, not the
+Secret. That is now written down rather than assumed.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~18:05 | `alexey_ro` (database) | Password rotated: Secret deleted, script re-run with `STARGATE_RO_SECRET=alexey-ro-db` (`18430d60…` → `1b6272bd…` on a sha256 of the value) | The value had been printed into a session twice by a redaction pattern that expects `: "` where the jsonpath emits `:"`. Rotation is cosmetic for the loopback path and correct for any future network-routed client. Role and 43-table grant re-applied unchanged. | delete the Secret and re-run the script |
+| ~18:12 | `role/alexey-postgres-get` + `rolebinding/alexey-postgres-get` (`stargate`) | `get pods` with `resourceNames: [stargate-postgres-789985659d-s749s]`, bound to `alkazako@redhat.com` | The second half of the port-forward grant. Namespace-wide `get pods` would expose the superuser URL from four pod specs. | `oc delete role,rolebinding alexey-postgres-get -n stargate` |
+
+The pinning is per pod name, so it goes stale on any postgres restart — this pod
+has run 138 days, which is why it looked stable. `scripts/refresh-readonly-portforward.sh`
+re-pins it and prints the exact `oc port-forward pod/...` line to hand over;
+`docs/read-only-db-access.md` now says to re-run it after a postgres rollout, and
+its connect section no longer names `secret/stargate-ro-db`, `user=stargate_ro`,
+or `deploy/stargate-postgres` (all three were wrong for a named role).
+
+Verified end-to-end as the reviewer, through the tunnel, with the rotated
+password:
+
+| Check | Result |
+|---|---|
+| `oc port-forward pod/stargate-postgres-789985659d-s749s 15433:5432` as `alkazako@redhat.com` | `Forwarding from 127.0.0.1:15433 -> 5432` |
+| `select current_user, count(*) from runs` | `alexey_ro`, 909,434 |
+| `select count(*) from evidence` | `permission denied for table evidence` |
+| `delete from runs where false` | `cannot execute DELETE in a read-only transaction` |
+| `oc get pods` as the reviewer | still `Forbidden` — no pod specs, no superuser URL |
+| `get secrets`, `create pods/exec` as the reviewer | `no`, `no` |
+
+Not changed: the `stargate-postgres-ingress` NetworkPolicy (the tunnel goes
+through the kubelet), and the 11 excluded relations.
