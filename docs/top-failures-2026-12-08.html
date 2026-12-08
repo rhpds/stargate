@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StarGate top lab failure classes — 8 December 2026</title>
+<meta name="description" content="Measurement of the top five lab failure classes: teardown separated from failure, real ranking, recovery times, response metrics, goals and the ask.">
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@400;500;600;700&family=Red+Hat+Text:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --rh-red:#ee0000;--rh-red-dark:#a30000;--rh-red-tint:#fdf2f2;
+  --ink:#151515;--ink-2:#3c3f42;--muted:#6a6e73;
+  --bg:#f0f0f0;--card:#ffffff;--card-2:#fafafa;
+  --border:#d2d2d2;--border-2:#e7e7e7;
+  --blue:#0066cc;--green:#3e8635;--orange:#c58c00;--purple:#6753ac;
+  --code-bg:#f5f5f5;--code-ink:#b80000;
+  --shadow:0 1px 2px rgba(3,3,3,.07),0 6px 18px rgba(3,3,3,.05);
+  --mono:"Red Hat Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --display:"Red Hat Display","Red Hat Text",system-ui,sans-serif;
+  --text:"Red Hat Text",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --radius:12px;--sidebar:286px;
+}
+html[data-theme="dark"]{
+  --rh-red:#f56b6b;--rh-red-dark:#ff8f8f;--rh-red-tint:#2a1618;
+  --ink:#ececec;--ink-2:#c7c7c7;--muted:#9a9d9f;
+  --bg:#0f0f0f;--card:#1b1b1b;--card-2:#222222;
+  --border:#3a3a3a;--border-2:#2c2c2c;
+  --blue:#5ba7ff;--green:#6bc46a;--orange:#e0b44a;--purple:#a893f0;
+  --code-bg:#262626;--code-ink:#ff9a9a;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 18px rgba(0,0,0,.35);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:96px;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--text);
+  font-size:16.5px;line-height:1.62;-webkit-font-smoothing:antialiased}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;background:var(--rh-red);z-index:120}
+.topbar{position:sticky;top:0;z-index:110;display:flex;align-items:center;gap:18px;
+  height:64px;padding:0 22px;background:color-mix(in srgb,var(--card) 88%,transparent);
+  backdrop-filter:saturate(180%) blur(10px);border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;flex:0 0 auto}
+.brand .name{font-family:var(--display);font-weight:700;font-size:1.02rem}
+.brand .sub{color:var(--muted);font-size:.86rem}
+.topbar .grow{flex:1}
+.btn{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--ink);
+  font:inherit;font-size:.83rem;font-weight:500;padding:.34rem .66rem;border-radius:999px;
+  cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;line-height:1.2;
+  transition:background .12s,border-color .12s,color .12s}
+.btn:hover{background:var(--rh-red-tint);border-color:var(--rh-red);color:var(--rh-red-dark)}
+.btn:focus-visible{outline:2px solid var(--rh-red);outline-offset:2px}
+.shell{display:grid;grid-template-columns:var(--sidebar) minmax(0,1fr);gap:0;align-items:start}
+aside{position:sticky;top:64px;height:calc(100vh - 64px);overflow-y:auto;
+  border-right:1px solid var(--border);background:var(--card);padding:20px 14px 40px}
+.nav-label{font-family:var(--display);font-size:.7rem;font-weight:700;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);margin:18px 10px 8px}
+#filter{width:100%;font:inherit;font-size:.85rem;padding:.5rem .7rem;border-radius:8px;
+  border:1px solid var(--border);background:var(--card-2);color:var(--ink);margin-bottom:6px}
+#filter:focus{outline:2px solid var(--rh-red);outline-offset:1px;border-color:var(--rh-red)}
+nav a{display:flex;gap:10px;align-items:baseline;padding:.38rem .6rem;border-radius:7px;
+  color:var(--ink-2);text-decoration:none;font-size:.875rem;line-height:1.35;
+  border-left:2px solid transparent}
+nav a:hover{background:var(--rh-red-tint);color:var(--rh-red-dark)}
+nav a.hide{display:none}
+main{padding:38px 46px 80px;max-width:1060px;min-width:0}
+h1{font-family:var(--display);font-size:2.3rem;line-height:1.12;letter-spacing:-.015em;
+  margin:.2rem 0 .6rem}
+h2{font-family:var(--display);font-size:1.42rem;margin:2.6rem 0 .5rem;letter-spacing:-.01em}
+h2 .n{color:var(--rh-red);font-weight:700;margin-right:.4rem}
+h3{font-family:var(--display);font-size:1.02rem;margin:1.6rem 0 .3rem}
+.meta{color:var(--muted);font-size:.9rem;margin:0}
+.meta strong{color:var(--ink-2);font-weight:600}
+p{max-width:74ch}
+code{font-family:var(--mono);font-size:.84em;background:var(--code-bg);color:var(--code-ink);
+  padding:.08em .35em;border-radius:5px;border:1px solid var(--border-2)}
+pre{background:var(--card);border:1px solid var(--border);border-radius:10px;
+  padding:1rem 1.1rem;overflow:auto;box-shadow:var(--shadow)}
+pre code{background:none;border:none;color:var(--ink-2);font-size:.8rem;line-height:1.6}
+hr{border:none;border-top:1px solid var(--border);margin:2.4rem 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:1.4rem 0}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:.8rem .9rem;
+  box-shadow:var(--shadow)}
+.stat .v{font-family:var(--display);font-weight:700;font-size:1.5rem;line-height:1.1;letter-spacing:-.02em}
+.stat .k{font-size:.73rem;color:var(--muted);margin-top:.28rem;line-height:1.35}
+.stat.red .v{color:var(--rh-red)}
+.stat.green .v{color:var(--green)}
+.stat.orange .v{color:var(--orange)}
+.callout{border:1px solid var(--border);border-left:4px solid var(--orange);border-radius:10px;
+  background:var(--card);padding:.9rem 1.1rem;margin:1.4rem 0;box-shadow:var(--shadow)}
+.callout.danger{border-left-color:var(--rh-red)}
+.callout .ct{font-family:var(--display);font-weight:700;margin:0 0 .3rem;font-size:1.02rem}
+.callout p{margin:.2rem 0;font-size:.95rem}
+.tw{overflow-x:auto;margin:1.1rem 0;border:1px solid var(--border);border-radius:10px;
+  background:var(--card);box-shadow:var(--shadow)}
+table{border-collapse:collapse;width:100%;font-size:.85rem;min-width:520px}
+th,td{text-align:left;padding:.55rem .75rem;border-bottom:1px solid var(--border-2);vertical-align:top}
+thead th{background:var(--card-2);font-family:var(--display);font-size:.72rem;font-weight:700;
+  letter-spacing:.07em;text-transform:uppercase;color:var(--muted);white-space:nowrap;
+  position:sticky;top:0;border-bottom:1px solid var(--border)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:color-mix(in srgb,var(--rh-red-tint) 55%,transparent)}
+td.r,th.r{text-align:right}
+td code{font-size:.78rem}
+figure{margin:1.5rem 0;border:1px solid var(--border);border-radius:var(--radius);
+  background:#fff;overflow:hidden;box-shadow:var(--shadow)}
+.fig-bar{display:flex;align-items:center;gap:8px;padding:.5rem .7rem;border-bottom:1px solid #e7e7e7;
+  background:#fafafa;color:#6a6e73;font-size:.74rem;font-family:var(--text)}
+.fig-bar .dot{width:8px;height:8px;border-radius:50%;background:#ee0000;flex:0 0 auto}
+.fig-bar .grow{flex:1}
+.fig-bar button{appearance:none;border:1px solid #d2d2d2;background:#fff;color:#3c3f42;font:inherit;
+  font-size:.72rem;padding:.16rem .5rem;border-radius:6px;cursor:pointer}
+.fig-bar button:hover{border-color:#ee0000;color:#a30000}
+.fig-scroll{padding:10px;overflow:auto;cursor:zoom-in;background:#fff;max-height:880px}
+.fig-scroll svg{display:block;margin:0 auto;max-width:100%;height:auto}
+figcaption{padding:.55rem .9rem .7rem;font-size:.78rem;color:#6a6e73;border-top:1px solid #eee;background:#fff}
+html[data-theme="dark"] figure{background:#fff}
+.grid{display:grid;gap:12px;margin:1.2rem 0}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;
+  padding:.85rem 1rem;box-shadow:var(--shadow)}
+.card h4{margin:0 0 .3rem;font-size:.95rem;font-family:var(--display)}
+.card .cs{font-size:.74rem;color:var(--muted);margin:0 0 .5rem;font-family:var(--mono)}
+.card p{font-size:.88rem;margin:0;color:var(--ink-2);max-width:none}
+.card .goal{margin-top:.55rem;font-weight:600;color:var(--ink)}
+ol.ask{list-style:none;counter-reset:ask;padding:0;margin:1.2rem 0;display:grid;gap:10px}
+ol.ask li{counter-increment:ask;background:var(--card);border:1px solid var(--border);
+  border-radius:10px;padding:.85rem 1rem .85rem 3.4rem;position:relative;box-shadow:var(--shadow)}
+ol.ask li::before{content:counter(ask);position:absolute;left:.9rem;top:.8rem;
+  width:1.7rem;height:1.7rem;border-radius:50%;background:var(--rh-red);color:#fff;
+  font-family:var(--display);font-weight:700;font-size:.85rem;display:flex;
+  align-items:center;justify-content:center}
+ol.ask li strong{display:block;margin-bottom:.15rem;font-family:var(--display);font-size:.98rem}
+ol.ask li p{margin:0;font-size:.9rem;max-width:none}
+#overlay{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:200;display:none;
+  align-items:center;justify-content:center;padding:3vh 3vw;cursor:zoom-out}
+#overlay.on{display:flex}
+#overlay svg{max-width:94vw;max-height:92vh;width:auto;height:auto;background:#fff;
+  border-radius:8px;padding:8px}
+footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color:var(--muted);
+  font-size:.8rem}
+@media (max-width:960px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  aside{display:none}
+  main{padding:26px 18px 60px}
+  h1{font-size:1.8rem}
+}
+@media print{
+  aside,.topbar,#progress,#overlay{display:none}
+  body{background:#fff}
+  .shell{grid-template-columns:minmax(0,1fr)}
+  main{padding:0;max-width:none}
+  figure,.card,.tw,.stat,pre{box-shadow:none}
+}
+</style>
+</head>
+<body>
+
+<div id="progress"></div>
+<header class="topbar">
+  <a class="brand" href="#"><span class="name">StarGate</span>
+  <span class="sub">· top lab failure classes</span></a>
+  <span class="grow"></span>
+  <button type="button" class="btn" id="themeBtn" aria-label="Toggle light or dark theme">◐ theme</button>
+</header>
+<div class="shell">
+<aside>
+  <div class="nav-label">Sections</div>
+  <input id="filter" type="search" placeholder="Filter…" aria-label="Filter sections">
+  <nav><a href="#tldr">The finding</a><a href="#method">Method</a><a href="#raw">1 · Raw ranking</a><a href="#real">2 · The real top five</a><a href="#daily">Trend</a><a href="#response">3 · Response</a><a href="#value">4 · Value</a><a href="#goals">5 · Goals</a><a href="#ask">6 · The ask</a><a href="#limits">Limits</a><a href="#repro">Reproduce</a></nav>
+</aside>
+<main>
+  <p class="meta"><strong>Window:</strong> 1–8 December 2026 (7 days), plus 24 November for trend ·
+  <strong>Scope:</strong> six scanned clusters (ocpv03, 04, 06, 07, 08, 09) ·
+  read-only queries against the production evidence store ·
+  companion to <code>docs/top-failures-2026-12-08.md</code></p>
+  <h1>Top lab failure classes</h1>
+
+  <section id="tldr">
+    <div class="callout "><p class="ct">The ranking changes once you ask whether the lab was alive</p><p>The raw ranking puts <code>namespace_missing</code> first with 1,451 labs. But 1,403 of them (97%) had already passed and never came back, and <code>service_missing</code> is 98% the same shape. Across every class, 931 labs had their last failing check within an hour of their last healthy one. That is teardown being counted as failure, so the top three of the raw ranking is mostly the measurement, not the labs. The largest available improvement is not a fix to any failure class: it is classifying teardown as lifecycle so 931 labs stop being counted as failures — no access, no budget.</p></div>
+    <div class="stats">
+      <div class="stat "><div class="v">3,099</div><div class="k">labs that failed at least once</div></div>
+      <div class="stat orange"><div class="v">931</div><div class="k">labs whose last fail followed their last pass by under an hour</div></div>
+      <div class="stat green"><div class="v">1,783</div><div class="k">labs that passed again after failing</div></div>
+      <div class="stat red"><div class="v">0</div><div class="k">resolution records for any top-five class</div></div>
+    </div>
+  </section>
+
+  <section id="method">
+    <h2>Method</h2>
+    <p><strong>Unit of ranking: distinct labs, not events.</strong> A class firing 40,000
+    times on one lab and a class firing 40 times on 40 labs are identical to
+    <code>ORDER BY count(*)</code> and nothing alike to a person fixing them.</p>
+    <p><strong>Fail only.</strong> Warn is excluded: a rubric criterion marked
+    <code>required: false</code> produces <code>warn</code> when it misses, so a warn-only
+    class can never fail a lab. Ranking fail and warn together makes the largest
+    optional-criteria signal (<code>guest_agent_not_connected</code>, 3,521 labs) look like
+    the largest defect — the exact mistake behind the first version of this ranking.</p>
+    <p><strong>Composite classes split.</strong> <code>failure_class</code> can hold
+    comma-joined lists, so classes are split on “,” before any GROUP BY.</p>
+    <p><strong>Lifecycle test.</strong> For each lab that failed: <em>recovered</em> — a
+    pass after the first fail; <em>ended before the fail</em> — a pass before and never
+    after, the teardown signature; <em>never came up</em> — no pass at all in the window.
+    “Ended before the fail” is an ordering signature, not proof: a lab can also end because
+    its demo ended. The 18-minute median gap between last pass and fail is what makes
+    teardown the likely reading.</p>
+  </section>
+
+  <section id="raw">
+    <h2><span class="n">1</span>The raw ranking, and why it is misleading</h2>
+    <div class="tw"><table><thead><tr><th>#</th><th>Failure class</th><th>Labs</th><th>Fail evals</th><th>Recovered</th><th>Ended before fail</th><th>Never up</th><th>Reading</th></tr></thead><tbody><tr><td class="r">1</td><td><code>namespace_missing</code></td><td class="r">1,451</td><td class="r">4,572</td><td class="r">17</td><td class="r"><strong>1,403 (97%)</strong></td><td class="r">31</td><td>teardown</td></tr><tr><td class="r">2</td><td><code>datavolume_not_ready</code></td><td class="r">1,316</td><td class="r">1,951</td><td class="r">84</td><td class="r"><strong>1,209 (92%)</strong></td><td class="r">23</td><td>teardown</td></tr><tr><td class="r">3</td><td><code>showroom_not_reachable</code></td><td class="r">955</td><td class="r">8,086</td><td class="r">865</td><td class="r">82 (9%)</td><td class="r">8</td><td>real</td></tr><tr><td class="r">4</td><td><code>service_missing</code></td><td class="r">868</td><td class="r">995</td><td class="r">3</td><td class="r"><strong>850 (98%)</strong></td><td class="r">15</td><td>teardown</td></tr><tr><td class="r">5</td><td><code>service_has_no_endpoints</code></td><td class="r">785</td><td class="r">5,914</td><td class="r">743</td><td class="r">33 (4%)</td><td class="r">9</td><td>real</td></tr></tbody></table></div>
+    <p>Lab level, all classes: 3,099 labs failed at least once — 1,783 recovered, 1,066
+    ended after passing, 250 never came up. <code>namespace_missing</code> fires on three
+    sequential stages for the same missing namespace, so its event count is also ~3× the
+    number of labs; 1,418 of 1,454 labs have a passing evaluation elsewhere in the same
+    window, and 0 labs pass <em>after</em> the <code>namespace_missing</code> fail.</p>
+    <figure data-diagram="what-happened-to-each-lab">
+  <div class="fig-bar"><span class="dot"></span><span>what-happened-to-each-lab</span>
+    <span class="grow"></span><button type="button" class="zoom">Zoom</button></div>
+  <div class="fig-scroll"><svg viewBox="0 0 940 370" width="100%" role="img" aria-label="Stacked bars: recovered, ended and never-up labs per failure class" font-family="Red Hat Text,system-ui,sans-serif"><rect x="232" y="16" width="12" height="12" rx="3" fill="#3e8635"/><text x="250" y="27" font-size="12.5" fill="#3c3f42">recovered (passed after the fail)</text><rect x="469.9" y="16" width="12" height="12" rx="3" fill="#c58c00"/><text x="487.9" y="27" font-size="12.5" fill="#3c3f42">ended before the fail (teardown signature)</text><rect x="764.5" y="16" width="12" height="12" rx="3" fill="#ee0000"/><text x="782.5" y="27" font-size="12.5" fill="#3c3f42">never came up</text><line x1="232.0" y1="46" x2="232.0" y2="336" stroke="#e7e7e7" stroke-width="1"/><text x="232.0" y="354" font-size="11.5" fill="#6a6e73" text-anchor="middle">0</text><line x1="368.0" y1="46" x2="368.0" y2="336" stroke="#e7e7e7" stroke-width="1"/><text x="368.0" y="354" font-size="11.5" fill="#6a6e73" text-anchor="middle">300</text><line x1="504.0" y1="46" x2="504.0" y2="336" stroke="#e7e7e7" stroke-width="1"/><text x="504.0" y="354" font-size="11.5" fill="#6a6e73" text-anchor="middle">600</text><line x1="640.0" y1="46" x2="640.0" y2="336" stroke="#e7e7e7" stroke-width="1"/><text x="640.0" y="354" font-size="11.5" fill="#6a6e73" text-anchor="middle">900</text><line x1="776.0" y1="46" x2="776.0" y2="336" stroke="#e7e7e7" stroke-width="1"/><text x="776.0" y="354" font-size="11.5" fill="#6a6e73" text-anchor="middle">1,200</text><line x1="912.0" y1="46" x2="912.0" y2="336" stroke="#e7e7e7" stroke-width="1"/><text x="912.0" y="354" font-size="11.5" fill="#6a6e73" text-anchor="middle">1,500</text><text x="912" y="368" font-size="11" fill="#6a6e73" text-anchor="end">labs, 7 days</text><text x="218" y="79.0" font-size="12.5" fill="#151515" text-anchor="end" font-family="Red Hat Mono,monospace">1. namespace_missing</text><rect x="232.0" y="57" width="7.7" height="36" fill="#3e8635" rx="2"/><rect x="239.7" y="57" width="636.0" height="36" fill="#c58c00" rx="2"/><text x="557.7" y="79.0" font-size="11.5" fill="#ffffff" text-anchor="middle" font-weight="600">1,403</text><rect x="875.7" y="57" width="14.1" height="36" fill="#ee0000" rx="2"/><text x="897.8" y="79.0" font-size="12" fill="#151515" font-weight="700">1,451</text><title>namespace_missing: 17 recovered, 1,403 ended before the fail (97%), 31 never came up</title><text x="218" y="137.0" font-size="12.5" fill="#151515" text-anchor="end" font-family="Red Hat Mono,monospace">2. datavolume_not_ready</text><rect x="232.0" y="115" width="38.1" height="36" fill="#3e8635" rx="2"/><rect x="270.1" y="115" width="548.1" height="36" fill="#c58c00" rx="2"/><text x="544.1" y="137.0" font-size="11.5" fill="#ffffff" text-anchor="middle" font-weight="600">1,209</text><rect x="818.2" y="115" width="10.4" height="36" fill="#ee0000" rx="2"/><text x="836.6" y="137.0" font-size="12" fill="#151515" font-weight="700">1,316</text><title>datavolume_not_ready: 84 recovered, 1,209 ended before the fail (92%), 23 never came up</title><text x="218" y="195.0" font-size="12.5" fill="#151515" text-anchor="end" font-family="Red Hat Mono,monospace">3. showroom_not_reachable</text><rect x="232.0" y="173" width="392.1" height="36" fill="#3e8635" rx="2"/><text x="428.1" y="195.0" font-size="11.5" fill="#ffffff" text-anchor="middle" font-weight="600">865</text><rect x="624.1" y="173" width="37.2" height="36" fill="#c58c00" rx="2"/><rect x="661.3" y="173" width="3.6" height="36" fill="#ee0000" rx="2"/><text x="672.9" y="195.0" font-size="12" fill="#151515" font-weight="700">955</text><title>showroom_not_reachable: 865 recovered, 82 ended before the fail (9%), 8 never came up</title><text x="218" y="253.0" font-size="12.5" fill="#151515" text-anchor="end" font-family="Red Hat Mono,monospace">4. service_missing</text><rect x="232.0" y="231" width="1.4" height="36" fill="#3e8635" rx="2"/><rect x="233.4" y="231" width="385.3" height="36" fill="#c58c00" rx="2"/><text x="426.0" y="253.0" font-size="11.5" fill="#ffffff" text-anchor="middle" font-weight="600">850</text><rect x="618.7" y="231" width="6.8" height="36" fill="#ee0000" rx="2"/><text x="633.5" y="253.0" font-size="12" fill="#151515" font-weight="700">868</text><title>service_missing: 3 recovered, 850 ended before the fail (98%), 15 never came up</title><text x="218" y="311.0" font-size="12.5" fill="#151515" text-anchor="end" font-family="Red Hat Mono,monospace">5. service_has_no_endpoints</text><rect x="232.0" y="289" width="336.8" height="36" fill="#3e8635" rx="2"/><text x="400.4" y="311.0" font-size="11.5" fill="#ffffff" text-anchor="middle" font-weight="600">743</text><rect x="568.8" y="289" width="15.0" height="36" fill="#c58c00" rx="2"/><rect x="583.8" y="289" width="4.1" height="36" fill="#ee0000" rx="2"/><text x="595.9" y="311.0" font-size="12" fill="#151515" font-weight="700">785</text><title>service_has_no_endpoints: 743 recovered, 33 ended before the fail (4%), 9 never came up</title></svg></div>
+  <figcaption>Labs per class, seven days to 8 December 2026. Source: <code>evaluations</code>. Teardown is inferred from ordering, not from a teardown record, which does not exist. Click to zoom.</figcaption>
+</figure>
+  </section>
+
+  <section id="real">
+    <h2><span class="n">2</span>What survives the lifecycle test</h2>
+    <p>The five classes where the lab was genuinely up and failing. Same window, same
+    unit — labs, not events.</p>
+    <div class="tw"><table><thead><tr><th>#</th><th>Failure class</th><th>Labs</th><th>Fail evals</th><th>Recovered</th><th>Median recovery</th><th>p90</th><th>Labs vs prior week</th><th>Dominant cluster</th><th>Stage</th></tr></thead><tbody><tr><td class="r">1</td><td><code>showroom_not_reachable</code></td><td class="r">955</td><td class="r">8,086</td><td class="r">865 (91%)</td><td class="r">5.4 h</td><td class="r">31 h</td><td class="r">+72%</td><td>ocpv04 · 344</td><td>showroom-healthy</td></tr><tr><td class="r">2</td><td><code>service_has_no_endpoints</code></td><td class="r">785</td><td class="r">5,914</td><td class="r">744 (95%)</td><td class="r">5.0 h</td><td class="r">20 h</td><td class="r">+95%</td><td>ocpv04 · 345</td><td>route-ready</td></tr><tr><td class="r">3</td><td><code>vmi_not_running</code></td><td class="r">513</td><td class="r">2,473</td><td class="r">289 (56%)</td><td class="r">16.9 h</td><td class="r">61 h</td><td class="r">−12%</td><td>ocpv03 · 179</td><td>vm-runtime-ready</td></tr><tr><td class="r">4</td><td><code>nested_api_not_ready</code></td><td class="r">324</td><td class="r">414</td><td class="r">306 (94%)</td><td class="r">14.6 h</td><td class="r">56 h</td><td class="r">new</td><td>ocpv03 · 107</td><td>nested-cluster-api-ready</td></tr><tr><td class="r">5</td><td><code>pods_not_ready</code></td><td class="r">302</td><td class="r">5,266</td><td class="r">302 (100%)</td><td class="r">4.0 h</td><td class="r">16 h</td><td class="r">+73%</td><td>ocpv06 · 69</td><td>deployment-ready</td></tr></tbody></table></div>
+    <p>Next by labs: <code>deployment_missing</code> 194 (all recovered, 5 clusters),
+    <code>teardown_stuck</code> 120, <code>destroy_failed</code> 112,
+    <code>unclassified</code> 97.</p>
+    <div class="grid two"><div class="card"><h4><code>showroom_not_reachable</code></h4><p class="cs">955 labs · 91% recover · median 5.4 h</p><p>The Showroom route stops serving. This is the demo&rsquo;s front door: the lab is provisioned and otherwise healthy, but the attendee cannot open it. Nearly every affected lab recovers, so it is transient — but the median takes 5.4 hours, longer than most demo slots. ocpv04 holds 36% of affected labs.</p><p class="goal">Goal: 955 → ≤478 labs, median recovery ≤2 h in 30 days.</p></div><div class="card"><h4><code>service_has_no_endpoints</code></h4><p class="cs">785 labs · 95% recover · median 5.0 h</p><p>A Service exists with no ready pod behind it. Usually the workload is running but failing readiness, so the route resolves and then 503s — worse than a hard failure, because the lab looks alive. ocpv04 is 44%; the shared dominant cluster with Showroom suggests one readiness problem, not two.</p><p class="goal">Goal: 785 → ≤393 labs, median recovery ≤2 h in 30 days.</p></div><div class="card"><h4><code>vmi_not_running</code></h4><p class="cs">513 labs · 56% recover · median 16.9 h</p><p>The VirtualMachine is defined but the VMI is not running. This is the one class that does not mostly heal: 223 labs never pass again and the median recovery is 16.9 hours — a lab in this state is broken until a human notices. ocpv03 carries 35%, and ocpv03 is the smallest cluster, so this is not a scale effect.</p><p class="goal">Goal: 513 → ≤385 labs, median recovery ≤6 h in 30 days.</p></div><div class="card"><h4><code>nested_api_not_ready</code></h4><p class="cs">324 labs · 94% recover · median 14.6 h</p><p>The nested cluster&rsquo;s API never becomes reachable. Detection only started on 3 December — the nine days before it are identically zero — so 324 is a starting baseline, not a spike. Treat the first month as calibration, not as a target to halve.</p><p class="goal">Goal: hold ≤324 while the probe proves itself, then halve.</p></div><div class="card"><h4><code>pods_not_ready</code></h4><p class="cs">302 labs · 100% recover · median 4.0 h</p><p>Pods exist but never reach Ready. Every one of the 302 labs recovers and the spread is even across all six clusters (23% in the largest share) — what a generic symptom looks like. Probably the mechanism underneath several of the classes above rather than an independent fault.</p><p class="goal">Goal: 302 → ≤151 labs, median recovery ≤2 h in 30 days.</p></div></div>
+  </section>
+
+  <section id="daily">
+    <h2>Trend</h2>
+    <figure data-diagram="distinct-failing-labs-per-day">
+  <div class="fig-bar"><span class="dot"></span><span>distinct-failing-labs-per-day</span>
+    <span class="grow"></span><button type="button" class="zoom">Zoom</button></div>
+  <div class="fig-scroll"><svg viewBox="0 0 940 372" width="100%" role="img" aria-label="Distinct failing labs per day, five classes, 14 days" font-family="Red Hat Text,system-ui,sans-serif"><rect x="60" y="18" width="14" height="4" rx="2" fill="#ee0000"/><text x="80" y="24" font-size="12" fill="#3c3f42">showroom_not_reachable</text><rect x="239.2" y="18" width="14" height="4" rx="2" fill="#c58c00"/><text x="259.2" y="24" font-size="12" fill="#3c3f42">service_has_no_endpoints</text><rect x="431.59999999999997" y="18" width="14" height="4" rx="2" fill="#0066cc"/><text x="451.59999999999997" y="24" font-size="12" fill="#3c3f42">vmi_not_running</text><rect x="564.5999999999999" y="18" width="14" height="4" rx="2" fill="#6753ac"/><text x="584.5999999999999" y="24" font-size="12" fill="#3c3f42">nested_api_not_ready</text><rect x="730.5999999999999" y="18" width="14" height="4" rx="2" fill="#6a6e73"/><text x="750.5999999999999" y="24" font-size="12" fill="#3c3f42">pods_not_ready</text><text x="60" y="44" font-size="11" fill="#6a6e73">distinct failing labs (UTC day)</text><line x1="60" y1="312.0" x2="916" y2="312.0" stroke="#e7e7e7" stroke-width="1"/><text x="50" y="316.0" font-size="11.5" fill="#6a6e73" text-anchor="end">0</text><line x1="60" y1="226.7" x2="916" y2="226.7" stroke="#e7e7e7" stroke-width="1"/><text x="50" y="230.7" font-size="11.5" fill="#6a6e73" text-anchor="end">100</text><line x1="60" y1="141.3" x2="916" y2="141.3" stroke="#e7e7e7" stroke-width="1"/><text x="50" y="145.3" font-size="11.5" fill="#6a6e73" text-anchor="end">200</text><line x1="60" y1="56.0" x2="916" y2="56.0" stroke="#e7e7e7" stroke-width="1"/><text x="50" y="60.0" font-size="11.5" fill="#6a6e73" text-anchor="end">300</text><line x1="652.6" y1="50" x2="652.6" y2="312" stroke="#6753ac" stroke-width="1" stroke-dasharray="4 4" opacity=".65"/><text x="658.6" y="58" font-size="11" fill="#6753ac">nested probe starts 3 Dec</text><text x="60.0" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 24</text><text x="125.8" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 25</text><text x="191.7" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 26</text><text x="257.5" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 27</text><text x="323.4" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 28</text><text x="389.2" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 29</text><text x="455.1" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Nov 30</text><text x="520.9" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 1</text><text x="586.8" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 2</text><text x="652.6" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 3</text><text x="718.5" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 4</text><text x="784.3" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 5</text><text x="850.2" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 6</text><text x="916.0" y="332" font-size="10.5" fill="#6a6e73" text-anchor="middle">Dec 7</text><polyline points="60.0,242.9 125.8,178.9 191.7,219.8 257.5,285.5 323.4,300.1 389.2,277.9 455.1,184.0 520.9,88.4 586.8,173.8 652.6,268.5 718.5,261.7 784.3,282.1 850.2,293.2 916.0,121.7" fill="none" stroke="#ee0000" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="60.0" cy="242.9" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 24: 81 labs</title></circle><circle cx="125.8" cy="178.9" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 25: 156 labs</title></circle><circle cx="191.7" cy="219.8" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 26: 108 labs</title></circle><circle cx="257.5" cy="285.5" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 27: 31 labs</title></circle><circle cx="323.4" cy="300.1" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 28: 14 labs</title></circle><circle cx="389.2" cy="277.9" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 29: 40 labs</title></circle><circle cx="455.1" cy="184.0" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Nov 30: 150 labs</title></circle><circle cx="520.9" cy="88.4" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 1: 262 labs</title></circle><circle cx="586.8" cy="173.8" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 2: 162 labs</title></circle><circle cx="652.6" cy="268.5" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 3: 51 labs</title></circle><circle cx="718.5" cy="261.7" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 4: 59 labs</title></circle><circle cx="784.3" cy="282.1" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 5: 35 labs</title></circle><circle cx="850.2" cy="293.2" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 6: 22 labs</title></circle><circle cx="916.0" cy="121.7" r="3.2" fill="#ee0000"><title>showroom_not_reachable · Dec 7: 223 labs</title></circle><polyline points="60.0,261.7 125.8,223.3 191.7,226.7 257.5,288.1 323.4,302.6 389.2,279.6 455.1,227.5 520.9,161.0 586.8,233.5 652.6,279.6 718.5,268.5 784.3,285.5 850.2,294.1 916.0,137.9" fill="none" stroke="#c58c00" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="60.0" cy="261.7" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 24: 59 labs</title></circle><circle cx="125.8" cy="223.3" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 25: 104 labs</title></circle><circle cx="191.7" cy="226.7" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 26: 100 labs</title></circle><circle cx="257.5" cy="288.1" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 27: 28 labs</title></circle><circle cx="323.4" cy="302.6" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 28: 11 labs</title></circle><circle cx="389.2" cy="279.6" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 29: 38 labs</title></circle><circle cx="455.1" cy="227.5" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Nov 30: 99 labs</title></circle><circle cx="520.9" cy="161.0" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 1: 177 labs</title></circle><circle cx="586.8" cy="233.5" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 2: 92 labs</title></circle><circle cx="652.6" cy="279.6" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 3: 38 labs</title></circle><circle cx="718.5" cy="268.5" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 4: 51 labs</title></circle><circle cx="784.3" cy="285.5" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 5: 31 labs</title></circle><circle cx="850.2" cy="294.1" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 6: 21 labs</title></circle><circle cx="916.0" cy="137.9" r="3.2" fill="#c58c00"><title>service_has_no_endpoints · Dec 7: 204 labs</title></circle><polyline points="60.0,244.6 125.8,146.5 191.7,110.6 257.5,249.7 323.4,277.9 389.2,286.4 455.1,242.0 520.9,251.4 586.8,229.2 652.6,228.4 718.5,247.1 784.3,263.4 850.2,257.4 916.0,214.7" fill="none" stroke="#0066cc" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="60.0" cy="244.6" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 24: 79 labs</title></circle><circle cx="125.8" cy="146.5" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 25: 194 labs</title></circle><circle cx="191.7" cy="110.6" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 26: 236 labs</title></circle><circle cx="257.5" cy="249.7" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 27: 73 labs</title></circle><circle cx="323.4" cy="277.9" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 28: 40 labs</title></circle><circle cx="389.2" cy="286.4" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 29: 30 labs</title></circle><circle cx="455.1" cy="242.0" r="3.2" fill="#0066cc"><title>vmi_not_running · Nov 30: 82 labs</title></circle><circle cx="520.9" cy="251.4" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 1: 71 labs</title></circle><circle cx="586.8" cy="229.2" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 2: 97 labs</title></circle><circle cx="652.6" cy="228.4" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 3: 98 labs</title></circle><circle cx="718.5" cy="247.1" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 4: 76 labs</title></circle><circle cx="784.3" cy="263.4" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 5: 57 labs</title></circle><circle cx="850.2" cy="257.4" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 6: 64 labs</title></circle><circle cx="916.0" cy="214.7" r="3.2" fill="#0066cc"><title>vmi_not_running · Dec 7: 114 labs</title></circle><polyline points="60.0,312.0 125.8,312.0 191.7,312.0 257.5,312.0 323.4,312.0 389.2,312.0 455.1,312.0 520.9,312.0 586.8,312.0 652.6,207.0 718.5,279.6 784.3,288.1 850.2,273.6 916.0,252.3" fill="none" stroke="#6753ac" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="60.0" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 24: 0 labs</title></circle><circle cx="125.8" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 25: 0 labs</title></circle><circle cx="191.7" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 26: 0 labs</title></circle><circle cx="257.5" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 27: 0 labs</title></circle><circle cx="323.4" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 28: 0 labs</title></circle><circle cx="389.2" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 29: 0 labs</title></circle><circle cx="455.1" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Nov 30: 0 labs</title></circle><circle cx="520.9" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 1: 0 labs</title></circle><circle cx="586.8" cy="312.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 2: 0 labs</title></circle><circle cx="652.6" cy="207.0" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 3: 123 labs</title></circle><circle cx="718.5" cy="279.6" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 4: 38 labs</title></circle><circle cx="784.3" cy="288.1" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 5: 28 labs</title></circle><circle cx="850.2" cy="273.6" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 6: 45 labs</title></circle><circle cx="916.0" cy="252.3" r="3.2" fill="#6753ac"><title>nested_api_not_ready · Dec 7: 70 labs</title></circle><polyline points="60.0,306.9 125.8,296.6 191.7,295.8 257.5,306.9 323.4,309.4 389.2,306.9 455.1,251.4 520.9,189.1 586.8,259.1 652.6,301.8 718.5,292.4 784.3,300.9 850.2,306.0 916.0,278.7" fill="none" stroke="#6a6e73" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="60.0" cy="306.9" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 24: 6 labs</title></circle><circle cx="125.8" cy="296.6" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 25: 18 labs</title></circle><circle cx="191.7" cy="295.8" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 26: 19 labs</title></circle><circle cx="257.5" cy="306.9" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 27: 6 labs</title></circle><circle cx="323.4" cy="309.4" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 28: 3 labs</title></circle><circle cx="389.2" cy="306.9" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 29: 6 labs</title></circle><circle cx="455.1" cy="251.4" r="3.2" fill="#6a6e73"><title>pods_not_ready · Nov 30: 71 labs</title></circle><circle cx="520.9" cy="189.1" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 1: 144 labs</title></circle><circle cx="586.8" cy="259.1" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 2: 62 labs</title></circle><circle cx="652.6" cy="301.8" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 3: 12 labs</title></circle><circle cx="718.5" cy="292.4" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 4: 23 labs</title></circle><circle cx="784.3" cy="300.9" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 5: 13 labs</title></circle><circle cx="850.2" cy="306.0" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 6: 7 labs</title></circle><circle cx="916.0" cy="278.7" r="3.2" fill="#6a6e73"><title>pods_not_ready · Dec 7: 39 labs</title></circle><line x1="60" y1="312" x2="916" y2="312" stroke="#6a6e73" stroke-width="1"/></svg></div>
+  <figcaption>Labs with at least one failing check per UTC day, 24 November – 7 December 2026. 8 December is excluded (partial). Daily counts do not sum to weekly totals: a lab failing on three days counts three times here and once above. Source: <code>evaluations</code>. Click to zoom.</figcaption>
+</figure>
+    <p>Note the event-vs-labs divergence: <code>showroom_not_reachable</code> evaluations
+    fell 39% week over week while affected labs rose 72% — fewer checks per lab, more labs
+    broken. Occurrences would have hidden that.</p>
+    <h3>Daily distinct failing labs</h3>
+    <div class="tw"><table><thead><tr><th>Day</th><th>showroom</th><th>no_endpoints</th><th>vmi</th><th>nested_api</th><th>pods</th></tr></thead><tbody><tr><td>Nov 24</td><td class="r">81</td><td class="r">59</td><td class="r">79</td><td class="r">0</td><td class="r">6</td></tr><tr><td>Nov 25</td><td class="r">156</td><td class="r">104</td><td class="r">194</td><td class="r">0</td><td class="r">18</td></tr><tr><td>Nov 26</td><td class="r">108</td><td class="r">100</td><td class="r">236</td><td class="r">0</td><td class="r">19</td></tr><tr><td>Nov 27</td><td class="r">31</td><td class="r">28</td><td class="r">73</td><td class="r">0</td><td class="r">6</td></tr><tr><td>Nov 28</td><td class="r">14</td><td class="r">11</td><td class="r">40</td><td class="r">0</td><td class="r">3</td></tr><tr><td>Nov 29</td><td class="r">40</td><td class="r">38</td><td class="r">30</td><td class="r">0</td><td class="r">6</td></tr><tr><td>Nov 30</td><td class="r">150</td><td class="r">99</td><td class="r">82</td><td class="r">0</td><td class="r">71</td></tr><tr><td>Dec 1</td><td class="r">262</td><td class="r">177</td><td class="r">71</td><td class="r">0</td><td class="r">144</td></tr><tr><td>Dec 2</td><td class="r">162</td><td class="r">92</td><td class="r">97</td><td class="r">0</td><td class="r">62</td></tr><tr><td>Dec 3</td><td class="r">51</td><td class="r">38</td><td class="r">98</td><td class="r">123</td><td class="r">12</td></tr><tr><td>Dec 4</td><td class="r">59</td><td class="r">51</td><td class="r">76</td><td class="r">38</td><td class="r">23</td></tr><tr><td>Dec 5</td><td class="r">35</td><td class="r">31</td><td class="r">57</td><td class="r">28</td><td class="r">13</td></tr><tr><td>Dec 6</td><td class="r">22</td><td class="r">21</td><td class="r">64</td><td class="r">45</td><td class="r">7</td></tr><tr><td>Dec 7</td><td class="r">223</td><td class="r">204</td><td class="r">114</td><td class="r">70</td><td class="r">39</td></tr></tbody></table></div>
+  </section>
+
+  <section id="response">
+    <h2><span class="n">3</span>Response, not just detection</h2>
+    <div class="stats">
+      <div class="stat "><div class="v">96</div><div class="k">investigations opened (95 complete)</div></div>
+      <div class="stat green"><div class="v">91 of 96</div><div class="k">carried a verdict without a human (95%)</div></div>
+      <div class="stat "><div class="v">$25.83</div><div class="k">LLM spend — $0.27 per investigation</div></div>
+      <div class="stat red"><div class="v">3,074</div><div class="k">completed investigations never reviewed, all time</div></div>
+    </div>
+    <p>37,655 failing evaluations became 96 investigations — a <strong>392:1</strong>
+    reduction in things a person must read. Verdicts split 59 TRANSIENT, 28 ACTIONABLE,
+    5 none, 4 UNKNOWN. All 96 investigations from this week are still unreviewed, so those
+    verdicts are model output rather than confirmed conclusions.</p>
+    <div class="callout danger"><p class="ct">There is no time-to-resolution to report</p><p><code>resolution_records</code> contains zero rows for any of the five classes above. The recorder that fills them was replaced on 16 November: the old types wrote <code>ttr_seconds</code>, and the current <code>reclaimed</code> type has written 21,313 rows since then with that column NULL every time. StarGate can say a class is failing and that the lab later recovered, but it cannot say what fixed it or how long the fix took.</p></div>
+  </section>
+
+  <section id="value">
+    <h2><span class="n">4</span>What that is worth</h2>
+    <p>At the 25-minute triage assumption used throughout: 91 verdicts × 25 min =
+    <strong>37.9 engineer-hours in one week</strong> of triage not spent, for $25.83 of
+    model spend. The debt is the other side of the same ledger: 3,074 completed
+    investigations never reviewed — <strong>1,281 engineer-hours</strong>, about 160
+    working days. The tooling is ahead of the staffing that confirms it.</p>
+    <p>Two of the three value inputs are measured. The third — demos that did not break —
+    is not in this database at all: there is no demo calendar to join against, so it stays
+    a claim rather than a number until one exists.</p>
+  </section>
+
+  <section id="goals">
+    <h2><span class="n">5</span>Goals, in the same unit as the baseline</h2>
+    <div class="tw"><table><thead><tr><th>Class or defect</th><th>Baseline</th><th>30-day goal</th><th>Proving metric</th></tr></thead><tbody><tr><td><code>showroom_not_reachable</code></td><td>955 labs</td><td>≤ 478 labs</td><td>distinct fail-labs/week · median recovery ≤ 2 h</td></tr><tr><td><code>service_has_no_endpoints</code></td><td>785 labs</td><td>≤ 393 labs</td><td>distinct fail-labs/week · median recovery ≤ 2 h</td></tr><tr><td><code>vmi_not_running</code></td><td>513 labs</td><td>≤ 385 labs</td><td>distinct fail-labs/week · median recovery ≤ 6 h</td></tr><tr><td><code>nested_api_not_ready</code></td><td>324 labs (baseline set 3 Dec)</td><td>hold ≤ 324</td><td>four full weeks of probe data before a reduction target</td></tr><tr><td><code>pods_not_ready</code></td><td>302 labs</td><td>≤ 151 labs</td><td>distinct fail-labs/week · median recovery ≤ 2 h</td></tr><tr><td>Teardown counted as failure</td><td>931 labs</td><td>0 counted</td><td>100% of teardown recorded as <code>lifecycle_complete</code>, not fail</td></tr></tbody></table></div>
+  </section>
+
+  <section id="ask">
+    <h2><span class="n">6</span>The ask</h2>
+    <ol class="ask"><li><strong>Classify teardown as lifecycle, not failure</strong><p>No access, no budget: one change that stops the scanner evaluating a namespace it has watched disappear. Removes 931 labs from the failure population and fixes the ranking every dashboard inherits. Highest-value item on the page, and it is ours.</p></li><li><strong>Read access to ocpv01 and ocpv02</strong><p>321 labs (244 + 77) are outside every number in this report because those clusters are not in <code>STARGATE_CLUSTERS</code>. Roughly 10% of the estate with no measurement at all.</p></li><li><strong>A rate limit that does not drop evidence</strong><p>612 of 15,214 GeoLux deliveries failed in 12 hours, all HTTP 429 — investigations that never reached the store, so the 96 above is undercounted by an unknown margin.</p></li><li><strong>Review capacity for 3,074 investigations</strong><p>1,281 hours of unconfirmed verdicts is the difference between a system that classifies and one whose classifications can be trusted in a stakeholder briefing.</p></li><li><strong>A resolution recorder that survives a refactor</strong><p>Zero rows for the top five classes and 21,313 NULL-TTR rows since 16 November means no TTR and no way to prove a remediation worked rather than the lab simply ending.</p></li></ol>
+  </section>
+
+  <section id="limits">
+    <h2>Limits of this measurement</h2>
+    <ul>
+      <li>Six clusters scanned; ocpv01 (244 labs) and ocpv02 (77) are absent.
+      <em>(Update, later on 8 Dec: both clusters were onboarded after this
+      measurement — durable scanner service accounts and the roster updated in
+      all three places; see <code>docs/config-log.md</code>. Their labs are in
+      none of the numbers above.)</em></li>
+      <li>Warn is excluded: 70,333 warn evaluations across 3,551 labs, led by
+      <code>guest_agent_not_connected</code> at 3,521 labs / 64,805 warns — that criterion
+      is <code>required: false</code> and can never fail a lab.</li>
+      <li>26,315 indeterminate evaluations are excluded from the ranking.</li>
+      <li>The 25-minute triage figure is an assumption, not a measurement.</li>
+      <li>“Ended before the fail” is an ordering signature; a lab can also end because its
+      demo ended.</li>
+      <li><code>failure_class</code> still carries comma-joined composite values; 18
+      investigations this week still have composite strings, so investigation counts per
+      class are approximate.</li>
+      <li>All 96 investigations this week are unreviewed; verdicts are model output.</li>
+      <li>8 December is partial and excluded from the daily chart.</li>
+    </ul>
+  </section>
+
+  <section id="repro">
+    <h2>Reproducing</h2>
+<pre><code>oc port-forward deploy/stargate-postgres 5432:5432 -n stargate &amp;
+export PGPASSWORD="$(oc get secret stargate-secrets -n stargate -o jsonpath=&#39;{.data.postgres-password}&#39; | base64 -d)"
+python3 -m scripts.top_failure_measurement --days 7 --top 10 \
+  --database-url "postgresql://stargate@127.0.0.1:5432/stargate"</code></pre>
+    <p>The script is SELECT-only and splits composite classes before grouping. The
+    lifecycle columns (recovered / ended / never up) come from the window queries
+    documented in the Method section.</p>
+  </section>
+
+  <footer>
+    Source: <code>evaluations</code>, <code>investigations</code>,
+    <code>resolution_records</code> — read-only, 8 December 2026 ·
+    the markdown document <code>docs/top-failures-2026-12-08.md</code> is the source of
+    truth; this page is the same measurement with the charts inline ·
+    generated 2026-12-08
+  </footer>
+</main>
+</div>
+<div id="overlay" aria-hidden="true"><div id="overlaySvg"></div></div>
+
+<script>
+(function(){
+  var html=document.documentElement;
+  var stored=null;try{stored=localStorage.getItem('tf-theme')}catch(e){}
+  var prefers=false;
+  try{prefers=window.matchMedia('(prefers-color-scheme: dark)').matches}catch(e){}
+  html.setAttribute('data-theme',stored||(prefers?'dark':'light'));
+  document.getElementById('themeBtn').addEventListener('click',function(){
+    var next=html.getAttribute('data-theme')==='dark'?'light':'dark';
+    html.setAttribute('data-theme',next);
+    try{localStorage.setItem('tf-theme',next)}catch(e){}
+  });
+  var bar=document.getElementById('progress');
+  window.addEventListener('scroll',function(){
+    var h=document.documentElement.scrollHeight-window.innerHeight;
+    bar.style.width=(h>0?(window.scrollY/h*100):0)+'%';
+  },{passive:true});
+  var filter=document.getElementById('filter');
+  if(filter){filter.addEventListener('input',function(){
+    var q=filter.value.toLowerCase();
+    document.querySelectorAll('nav a').forEach(function(a){
+      a.classList.toggle('hide',q&&a.textContent.toLowerCase().indexOf(q)<0);
+    });
+  });}
+  var ov=document.getElementById('overlay');
+  document.querySelectorAll('figure .zoom, figure .fig-scroll').forEach(function(el){
+    el.addEventListener('click',function(e){
+      if(e.target.closest('button')&&!e.target.classList.contains('zoom'))return;
+      var fig=e.target.closest('figure');
+      if(!fig)return;
+      var src=fig.querySelector('.fig-scroll svg');
+      var dst=document.getElementById('overlaySvg');
+      dst.innerHTML='';
+      if(src)dst.appendChild(src.cloneNode(true));
+      ov.classList.add('on');
+    });
+  });
+  ov.addEventListener('click',function(){ov.classList.remove('on')});
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape')ov.classList.remove('on');
+  });
+})();
+</script>
+</body>
+</html>
