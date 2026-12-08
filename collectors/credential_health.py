@@ -340,15 +340,29 @@ def record_credential_evaluations(report: Dict[str, Any], db) -> int:
 
     recorded = 0
     for r in report.get("results", []):
+        # `kubeconfig:<cluster>` is a credential name; `cluster_name` on an
+        # evaluation is a query key everywhere else — fleet GROUP BYs, tier-3
+        # freshness, failure-class rankings — and writing the prefixed form
+        # there made every kubeconfig probe a pseudo-cluster
+        # ("kubeconfig:ocpv01") in those queries. The kind is already in
+        # criteria_results, so nothing is lost by persisting the plain
+        # cluster. Non-kubeconfig credentials (jira, maas:litellm, …) have no
+        # cluster and keep the credential name.
+        credential = r["credential"]
+        cluster = (
+            credential.split(":", 1)[1]
+            if credential.startswith("kubeconfig:")
+            else credential
+        )
         # Include the outcome: without it, a recovery inside the same hour is
         # skipped as a duplicate and the page shows the stale failure for up to
         # an hour (found live 2026-11-17 after rotating the MaaS key).
-        run_id = f"cred-health-{r['credential']}-{r['probed_at'][:13]}-{r['outcome']}"
+        run_id = f"cred-health-{credential}-{r['probed_at'][:13]}-{r['outcome']}"
         exists = (
             db.query(EvaluationRecord)
             .filter(
                 EvaluationRecord.run_id == run_id,
-                EvaluationRecord.cluster_name == r["credential"],
+                EvaluationRecord.cluster_name == cluster,
             )
             .first()
         )
@@ -369,7 +383,7 @@ def record_credential_evaluations(report: Dict[str, Any], db) -> int:
             }],
             evaluated_at=_now(),
             lab_code="(credential)",
-            cluster_name=r["credential"],
+            cluster_name=cluster,
         ))
         recorded += 1
     if recorded:
