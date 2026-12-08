@@ -1194,3 +1194,33 @@ still matches on `lab_code`, and no gap record has ever carried a `sandbox-*`
 lab_code, so a namespace still cannot find its own reclamation. The feed is now
 current; it is not yet addressable. That is the namespace→lab_code identity
 bridge, still an open decision.
+
+## 2026-12-08 ~18:29–18:35 — ocpv01 and ocpv02 join the fleet, 8 clusters
+
+Config only: no image was rebuilt — both Deployments kept their digests
+(scheduler `152ac167…`, api `0de1400c…`) and the restarts are ordinary
+config-induced rolls. What made it possible were writes to the two lab clusters
+themselves, explicitly approved in session: a scanner identity on each,
+matching the pattern the other six use
+(`system:serviceaccount:default:stargate-scanner`, bound to `cluster-reader`).
+
+The 8 Dec measurement (`docs/top-failures-2026-12-08.md`) counted 321 labs
+outside every number because these two clusters were absent from
+`STARGATE_CLUSTERS`; at onboarding they held 295 and 45 live `sandbox-*`
+namespaces respectively.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~18:29 | ocpv01, ocpv02 (on each cluster) | `oc create serviceaccount stargate-scanner -n default`; `oc adm policy add-cluster-role-to-user cluster-reader -z stargate-scanner -n default`; Secret `stargate-scanner-token` (type `kubernetes.io/service-account-token`) in `default` | Durable read-only credentials matching the fleet convention — every other cluster scans as `stargate-scanner`. Verified as the SA: `get pods`/`events`/`namespaces` cluster-wide = yes; `create deployments`, `delete namespaces` = no. The operator-supplied `oc login` tokens were OAuth user tokens with `expiresIn 86400` — good for a day, wrong for a deployment, and were not wired in. | per cluster: `oc delete secret stargate-scanner-token -n default`; `oc adm policy remove-cluster-role-from-user cluster-reader -z stargate-scanner -n default`; `oc delete serviceaccount stargate-scanner -n default` |
+| ~18:32 | `secret/stargate-kubeconfigs` | +keys `kubeconfig-ocpv01`, `kubeconfig-ocpv02` (16 keys now) | The scheduler resolves `kubeconfig-<cluster>` from this mounted secret; a key without a roster entry is inert. | `oc patch secret stargate-kubeconfigs -n stargate --type=json -p '[{"op":"remove","path":"/data/kubeconfig-ocpv01"},{"op":"remove","path":"/data/kubeconfig-ocpv02"}]'` |
+| ~18:33 | `deploy/stargate-scheduler`, container `scheduler`, `args` | `--clusters ocpv03,…` → `--clusters ocpv01,ocpv02,ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09` | The roster lives in args, not only env — the 2026-11-21 lesson that an env change alone does nothing. | `oc patch deploy stargate-scheduler -n stargate --type=strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"scheduler","args":["--clusters","ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09","--api-url","http://stargate-api:8090","--no-babylon","--tier1","300","--tier2","900","--tier3","300","--batch","25","--tier3-independent"]}]}}}}'` |
+| ~18:33 | `deploy/stargate-scheduler`, env `STARGATE_CLUSTERS` | JSON dict 6 → 8 entries | Second of the three roster places. | `oc set env deploy/stargate-scheduler -n stargate --containers=scheduler 'STARGATE_CLUSTERS={"ocpv03":"kubeconfig-ocpv03","ocpv04":"kubeconfig-ocpv04","ocpv06":"kubeconfig-ocpv06","ocpv07":"kubeconfig-ocpv07","ocpv08":"kubeconfig-ocpv08","ocpv09":"kubeconfig-ocpv09"}'` |
+| ~18:34 | `deploy/stargate-api`, container `api`, env `STARGATE_CLUSTERS` | CSV 6 → 8 names | Third roster place; the API reads the CSV form. Generations moved scheduler 77→79, api 576→577; images unchanged. | `oc set env deploy/stargate-api -n stargate --containers=api 'STARGATE_CLUSTERS=ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09'` |
+
+Verified after rollout: scheduler reports `Clusters: 8` with all eight started,
+ocpv01 and ocpv02 green on their first cycles; both kubeconfig files present
+under `/opt/app-root/src/secrets/`; runs landing within two minutes (ocpv01 21
+runs / 20 distinct namespaces, ocpv02 19 / 18). Watch item, not a blocker: the
+tier3 threads are per-cluster and the scheduler's 5 CPU is shared, so ocpv04's
+5.77 h sweep deserves a freshness re-check now that two more clusters contend —
+it was degraded before this change and this change did not fix it.
