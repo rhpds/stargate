@@ -15,6 +15,10 @@ spec:
       {{- if .Values.oauth.enabled }}
       serviceAccountName: stargate-frontend
       {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: frontend
           image: {{ .Values.frontend.image }}

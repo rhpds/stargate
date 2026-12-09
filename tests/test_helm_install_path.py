@@ -254,6 +254,39 @@ class TestASuppliedInstallRenders:
         assert "kubeconfig-executor" not in secret["stringData"]
 
 
+class TestThePullSecretReachesEveryWorkload:
+    """An authenticated registry is the normal case, not the exception.
+
+    Before `imagePullSecrets` existed the install path told the operator to
+    link the secret to the ServiceAccounts — which postgres does not have, so
+    one workload could never pull from the same registry as the other four.
+    """
+
+    def test_a_supplied_pull_secret_lands_on_every_deployment(self, tmp_path):
+        docs = _documents(
+            _render(
+                *ROUTES,
+                *INSTALL_SECRETS,
+                *_kubeconfig_flag(tmp_path, "alpha"),
+                "--set", "imagePullSecrets[0].name=quay-pull",
+            )
+        )
+        deployments = _deployments(docs)
+        assert len(deployments) == 5, sorted(deployments)
+
+        missing = [
+            name for name, deployment in deployments.items()
+            if deployment["spec"]["template"]["spec"].get("imagePullSecrets")
+            != [{"name": "quay-pull"}]
+        ]
+        assert not missing, f"these Deployments cannot pull the release image: {missing}"
+
+    def test_no_pull_secret_is_rendered_unless_one_is_supplied(self, tmp_path):
+        """The chart must not invent a secret name an operator never created."""
+        result = _render(*ROUTES, *INSTALL_SECRETS, *_kubeconfig_flag(tmp_path, "alpha"))
+
+        assert "imagePullSecrets" not in result.stdout
+
 class TestOAuthIsInstallable:
     """The proxies mount a cookie secret the chart used to never create.
 
