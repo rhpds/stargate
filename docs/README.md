@@ -16,7 +16,9 @@
 | [Runbook](runbook.md) | Operational procedures, troubleshooting, common tasks |
 | [Read-only DB Access](read-only-db-access.md) | The review role: what it can read, what it cannot, and how to revoke it |
 | [Cluster Fleet](cluster-fleet.md) | The measured provisioning fleet, the scan gap, and the method |
-| [Top Failures 2026-12-08](top-failures-2026-12-08.md) | The top five failure classes ranked by labs, not events, with teardown separated from failure — measurement, goals, and the ask. [HTML version](top-failures-2026-12-08.html) with charts |
+| [Top Failures 2026-12-09](top-failures-2026-12-09.md) | The corrected top five: teardown and provisioning warm-up both removed. `showroom_not_reachable` falls from 955 labs to 13 — measurement, sensitivity, and reconciliation with the 8 Dec counts. [HTML version](top-failures-2026-12-09.html) with charts |
+| [Remediation Suggestions 2026-12-09](remediation-suggestions-2026-12-09.md) | Multiple options per surviving class, each with its measurement, risk, reversibility and verification — and what not to do |
+| [Top Failures 2026-12-08](top-failures-2026-12-08.md) | Superseded: the top five failure classes ranked by labs, not events, with teardown separated from failure. [HTML version](top-failures-2026-12-08.html) with charts |
 | [Classification Roadmap](classification-roadmap.md) | The measured classification errors (lifecycle counted as failure, 503 labelled unreachable, one-probe verdicts, unclassified residue, split identity, invisible indeterminate, and the label that selects the action) and the phased plan to fix them, including the remediation contract — C1 (lifecycle) implemented and bridged for 36% of reclaims; C2–C7 are plan |
 | [Workflows](workflows.md) | Step-through event flow diagrams (scan → evaluate → investigate → review) |
 | [Workflow Architecture](workflow-architecture.md) | One diagram per pipeline stage: discover, evaluate, correlate, classify, investigate, RCA, remediate, verify — with the rule that constrains each. [HTML version](workflow-architecture.html) adds the gates, thresholds and env vars per stage |

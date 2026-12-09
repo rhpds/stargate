@@ -1,5 +1,15 @@
 # Top lab failure classes — measurement, 8 December 2026
 
+> **Superseded on 9 December 2026.** This document separates teardown from
+> failure but not **provisioning warm-up**: labs are swept within minutes of
+> appearing, and Showroom converges at a p90 of 26.6 minutes. Applying both
+> filters, `showroom_not_reachable` falls from 955 labs to 13 and
+> `service_has_no_endpoints` from 785 to 18. See
+> `top-failures-2026-12-09.md` for the corrected ranking and the reconciliation
+> of the differing counts. The "median recovery" column below is time to last
+> observed pass, not time to recover; `ttr_seconds` is NULL in every resolution
+> record since 16 November, so no MTTR exists in this data.
+
 **Window:** 1–8 December 2026 (7 days), plus 24 November onward for trend.
 **Scope:** the six scanned clusters (ocpv03, 04, 06, 07, 08, 09). Read-only
 queries against the production evidence store.
