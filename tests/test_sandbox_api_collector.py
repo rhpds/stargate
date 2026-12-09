@@ -91,3 +91,38 @@ class TestSandboxAPIPolicy:
         data = yaml.safe_load(rules_path.read_text())
         rule_ids = [r["id"] for r in data["rules"]]
         assert "sandbox_api_degraded" in rule_ids
+
+
+class TestUnconfiguredIsOff:
+    """The URL default was the RHDP in-cluster service address, so a foreign
+    install retried an internal URL every cycle — gracefully, but noisily.
+    Unset now means off: no fetch, no warning, a distinct status."""
+
+    def test_no_url_means_disabled_and_no_fetch(self, monkeypatch):
+        import collectors.sandbox_api.collect_sandbox_api as mod
+
+        monkeypatch.delenv("STARGATE_SANDBOX_API_METRICS_URL", raising=False)
+        mod.SANDBOX_API_METRICS_URL = ""
+
+        def _must_not_fetch(*a, **kw):
+            raise AssertionError("unconfigured collector must not fetch")
+
+        monkeypatch.setattr(mod.urllib.request, "urlopen", _must_not_fetch)
+        result = mod.collect_sandbox_api_health()
+        assert result["status"] == "disabled"
+        assert result["api_healthy"] is False
+
+    def test_configured_url_still_fetches(self, monkeypatch):
+        import collectors.sandbox_api.collect_sandbox_api as mod
+
+        mod.SANDBOX_API_METRICS_URL = "https://sandbox-api.example/metrics"
+
+        class Resp:
+            def read(self):
+                return b"sandbox_pg_connections_active 3\n"
+
+        monkeypatch.setattr(mod.urllib.request, "urlopen", lambda *a, **kw: Resp())
+        result = mod.collect_sandbox_api_health()
+        assert result["api_healthy"] is True
+        assert result["db_connections_active"] == 3
+        assert result.get("status") != "disabled"
