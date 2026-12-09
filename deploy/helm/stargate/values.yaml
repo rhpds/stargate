@@ -34,11 +34,14 @@ scanner:
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: ""
   demolitionUrl: ""
-  # Provisioning clusters only. ocpv05 was retired (its API host no longer
-  # resolves); infra01/02 and ocp-us-east-1 are not provisioning clusters and
-  # are queried directly by the gap detectors. This single value is both
-  # --clusters and STARGATE_CLUSTERS, so it defines the fleet.
-  clusters: ocpv03,ocpv06,ocpv07,ocpv08,ocpv09
+  # The fleet, as a comma list. Empty means "the clusters the chart renders
+  # kubeconfigs for" (see secrets.kubeconfigs), so a fresh install names its
+  # clusters in exactly one place. Set it explicitly when the credentials live
+  # in a Secret you created yourself — the chart cannot read one it does not
+  # render, and an install that scans nothing must be told so rather than
+  # guessed at. This single value is --clusters, STARGATE_CLUSTERS and the
+  # cluster→kubeconfig map, so it defines the fleet.
+  clusters: ""
   tier1: 300
   tier2: 900
   # Tier 3 runs on its own thread, so the cadence is
@@ -117,6 +120,41 @@ secrets:
   mountPath: /opt/app-root/src/secrets
   litellmApiKey: ""
   adminApiKey: ""
+  # RHDP only: the Babylon sandbox API token, used to resolve serviceUuid to
+  # lab name. Leave empty on any other deployment; the scheduler then skips
+  # lab-name resolution instead of failing to start.
+  sandboxApiToken: ""
+  # Cluster credentials — the one thing a StarGate install cannot start
+  # without. The API, the scheduler and the Babylon worker all mount
+  # secret/stargate-kubeconfigs, non-optionally: a pod whose secret volume is
+  # missing stays in ContainerCreating, and a scanner holding no credentials
+  # starts clean and scans nothing. The chart therefore refuses to render
+  # until one of the two paths below is configured.
+  #
+  # Recommended: create the Secret yourself so credentials stay out of values
+  # files and out of Helm's stored release:
+  #
+  #   oc create secret generic stargate-kubeconfigs -n <namespace> \
+  #     --from-file=kubeconfig-cluster1=/path/to/kubeconfig \
+  #     --from-file=kubeconfig-executor=/path/to/executor-kubeconfig
+  #
+  #   --set secrets.kubeconfigs.existingSecret=stargate-kubeconfigs \
+  #   --set scanner.clusters=cluster1
+  #
+  # Convenience: let the chart render the Secret. Keys are the fleet, and the
+  # content stays out of the values file when passed with --set-file:
+  #
+  #   --set-file secrets.kubeconfigs.clusters.cluster1=/path/to/kubeconfig
+  #
+  kubeconfigs:
+    existingSecret: ""
+    # cluster name -> kubeconfig contents. Rendered as kubeconfig-<name>.
+    clusters: {}
+    # Remediation executor kubeconfig, rendered as kubeconfig-executor. Only
+    # needed when remediation actually runs (STARGATE_DRY_RUN is false). It is
+    # read per request, not at startup, so a dry-run install starts without it
+    # and /health reports the executor as not_configured.
+    executor: ""
 
 scanHistory:
   storage: 5Gi
@@ -128,7 +166,16 @@ routes:
 oauth:
   enabled: false
   image: registry.redhat.io/openshift4/ose-oauth-proxy:latest
+  # Cookie signing key. Both proxies mount it as a file and will not start
+  # without it, so an enabled proxy with no key is a render error rather than a
+  # pod stuck in ContainerCreating. `openssl rand -hex 16` is the shortest
+  # acceptable value (16 bytes); 24 and 32 are also valid.
   cookieSecret: ""
+  cookieSecretName: stargate-oauth-cookie
+  # Set when you create the Secret yourself (oc create secret generic with a
+  # `cookie-secret` key). Keeps the key out of the values file and out of the
+  # stored Helm release, and keeps an upgrade from rotating sessions.
+  cookieSecretExisting: false
 
 # Prometheus Operator resources (ServiceMonitor + PrometheusRule). Off by
 # default because a ServiceMonitor or PrometheusRule on a cluster without the

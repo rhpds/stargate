@@ -30,7 +30,7 @@ spec:
           image: {{ .Values.scanner.image }}
           imagePullPolicy: Always
           command: ["python3", "-m", "cli.scheduler"]
-          args: ["--clusters", {{ .Values.scanner.clusters | quote }},
+          args: ["--clusters", {{ include "stargate.scannerClusters" . | quote }},
                  "--api-url", {{ .Values.scanner.apiUrl | quote }}, "--no-babylon",
                  "--tier1", {{ .Values.scanner.tier1 | quote }}, "--tier2", {{ .Values.scanner.tier2 | quote }},
                  "--tier3", {{ .Values.scanner.tier3 | quote }}, "--batch", {{ .Values.scanner.batch | quote }}{{ if .Values.scanner.tier3Independent }}, "--tier3-independent"{{ end }}]
@@ -45,6 +45,11 @@ spec:
                 secretKeyRef:
                   name: stargate-secrets
                   key: sandbox-api-token
+                  # Only the RHDP sandbox API needs this. Without it the
+                  # scheduler skips lab-name resolution and finds no names; it
+                  # must still scan. Kube would refuse to start the pod over a
+                  # missing key, so absence has to be declared here.
+                  optional: true
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -63,7 +68,7 @@ spec:
             # fourth hand-maintained copy of the roster (args, this env, the API
             # env, and this map) and it drifted silently.
             - name: STARGATE_CLUSTERS
-              value: '{{ "{" }}{{ range $i, $c := splitList "," .Values.scanner.clusters }}{{ if $i }},{{ end }}"{{ trim $c }}":"kubeconfig-{{ trim $c }}"{{ end }}{{ "}" }}'
+              value: '{{ "{" }}{{ range $i, $c := splitList "," (include "stargate.scannerClusters" .) }}{{ if $i }},{{ end }}"{{ trim $c }}":"kubeconfig-{{ trim $c }}"{{ end }}{{ "}" }}'
             - name: STARGATE_NESTED_API_PROBE
               value: {{ .Values.scanner.nestedApiProbe | default true | quote }}
             - name: STARGATE_ROUTE_PROBE
@@ -93,7 +98,7 @@ spec:
       volumes:
         - name: secrets
           secret:
-            secretName: stargate-kubeconfigs
+            secretName: {{ include "stargate.kubeconfigSecretName" . }}
         - name: scan-history
           persistentVolumeClaim:
             claimName: stargate-scan-history-pvc
@@ -146,7 +151,7 @@ spec:
             # changing that is an operator decision, not a chart fix. Empty
             # means "same fleet as the scanner".
             - name: STARGATE_CLUSTERS
-              value: {{ .Values.babylonWorker.clusters | default .Values.scanner.clusters | quote }}
+              value: {{ .Values.babylonWorker.clusters | default (include "stargate.scannerClusters" .) | quote }}
             - name: STARGATE_WORKSHOP_PROVISION_NAMESPACES
               value: {{ .Values.babylonWorker.workshopProvisionNamespaces | default "-A" | quote }}
             {{- with .Values.babylonWorker.extraEnv }}
@@ -167,7 +172,7 @@ spec:
       volumes:
         - name: secrets
           secret:
-            secretName: stargate-kubeconfigs
+            secretName: {{ include "stargate.kubeconfigSecretName" . }}
         - name: scan-history
           persistentVolumeClaim:
             claimName: stargate-scan-history-pvc

@@ -4,6 +4,7 @@
 
 | Document | Description |
 |----------|-------------|
+| [Install](install.md) | Installing the chart: prerequisites, images, cluster credentials, the required secret keys, oauth, verification, and what the chart deliberately does not create |
 | [Architecture](architecture.md) | System design, component interactions, data flow |
 | [Reference Architecture](reference-architecture.md) | What is running in production today (as-is, dated) |
 | [Diagrams](diagrams.md) | Architecture, event workflow, identity/joins, deployment topology |

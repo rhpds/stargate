@@ -108,7 +108,7 @@ spec:
                   key: github-token
                   optional: true
             - name: STARGATE_CLUSTERS
-              value: {{ .Values.scanner.clusters | quote }}
+              value: {{ include "stargate.scannerClusters" . | quote }}
             - name: STARGATE_EXECUTOR_KUBECONFIG
               value: {{ .Values.secrets.mountPath }}/kubeconfig-executor
             - name: STARGATE_API_URL
@@ -185,7 +185,7 @@ spec:
             claimName: stargate-scan-history-pvc
         - name: secrets
           secret:
-            secretName: stargate-kubeconfigs
+            secretName: {{ include "stargate.kubeconfigSecretName" . }}
         - name: aap-controllers
           secret:
             secretName: stargate-aap-controllers

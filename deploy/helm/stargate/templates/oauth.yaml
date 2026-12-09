@@ -1,0 +1,34 @@
+{{- /*
+The oauth-proxy cookie signing key.
+
+Both proxies read it as a file (`--cookie-secret-file`), so the pod cannot start
+without the Secret. Like the cluster credentials, the chart used to mount it and
+never create it, which is invisible to `helm template` and fatal to the pod.
+`oauth.cookieSecret` was in the values files for months without any template
+reading it.
+
+Three supported states, and no fourth:
+
+  oauth.enabled: false                      no proxy, nothing needed
+  oauth.cookieSecret: <random>              chart renders the Secret
+  oauth.cookieSecretExisting: true          you created it; chart only mounts it
+*/ -}}
+{{- if .Values.oauth.enabled }}
+{{- $secret := .Values.oauth.cookieSecret }}
+{{- $existing := .Values.oauth.cookieSecretExisting }}
+{{- if and $secret $existing }}
+{{- fail "oauth.cookieSecret and oauth.cookieSecretExisting are both set. Pick one: either the chart renders the cookie Secret, or it uses the one you created." }}
+{{- end }}
+{{- if not (or $secret $existing) }}
+{{- fail "oauth.enabled is true but there is no cookie signing key. Both oauth-proxies read /var/run/secrets/oauth/cookie-secret and will not start without it. Set oauth.cookieSecret to a random value (openssl rand -hex 16 — use 16, 24 or 32 bytes), or create the Secret yourself with a `cookie-secret` key and set oauth.cookieSecretExisting: true." }}
+{{- end }}
+{{- if and $secret (not $existing) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.oauth.cookieSecretName | default "stargate-oauth-cookie" }}
+type: Opaque
+stringData:
+  cookie-secret: {{ $secret | quote }}
+{{- end }}
+{{- end }}

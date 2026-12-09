@@ -44,6 +44,52 @@ jobs:
           pip install --upgrade pip setuptools wheel
           pip install -e ".[dev,api]"
 
+      - name: Install helm
+        # The chart is part of what ships. Without helm in CI the install tests
+        # skip and nothing renders the templates, which is how three workloads
+        # came to mount a Secret no template created for four months.
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.4
+
+      - name: Render the chart
+        # The chart is part of what ships. Without helm in CI the install tests
+        # skip and nothing renders the templates, which is how three workloads
+        # came to mount a Secret no template created for four months.
+        run: |
+          cat > /tmp/ci-kubeconfig <<'EOF'
+          apiVersion: v1
+          kind: Config
+          clusters:
+            - name: ci
+              cluster:
+                server: https://ci.example.com:6443
+                insecure-skip-tls-verify: true
+          contexts:
+            - name: ci
+              context: {cluster: ci, user: ci}
+          current-context: ci
+          users:
+            - name: ci
+              user: {token: placeholder}
+          EOF
+
+          # A fresh install, all values supplied: this is the path nothing in
+          # the repo exercised before.
+          helm lint deploy/helm/stargate \
+            --set routes.frontend=stargate.example.com \
+            --set routes.api=api.stargate.example.com \
+            --set postgres.password=ci-not-a-secret \
+            --set secrets.adminApiKey=ci-admin-key \
+            --set secrets.litellmApiKey=ci-llm-key \
+            --set oauth.enabled=true \
+            --set oauth.cookieSecret=0123456789abcdef0123456789abcdef \
+            --set-file secrets.kubeconfigs.clusters.ci=/tmp/ci-kubeconfig
+
+          # The production contract: infra01's values must always render.
+          helm lint deploy/helm/stargate -f deploy/helm/stargate/values-infra01.yaml
+          helm template stargate deploy/helm/stargate -f deploy/helm/stargate/values-infra01.yaml > /dev/null
+
       - name: Lint
         run: ruff check .
 
