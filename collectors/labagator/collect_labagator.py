@@ -19,6 +19,14 @@ DEFAULT_URL = os.environ.get("STARGATE_LABAGATOR_URL", "")
 
 
 def _get(url: str) -> Optional[Any]:
+    if not url.startswith(("http://", "https://")):
+        # Unconfigured means off, not broken. An empty base URL builds a
+        # relative path that urlopen rejects as malformed — caught, but
+        # logged as an error every cycle. Same gate as the sandbox-api
+        # collector (#236); these collectors leave the OSS core for the
+        # RHDP overlay (docs/oss-extraction-plan.md), and off-able code
+        # is liftable code.
+        return None
     ctx = ssl.create_default_context()
     if os.environ.get("STARGATE_SSL_VERIFY", "true").lower() == "false":
         ctx.check_hostname = False
