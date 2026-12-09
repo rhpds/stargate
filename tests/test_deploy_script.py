@@ -24,7 +24,24 @@ import pytest
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SCRIPT = PROJECT_DIR / "scripts" / "deploy-infra01.sh"
 VALUES = PROJECT_DIR / "deploy" / "helm" / "stargate" / "values-infra01.yaml"
-FLEET = ["ocpv03", "ocpv04", "ocpv06", "ocpv07", "ocpv08", "ocpv09"]
+def _fleet_from_values() -> list[str]:
+    """Read the authoritative fleet exactly as the script does (sed on the line).
+
+    Hard-coding the roster here is how this fixture drifted out of step with
+    `values-infra01.yaml` when ocpv01/ocpv02 were onboarded: the script read
+    eight clusters and the tests only carried six credentials, so every
+    coverage test failed for a reason that had nothing to do with the
+    behaviour under test.
+    """
+    for line in VALUES.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("clusters:"):
+            value = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip('"\'')
+            return [c.strip() for c in value.split(",") if c.strip()]
+    raise AssertionError(f"no scanner.clusters in {VALUES}")
+
+
+FLEET = _fleet_from_values()
 
 # Captured before `tests/conftest.py` replaces `subprocess.Popen`.
 _REAL_POPEN = subprocess.Popen
