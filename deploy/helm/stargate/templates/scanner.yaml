@@ -25,6 +25,10 @@ spec:
       serviceAccountName: stargate-scanner
       securityContext:
         runAsNonRoot: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: scheduler
           image: {{ .Values.scanner.image }}
@@ -120,6 +124,10 @@ spec:
       serviceAccountName: stargate-scanner
       securityContext:
         runAsNonRoot: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: babylon-worker
           image: {{ .Values.babylonWorker.image }}

@@ -1,3 +1,13 @@
+# Pull secrets for every workload in this chart (api, scanner, babylon worker,
+# frontend, postgres). An install pulling from a registry that needs
+# authentication sets this once:
+#   imagePullSecrets:
+#     - name: quay-pull
+# Linking the secret to each ServiceAccount also works, but nothing in the
+# render shows it — this field is the install path's own answer, and the
+# chart does not guess a name.
+imagePullSecrets: []
+
 api:
   image: stargate-api:latest
   replicas: 1
@@ -31,7 +41,13 @@ api:
 scanner:
   image: stargate-scanner:latest
   apiUrl: http://stargate-api:8090
-  sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
+  # Empty by default: the sandbox API is an RHDP-internal service, so a
+  # default here points every non-RHDP install at a host that does not
+  # exist. Empty is a supported mode — lab-name resolution is skipped
+  # (`cli/worker.py` returns early) and the scanner still scans; the
+  # dependency check reports "not configured" rather than timing out.
+  # infra01 sets this in values-infra01.yaml.
+  sandboxApiUrl: ""
   labagatorUrl: ""
   demolitionUrl: ""
   # The fleet, as a comma list. Empty means "the clusters the chart renders

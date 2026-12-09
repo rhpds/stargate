@@ -97,9 +97,17 @@ podman push $REGISTRY/stargate-frontend:$TAG
 Pin a digest or an immutable tag. `imagePullPolicy: Always` is set on all four,
 so `:latest` means "whatever is there when the pod next restarts".
 
-If your registry needs authentication, the chart has no `imagePullSecrets`
-field. Link the pull secret to the four ServiceAccounts instead, so every pod
-that uses them inherits it:
+If your registry needs authentication, set `imagePullSecrets` once. It is
+applied to every workload in the chart, including postgres — which has no
+ServiceAccount to link against:
+
+```bash
+helm install stargate deploy/helm/stargate \
+  --set 'imagePullSecrets[0].name=<pull-secret>' ...
+```
+
+Linking the secret to the app ServiceAccounts also works and is not needed if
+you use the field:
 
 ```bash
 for sa in stargate-api stargate-scanner stargate-frontend; do
@@ -284,18 +292,19 @@ Named so the gap is not discovered at 2 a.m.:
 
 - **No images, no ImageStreams.** You build and publish them.
 - **No namespaces** other than what `--create-namespace` makes.
-- **No `imagePullSecrets` field** — link pull secrets to the ServiceAccounts.
+- **No `imagePullSecrets` you did not supply.** `imagePullSecrets` defaults to
+  empty and the chart never invents a secret name.
 - **No automated backups.** `scripts/db-backup.sh` and `db-restore.sh` exist for
   infra01 and are not part of the chart. The PVC is the only copy of the data.
 - **No `stargate-aap-controllers` Secret.** The API mounts it `optional: true`,
   for the RHDP AAP collectors. Absent, those checks simply do not run.
 - **No credential rotation.** Rotate the kubeconfigs and the cookie key
   yourself; the chart never rewrites a Secret it did not render.
-- **No RHDP collectors or endpoints.** The base values still default
-  `scanner.sandboxApiUrl` to an RHDP-internal service. Clear it on any non-RHDP
-  install (`--set scanner.sandboxApiUrl=`, and leave `scanner.labagatorUrl` /
-  `scanner.demolitionUrl` empty as shipped); those checks then report nothing
-  instead of timing out against a service that does not exist.
+- **No RHDP collectors or endpoints in the base values.**
+  `scanner.sandboxApiUrl` ships empty, so lab-name resolution is skipped and the
+  sandbox checks report nothing instead of timing out against a service that
+  does not exist. `scanner.labagatorUrl` and `scanner.demolitionUrl` ship empty
+  for the same reason. infra01 sets the sandbox URL in `values-infra01.yaml`.
 - **No remediation credential.** `secrets.kubeconfigs.executor` and
   `kubeconfig-executor` are for a cluster StarGate is allowed to change. Leave
   them out and every remediation recommendation stays a recommendation.

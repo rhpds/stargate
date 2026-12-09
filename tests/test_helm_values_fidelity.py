@@ -199,6 +199,23 @@ class TestOverlayBoundaryIsVisibleInTheValues:
         leaked = sorted(name for name in self.OVERLAY_NAMES if name in text)
         assert not leaked, f"RHDP endpoints leaked into the base values: {leaked}"
 
+    def test_the_base_chart_carries_no_rhdp_service_host(self):
+        """A `.svc` host in the base values only resolves inside RHDP."""
+        text = BASE_VALUES.read_text()
+        hosts = [line.strip() for line in text.splitlines()
+                 if ".svc" in line and not line.strip().startswith("#")]
+        assert not hosts, f"RHDP service hosts leaked into the base values: {hosts}"
+
+    def test_the_scanner_sandbox_url_ships_empty(self, base):
+        """Empty is a supported mode: resolution is skipped, scanning is not."""
+        assert base["scanner"]["sandboxApiUrl"] == ""
+
+    def test_infra01_still_points_the_scanner_at_the_sandbox_api(self, infra01):
+        """The empty base default must not have removed infra01's endpoint."""
+        assert infra01["scanner"]["sandboxApiUrl"].endswith(
+            "babylon-sandbox-api.svc:8080"
+        )
+
     def test_the_overlay_group_is_announced_in_the_file(self):
         text = INFRA01_VALUES.read_text()
         marker = "--- RHDP overlay"
