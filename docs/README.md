@@ -17,6 +17,7 @@
 | [Read-only DB Access](read-only-db-access.md) | The review role: what it can read, what it cannot, and how to revoke it |
 | [Cluster Fleet](cluster-fleet.md) | The measured provisioning fleet, the scan gap, and the method |
 | [Top Failures 2026-12-08](top-failures-2026-12-08.md) | The top five failure classes ranked by labs, not events, with teardown separated from failure — measurement, goals, and the ask. [HTML version](top-failures-2026-12-08.html) with charts |
+| [Classification Roadmap](classification-roadmap.md) | The measured classification errors (lifecycle counted as failure, 503 labelled unreachable, one-probe verdicts, unclassified residue, split identity, invisible indeterminate, and the label that selects the action) and the phased plan to fix them, including the remediation contract — plan only, nothing implemented |
 | [Workflows](workflows.md) | Step-through event flow diagrams (scan → evaluate → investigate → review) |
 | [Workflow Architecture](workflow-architecture.md) | One diagram per pipeline stage: discover, evaluate, correlate, classify, investigate, RCA, remediate, verify — with the rule that constrains each. [HTML version](workflow-architecture.html) adds the gates, thresholds and env vars per stage |
 | [Investigation Workflow](investigation-workflow.md) | The durable investigation lifecycle, budgets, and claim semantics |
