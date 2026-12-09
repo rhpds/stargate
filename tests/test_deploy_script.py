@@ -25,17 +25,22 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 SCRIPT = PROJECT_DIR / "scripts" / "deploy-infra01.sh"
 VALUES = PROJECT_DIR / "deploy" / "helm" / "stargate" / "values-infra01.yaml"
 def _fleet_from_values() -> list[str]:
-    """Read the authoritative fleet exactly as the script does (sed on the line).
+    """Read the authoritative fleet the way the script does: scanner.clusters.
 
     Hard-coding the roster here is how this fixture drifted out of step with
-    `values-infra01.yaml` when ocpv01/ocpv02 were onboarded: the script read
-    eight clusters and the tests only carried six credentials, so every
-    coverage test failed for a reason that had nothing to do with the
-    behaviour under test.
+    `values-infra01.yaml` when ocpv01/ocpv02 were onboarded. The read is scoped
+    to the `scanner:` block because the file has a second `clusters:` value
+    (babylonWorker's narrower scope) that must never join the fleet.
     """
+    in_scanner = False
     for line in VALUES.read_text().splitlines():
+        if line.strip() == "scanner:":
+            in_scanner = True
+            continue
+        if in_scanner and line and not line[0].isspace():
+            break
         stripped = line.strip()
-        if stripped.startswith("clusters:"):
+        if in_scanner and stripped.startswith("clusters:"):
             value = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip('"\'')
             return [c.strip() for c in value.split(",") if c.strip()]
     raise AssertionError(f"no scanner.clusters in {VALUES}")
@@ -197,6 +202,31 @@ class TestFleetCoverage:
         assert result.returncode == 1
         assert "kubeconfig-ocpv09" in result.stdout
         assert "kubeconfig-ocpv06" not in result.stdout
+
+    def test_a_second_clusters_value_does_not_join_the_fleet(self, tmp_path):
+        """babylonWorker.clusters is a narrower scope, not more fleet.
+
+        The read used to be a bare `clusters:` grep, so adding that section
+        glued its names onto the last fleet name ("ocpv09ocpv03") and the
+        script reported a missing credential for a cluster nobody named.
+        """
+        values = tmp_path / "values.yaml"
+        values.write_text(
+            'scanner:\n'
+            '  clusters: "ocpv03,ocpv09"\n'
+            'babylonWorker:\n'
+            '  clusters: "ocpv07,ocpv08"\n'
+        )
+
+        result, _ = _run(
+            tmp_path,
+            secrets=["kubeconfig-ocpv03", "kubeconfig-ocpv09", "kubeconfig-executor"],
+            values=values,
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "ocpv09ocpv07" not in result.stdout
+        assert "kubeconfig-ocpv07" not in result.stdout
 
     def test_a_covered_fleet_proceeds(self, tmp_path):
         result, oc_log = _run(tmp_path, secrets=_fleet_files(), args=["--dry-run"])

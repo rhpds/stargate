@@ -17,7 +17,6 @@ api:
       cpu: "2"
       memory: 2Gi
   env:
-    STARGATE_DATABASE_URL: ""  # Set via Helm --set or template referencing secrets
     STARGATE_SSL_VERIFY: "false"
     STARGATE_GATE_SOURCE_INGESTION: "false"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
@@ -49,6 +48,12 @@ scanner:
   tier3: 300
   tier3Independent: true
   batch: 25
+  # Nested-API and route probes are on by default: they are what tells a
+  # namespace_missing lab apart from an API endpoint that answers but whose
+  # backing route is gone. Turning them off makes tier 3 cheaper and blinder.
+  nestedApiProbe: true
+  routeProbe: true
+  routeProbeTimeout: 5
   # Five cluster workers share this one pod, each spawning a
   # `python3 -m cli.stargate` subprocess per namespace, plus the Babylon
   # worker. At a limit of 1 the pod sat at 973m and was throttled in 76% of
@@ -72,6 +77,11 @@ scanner:
 babylonWorker:
   image: stargate-scanner:latest
   interval: 180
+  # Empty means "the same fleet the scanner scans". Babylon is the RHDP control
+  # plane collector; it leaves the OSS core at M4, which is why its scope is a
+  # separate value rather than a second read of scanner.clusters.
+  clusters: ""
+  workshopProvisionNamespaces: "-A"
   resources:
     requests:
       cpu: 100m

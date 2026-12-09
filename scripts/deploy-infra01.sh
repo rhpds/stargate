@@ -49,7 +49,19 @@ if [ ! -f "$VALUES_FILE" ]; then
   echo "ERROR: values file not found: $VALUES_FILE"
   exit 1
 fi
-FLEET="$(sed -n 's/^[[:space:]]*clusters:[[:space:]]*//p' "$VALUES_FILE" \
+FLEET="$(awk '
+  # Scope the read to the scanner block. A bare `clusters:` grep matched every
+  # section at once, so adding babylonWorker.clusters (a deliberately narrower
+  # scope) glued its names onto the fleet and the script then demanded
+  # credentials for clusters nobody had asked it to scan.
+  /^scanner:[[:space:]]*$/ { in_scanner = 1; next }
+  in_scanner && /^[^[:space:]]/ { exit }
+  in_scanner && /^[[:space:]]+clusters:/ {
+    sub(/^[[:space:]]+clusters:[[:space:]]*/, "")
+    print
+    exit
+  }
+' "$VALUES_FILE" \
   | sed 's/#.*//' | tr -d "\"'" | tr -d '[:space:]' | tr ',' ' ')"
 
 if [ -z "$FLEET" ]; then
