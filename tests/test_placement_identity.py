@@ -24,9 +24,11 @@ import pytest
 
 from collectors.babylon.collect_placement_identity import (
     _lab_namespace,
+    _rows_from_output,
     collect_placements,
     lab_code_from_subject_name,
     placement_pairs,
+    placement_pairs_from_rows,
 )
 from db.models import EvaluationRecord, LabPlacement
 from db.repository import reclamation_state_for, upsert_lab_placements
@@ -150,7 +152,76 @@ class TestPlacementPairs:
         assert placement_pairs([subject("rh1-2027.lb1284.event-a")]) == []
 
 
+class TestPlacementPairsFromRows:
+    """The same rules, applied to what `oc` actually prints (3 tab fields)."""
+
+    def test_go_template_missing_key_is_not_a_namespace(self):
+        """`index` on a missing map key renders `<no value>`, which is truthy.
+
+        Stored as a namespace it would create a placement that can never match
+        an evaluation — a row that silently never fires.
+        """
+        assert placement_pairs_from_rows([
+            ("rh1-2027.lb1284.event-a", "<no value>", "<no value>"),
+        ]) == []
+
+    def test_legacy_namespace_column_is_the_fallback(self):
+        assert placement_pairs_from_rows([
+            ("rh1-2027.lb1284.event-a", "<no value>", "sandbox-a-ocp4-cluster"),
+        ]) == [("sandbox-a-ocp4-cluster", "LB1284")]
+
+    def test_the_documented_key_wins_over_the_legacy_one(self):
+        assert placement_pairs_from_rows([
+            ("rh1-2027.lb1284.event-a", "sandbox-new", "sandbox-old"),
+        ]) == [("sandbox-new", "LB1284")]
+
+    def test_a_control_plane_namespace_in_either_column_is_refused(self):
+        assert placement_pairs_from_rows([
+            ("rh1-2027.lb1284.event-a", "babylon-anarchy-2", "anarchy-7"),
+        ]) == []
+
+    def test_malformed_rows_are_skipped_not_guessed(self):
+        """Two or four columns is not the shape we asked for. Skipping costs
+        one placement; inventing a namespace out of a shifted column would
+        attribute a reclaim to the wrong lab."""
+        text = "\n".join([
+            "rh1-2027.lb1284.event-a\tsandbox-a",
+            "rh1-2027.lb1543.event-b\tsandbox-b\t<no value>\textra",
+            "rh1-2027.lb1601.event-c\tsandbox-c\t<no value>",
+        ])
+        assert placement_pairs_from_rows(_rows_from_output(text)) == [
+            ("sandbox-c", "LB1601"),
+        ]
+
+
 class TestCollectPlacements:
+    def test_the_query_projects_fields_instead_of_pulling_objects(self, monkeypatch):
+        """`-o json` is 93 MB and 67 s, and it drags `provision_data` — every
+        lab credential — through this process to read a namespace. Pin the
+        projection so a later edit cannot quietly put that back."""
+        from collectors.babylon import collect_placement_identity as mod
+
+        seen = {}
+
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def spy(args, **kwargs):
+            seen["args"] = args
+            return Result()
+
+        monkeypatch.setattr(mod.subprocess, "run", spy)
+        collect_placements(kubeconfig="/k")
+        args = seen["args"]
+        assert args[:4] == ["oc", "get", "anarchysubjects", "-A"]
+        assert "-o" in args
+        output = args[args.index("-o") + 1]
+        assert output.startswith("go-template=")
+        assert "json" not in output
+        assert "provision_data" not in output
+
     def test_an_unreachable_control_plane_returns_an_error_not_an_exception(self, monkeypatch):
         import subprocess
         from collectors.babylon import collect_placement_identity as mod
@@ -178,20 +249,20 @@ class TestCollectPlacements:
         assert result["pairs"] == []
 
     def test_successful_read_reports_counts(self, monkeypatch):
-        import json
         from collectors.babylon import collect_placement_identity as mod
 
-        items = {
-            "items": [
-                subject("rh1-2027.lb1284-intro.event-a", "sandbox-a-ocp4-cluster"),
-                subject("rh1-plain.event-b", "sandbox-b-ocp4-cluster"),
-                subject("rh1-2027.lb1543-ops.event-c"),
-            ]
-        }
+        # What the go-template actually prints: name \t sandbox_ns \t namespace,
+        # with `<no value>` where a var is absent.
+        output = "\n".join([
+            "rh1-2027.lb1284-intro.event-a\tsandbox-a-ocp4-cluster\t<no value>",
+            "rh1-plain.event-b\tsandbox-b-ocp4-cluster\t<no value>",
+            "rh1-2027.lb1543-ops.event-c\t<no value>\t<no value>",
+            "",
+        ])
 
         class Result:
             returncode = 0
-            stdout = json.dumps(items)
+            stdout = output
             stderr = ""
 
         monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: Result())
@@ -200,6 +271,20 @@ class TestCollectPlacements:
         assert result["subjects_scanned"] == 3
         assert result["with_namespace"] == 2
         assert result["pairs_observed"] == 1
+
+    def test_empty_output_is_not_an_error(self, monkeypatch):
+        from collectors.babylon import collect_placement_identity as mod
+
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: Result())
+        result = collect_placements()
+        assert "error" not in result
+        assert result["pairs"] == []
+        assert result["subjects_scanned"] == 0
 
 
 # ---------------------------------------------------------------------------
