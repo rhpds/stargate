@@ -6,7 +6,8 @@ import pytest
 from collectors.babylon.collect_anarchy_state import collect_anarchysubject
 from collectors.openshift.collect_resource_state import CollectedEvidence
 from collectors.openshift.evidence_normalizer import normalize_evidence
-from engine.models import StageOutcome
+from db import repository
+from engine.models import Run, RunStatus, Stage, StageOutcome
 from engine.rubric_evaluator import evaluate_rubric
 from engine.rubric_loader import load_rubric
 
@@ -114,7 +115,7 @@ def test_known_required_failure_wins_over_unknown_entry(failure_position):
     assert any(c.name == "route_exists" and c.passed is False for c in result.criteria_results)
 
 
-def test_api_keeps_indeterminate_pending_and_emits_no_failure(client, monkeypatch):
+def test_api_persists_indeterminate_as_unverified(client, monkeypatch):
     from api.routers import runs
     emitted = []
     monkeypatch.setattr(runs._event_bus, "emit", emitted.append)
@@ -132,8 +133,22 @@ def test_api_keeps_indeterminate_pending_and_emits_no_failure(client, monkeypatc
     assert any(c["passed"] is None for c in response.json()["criteria"])
     report = client.get("/runs/unobserved-run/report").json()
     assert report["passed"] == 0
-    assert report["stages"][0]["status"] == "pending"
+    assert report["pending"] == 0
+    assert report["indeterminate"] == 1
+    assert report["stages"][0]["status"] == "indeterminate"
     assert [event.event_type for event in emitted] == ["evaluation.indeterminate"]
+
+
+def test_api_reports_unstarted_stage_as_pending(client, db):
+    repository.create_run(db, Run(
+        run_id="pending-run", demo_id="example", namespace="example",
+        requested_by="test-user", status=RunStatus.PENDING, rubric_version="v0.1.0",
+    ))
+    repository.create_stage(db, Stage(run_id="pending-run", stage_id="smoke-test-ready"))
+    report = client.get("/runs/pending-run/report").json()
+    assert report["pending"] == 1
+    assert report["indeterminate"] == 0
+    assert report["stages"][0]["status"] == "pending"
 
 
 @pytest.mark.parametrize("outcomes,expected", [

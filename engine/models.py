@@ -27,6 +27,7 @@ class StageStatus(str, Enum):
     PASSED = "passed"
     WARNED = "warned"
     FAILED = "failed"
+    INDETERMINATE = "indeterminate"
 
 
 class RemediationMode(str, Enum):

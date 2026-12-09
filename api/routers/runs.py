@@ -311,7 +311,7 @@ def evaluate_stage(run_id: str, stage_id: str, req: EvaluateRequest,
     elif result.outcome == StageOutcome.WARN:
         stage_status = StageStatus.WARNED
     elif result.outcome == StageOutcome.INDETERMINATE:
-        stage_status = StageStatus.PENDING
+        stage_status = StageStatus.INDETERMINATE
 
     stage_result = StageResult(
         outcome=result.outcome,
@@ -404,7 +404,7 @@ def get_run_report(run_id: str, db: Session = Depends(get_db)):
 
     stages = repository.list_stages(db, run_id)
     stage_reports = []
-    passed = failed = warned = pending_count = 0
+    passed = failed = warned = pending_count = indeterminate = 0
 
     for s in stages:
         evidence_list = repository.list_evidence_for_stage(db, run_id, s.stage_id)
@@ -424,6 +424,8 @@ def get_run_report(run_id: str, db: Session = Depends(get_db)):
             failed += 1
         elif s.status == StageStatus.WARNED:
             warned += 1
+        elif s.status == StageStatus.INDETERMINATE:
+            indeterminate += 1
         else:
             pending_count += 1
 
@@ -440,6 +442,7 @@ def get_run_report(run_id: str, db: Session = Depends(get_db)):
         "failed": failed,
         "warned": warned,
         "pending": pending_count,
+        "indeterminate": indeterminate,
     }
 
 
