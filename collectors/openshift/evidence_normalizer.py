@@ -234,9 +234,9 @@ def normalize_for_storage_clone_ready(evidence_list: List[CollectedEvidence]) ->
         "datavolume_exists": _observed(evidence_list, "datavolume_exists", "DataVolume"),
         "datavolume_succeeded": _observed(evidence_list, "datavolume_succeeded", "DataVolume"),
         "pvc_bound": None,
-        # Pre-existing, deliberate synthesis: a clone with no duration
-        # observation is treated as fast. Left alone here (see commit body).
-        "clone_duration_acceptable": True,
+        # No clone-duration key: no collector measures one. The rubric dropped
+        # the criterion rather than keep a `True` no row ever observed
+        # (docs/evidence-observation-semantics.md, "Synthesized criteria").
     }
     for ev in evidence_list:
         if ev.resource_kind == "DataVolume":
@@ -278,9 +278,9 @@ def normalize_for_model_endpoint_ready(evidence_list: List[CollectedEvidence]) -
         "test_inference_succeeded": _observed(
             evidence_list, "model_loaded", "InferenceService"
         ),
-        # Pre-existing, deliberate synthesis: no latency observation is
-        # treated as acceptable. Left alone here (see commit body).
-        "inference_latency_acceptable": True,
+        # No latency key: the probe records success and status, not a latency
+        # budget. The rubric dropped the criterion rather than keep a `True` no
+        # row ever observed (docs/evidence-observation-semantics.md).
     }
 
 

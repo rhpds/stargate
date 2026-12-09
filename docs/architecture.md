@@ -149,7 +149,7 @@ classes, and allowed remediations.
 8. `vm-runtime-ready` -- VMIs running, guest agent connected
 9. `smoke-test-ready` -- Smoke test pass criteria
 10. `showroom-healthy` -- Showroom pod, route reachable, content loaded
-11. `model-endpoint-ready` -- InferenceService ready, latency acceptable
+11. `model-endpoint-ready` -- InferenceService exists and ready, inference succeeds
 12. `storage-catalog-health` -- Catalog storage classes and snapshot sources healthy
 13. `destroy-complete` -- Teardown finished with no leaked resources
 

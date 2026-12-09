@@ -110,7 +110,6 @@ def simulate_action(action_type: str, state: Dict[str, Any], routing=None) -> Di
         "model-endpoint-ready": {
             "inferenceservice_ready": True,
             "test_inference_succeeded": True,
-            "inference_latency_acceptable": True,
         },
         "showroom-healthy": {
             "showroom_pod_running": True,

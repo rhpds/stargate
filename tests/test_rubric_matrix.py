@@ -99,13 +99,17 @@ MATRIX = [
     ("xeon-underutil", "showroom-healthy", "pass"),
     ("xeon-underutil", "model-endpoint-ready", "pass"),
 
-    # mixed-contention: storage-clone-ready WARN, showroom-healthy FAIL, deployment-ready FAIL (crashloops)
+    # mixed-contention: showroom-healthy FAIL, deployment-ready FAIL (crashloops)
+    # storage-clone-ready PASS: the scenario still injects
+    # clone_duration_acceptable=False, but the rubric no longer declares that
+    # criterion — nothing in the real path measures clone duration, so a slow
+    # clone cannot warn. The extra evidence key is simply ignored.
     ("mixed-contention", "cluster-health", "pass"),
     ("mixed-contention", "run-created", "pass"),
     ("mixed-contention", "provision-complete", "pass"),
     ("mixed-contention", "namespace-ready", "pass"),
     ("mixed-contention", "deployment-ready", "fail"),
-    ("mixed-contention", "storage-clone-ready", "warn"),
+    ("mixed-contention", "storage-clone-ready", "pass"),
     ("mixed-contention", "route-ready", "pass"),
     ("mixed-contention", "vm-runtime-ready", "pass"),
     ("mixed-contention", "smoke-test-ready", "pass"),

@@ -12,8 +12,6 @@ exit_criteria:
     required: true
   - name: test_inference_succeeded
     required: true
-  - name: inference_latency_acceptable
-    required: false
 outcomes:
   pass:
     when: all_required_exit_criteria_pass

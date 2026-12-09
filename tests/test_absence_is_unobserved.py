@@ -8,6 +8,12 @@ had zero rows for the resource supplying the missing key.
 `ev.observed.get(key, False)` manufactured those failures before the evaluator
 ever saw them. These tests pin the replacement: a key no row mentions
 normalizes to None; a key a row observed as False stays False.
+
+The mirror defect — absence scored as a *pass* — is pinned at the bottom:
+`clone_duration_acceptable` and `inference_latency_acceptable` were `True`
+constants in the normalizers for criteria no collector observes. They are
+removed rather than made tri-state (which would have flipped every real pass of
+those two stages to INDETERMINATE).
 """
 
 from pathlib import Path
@@ -132,16 +138,86 @@ def test_observed_false_still_fails_its_stage():
 
 
 # ---------------------------------------------------------------------------
-# Deliberate, pre-existing syntheses this change leaves alone
+# The mirror defect: absence scored as a pass
+# ---------------------------------------------------------------------------
+#
+# P0.3 removed the normalizers' absent-key -> False default. The same defect
+# exists in the other direction: a `True` constant for a key no collector
+# writes certified a check nobody performed. Both criteria were optional, so
+# the fabricated `True` never failed anything — it just claimed a measurement.
+
+#: (stage, dropped criterion) — no producer for any of these.
+DROPPED_SYNTHESES = [
+    ("storage-clone-ready", "clone_duration_acceptable"),
+    ("model-endpoint-ready", "inference_latency_acceptable"),
+]
+
+
+@pytest.mark.parametrize("stage_id,criterion", DROPPED_SYNTHESES)
+def test_unmeasured_criteria_are_not_synthesized(stage_id, criterion):
+    normalized = normalize_evidence(stage_id, [])
+    assert criterion not in normalized, f"{stage_id}.{criterion} is still fabricated"
+
+
+@pytest.mark.parametrize("stage_id,criterion", DROPPED_SYNTHESES)
+def test_unmeasured_criteria_are_not_declared(stage_id, criterion):
+    rubric = load_rubric(RUBRICS / f"{stage_id}.yaml")
+    names = {c.name for c in rubric.entry_criteria + rubric.exit_criteria}
+    assert criterion not in names, f"{stage_id} still claims to check {criterion}"
+
+
+def _fully_observed_rows(stage_id):
+    """Every key a real collector does write for a healthy namespace."""
+    if stage_id == "storage-clone-ready":
+        return [
+            CollectedEvidence("Namespace", "sandbox-x", "sandbox-x",
+                              {"namespace_exists": True}),
+            CollectedEvidence("DataVolume", "dv", "sandbox-x", {
+                "datavolume_exists": True,
+                "datavolume_succeeded": True,
+                "pvc_bound": True,
+            }),
+        ]
+    if stage_id == "model-endpoint-ready":
+        return [
+            CollectedEvidence("Namespace", "sandbox-x", "sandbox-x",
+                              {"namespace_exists": True}),
+            CollectedEvidence("InferenceService", "isvc", "sandbox-x", {
+                "inferenceservice_exists": True,
+                "inferenceservice_ready": True,
+                "model_loaded": True,
+            }),
+        ]
+    raise AssertionError(stage_id)
+
+
+@pytest.mark.parametrize("stage_id", [stage for stage, _ in DROPPED_SYNTHESES])
+def test_fully_observed_healthy_evidence_still_passes(stage_id):
+    """Deleting the criterion must not change any real passing outcome.
+
+    This is the pair of stages whose pass volume this change could have
+    regressed had the criteria been made tri-state instead of removed.
+    """
+    rubric = load_rubric(RUBRICS / f"{stage_id}.yaml")
+    result = evaluate_rubric(rubric, normalize_evidence(
+        stage_id, _fully_observed_rows(stage_id)))
+    assert result.outcome == StageOutcome.PASS, result.message
+    assert result.failure_class is None
+
+
+# ---------------------------------------------------------------------------
+# Deliberate syntheses this change leaves alone
 # ---------------------------------------------------------------------------
 
-def test_explicit_true_syntheses_are_untouched():
-    storage = normalize_evidence("storage-clone-ready", [])
-    assert storage["clone_duration_acceptable"] is True
+def test_run_created_syntheses_are_definitional_not_measurements():
+    """run-created asserts facts of the run row, not observations.
 
-    model = normalize_evidence("model-endpoint-ready", [])
-    assert model["inference_latency_acceptable"] is True
-
+    ``normalize_for_run_created`` (collectors/openshift/evidence_normalizer.py)
+    returns four `True` constants because the evaluation only happens for a run
+    row that already has an id, a demo id, a namespace and a rubric version.
+    A run without them has nothing to evaluate, so these are definitionally
+    true rather than a measurement claimed without evidence.
+    """
     run = normalize_evidence("run-created", [])
     assert run == {
         "run_id_present": True,
