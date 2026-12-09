@@ -68,6 +68,44 @@ class TestFailureClassLoader:
         assert cls == "image_pull_backoff"
         assert "remediation" in data
 
+    def test_classify_aap_shapes_measured_from_unclassified(self):
+        """The shapes here are the measured contents of the unclassified
+        bucket (7 days to 8 Dec 2026, source_events): task text the registry
+        did not cover. Each case is a real error+task pair, trimmed."""
+        from engine.failure_class_loader import classify_by_pattern, reload
+        reload()
+        cases = [
+            ("", "Wait for bootstrap ArgoCD application to become healthy",
+             "argocd_convergence_timeout"),
+            ("Failed to find exact match for argoproj.io/v1alpha1.Application",
+             "Remove bootstrap ArgoCD application", "argocd_convergence_timeout"),
+            ("Nodes are not ready after 90*10 seconds",
+             "Fail if less worker nodes are ready than requested",
+             "node_readiness_timeout"),
+            ("Task failed: Action failed: Unknown error.",
+             "Wait until InstallPlan is created (gpu-operator)",
+             "olm_installplan_timeout"),
+            ("Insights upload or report processing did not become ready on node1",
+             "node1 — Report Insights upload or processing status",
+             "wait_condition_timeout"),
+            ("Task failed: Failed to connect to the host via ssh: "
+             "Warning: Permanently added 'bastion.57jmq.s'", "",
+             "ssh_connection_failed"),
+        ]
+        for error, task, expected in cases:
+            cls, _ = classify_by_pattern(f"{error} {task}", source="aap2_grafana")
+            assert cls == expected, f"{error[:50]!r} -> {cls}, wanted {expected}"
+
+    def test_aap_no_signal_stays_unclassified(self):
+        """The largest unclassified shape is the collector-level no-signal
+        pair — error and task both absent. No pattern should invent a class
+        for it; that is the tri-state doctrine, and the fix belongs
+        upstream in collection, not in the patterns."""
+        from engine.failure_class_loader import classify_by_pattern, reload
+        reload()
+        cls, _ = classify_by_pattern("Unknown error Unknown task", source="aap2_grafana")
+        assert cls == "unclassified"
+
     def test_classify_by_alertname(self):
         from engine.failure_class_loader import classify_by_alertname, reload
         reload()

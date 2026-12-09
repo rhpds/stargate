@@ -29,7 +29,7 @@ classes:
       - Check AWS Service Health Dashboard for region issues
 
   ssh_connection_failed:
-    pattern: "(Shared connection to .* closed|ssh.*connection refused|Connection reset by peer)"
+    pattern: "(Shared connection to .* closed|ssh.*connection refused|Connection reset by peer|Failed to connect to the host via ssh)"
     description: SSH connection to bastion or target host failed
     severity: medium
     team: platform-ops
@@ -211,7 +211,7 @@ classes:
       - "This class requires correlation across evaluations, not single-message matching"
 
   gpu_capacity_unavailable:
-    pattern: "(InsufficientInstanceCapacity|capacity reservation.*canceled|no.*GPU.*capacity|g6\\.12xlarge.*unavailable)"
+    pattern: "(InsufficientInstanceCapacity|capacity reservation.*canceled|no.*GPU.*capacity|g6\\.12xlarge.*unavailable|Create on-demand capacity reservation)"
     description: "Cloud GPU capacity unavailable — on-demand capacity reservation failed across all AZs (validated: LB2861 Introducing llm-d AWS, Summit Retest Sep 30 — InsufficientInstanceCapacity for 1x g6.12xlarge in us-east-1, reservation canceled)"
     severity: high
     team: platform-ops
@@ -259,7 +259,7 @@ classes:
       - If multiple namespaces show the same 401 at once, suspect a shared credential rotation
 
   wait_condition_timeout:
-    pattern: "An 'until' expression failed|until.*condition.*not met|wait.*for.*did not become|timed out waiting for condition"
+    pattern: "An 'until' expression failed|until.*condition.*not met|wait.*for.*did not become|timed out waiting for condition|did not become ready"
     description: An Ansible wait/retry loop ('until' expression) exhausted its attempts — the thing being waited for never reached the expected state in time
     severity: medium
     team: platform-ops
@@ -269,7 +269,7 @@ classes:
       - Distinguish slow-convergence (retry with longer timeout) from never-converging (find the blocking condition)
 
   argocd_convergence_timeout:
-    pattern: "ArgoCD bootstrap did not converge|argocd.*did not converge|Application.*not synchronized|argocd.*sync.*failed"
+    pattern: "ArgoCD bootstrap did not converge|argocd.*did not converge|Application.*not synchronized|argocd.*sync.*failed|Wait for bootstrap ArgoCD|Failed to find exact match for argoproj\\.io"
     description: ArgoCD application bootstrap or sync did not converge within its poll budget — the GitOps layer did not reach the expected state
     severity: medium
     team: platform-ops
@@ -287,3 +287,23 @@ classes:
       - Identify the role name and collection from the error
       - Check whether the role was renamed, moved, or removed from its collection
       - "Fix belongs to the catalog item's content repo — not a platform action"
+
+  node_readiness_timeout:
+    pattern: "(Nodes are not ready|Wait for Nodes to be available|less worker nodes are ready)"
+    description: Cluster nodes did not reach Ready within the playbook's wait budget — node startup, machine-config, or scaling lagged past the poll window
+    severity: high
+    team: platform-ops
+    remediation:
+      - "Check node state on the target cluster: oc get nodes"
+      - Inspect the MachineConfigPool for degraded/pending pools blocking readiness
+      - Distinguish slow scale-up (retry with a longer budget) from stuck nodes (inspect kubelet and CNI)
+
+  olm_installplan_timeout:
+    pattern: "(Wait until InstallPlan is created|InstallPlan.*not created)"
+    description: OLM never produced an InstallPlan for the subscription — operator installation stalled before resolution
+    severity: medium
+    team: platform-ops
+    remediation:
+      - "Check subscription and installplan state: oc get subscription,installplan -n {namespace}"
+      - Verify the CatalogSource is healthy and the package manifests are current
+      - A missing InstallPlan usually means CatalogSource indexing lag — retry before escalating
