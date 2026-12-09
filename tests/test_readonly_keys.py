@@ -42,21 +42,23 @@ class TestReadonlyKeys:
 class TestMcpReviewGuard:
     def test_readonly_caller_cannot_review(self, monkeypatch, db):
         from api import mcp_server
+        from api.caller_context import mcp_caller
         from api.routers import _shared
         _arm(monkeypatch)
         monkeypatch.setattr(mcp_server, "_db", lambda: db)
-        monkeypatch.setenv("_MCP_CALLER_KEY", "ro-key")
 
-        result = mcp_server.review_diagnosis(1, True)
+        with mcp_caller("ro-key"):
+            result = mcp_server.review_diagnosis(1, True)
 
         assert "read-only" in result.lower()
 
     def test_write_caller_reaches_the_review_path(self, monkeypatch, db):
         from api import mcp_server
+        from api.caller_context import mcp_caller
         _arm(monkeypatch)
         monkeypatch.setattr(mcp_server, "_db", lambda: db)
-        monkeypatch.setenv("_MCP_CALLER_KEY", "admin-key")
 
-        result = mcp_server.review_diagnosis(999999, True)
+        with mcp_caller("admin-key"):
+            result = mcp_server.review_diagnosis(999999, True)
 
         assert "read-only" not in result.lower()
