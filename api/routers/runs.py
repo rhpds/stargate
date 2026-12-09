@@ -279,6 +279,32 @@ def evaluate_stage(run_id: str, stage_id: str, req: EvaluateRequest,
 
     result = evaluate_rubric(rubric, evidence_data)
 
+    # Get lab_code and cluster_name from the run's DB record
+    from db.models import RunRecord
+    run_record = db.query(RunRecord).filter(RunRecord.run_id == run_id).first()
+    lab_code = run_record.lab_code if run_record else None
+    cluster_name = run_record.cluster_name if run_record else None
+
+    # Teardown is not failure (E1, decision D1). Before anything downstream
+    # reads `result` — stage status, the bus event, the stored row — an
+    # absence explained by a recorded reclamation becomes a tagged pass. Doing
+    # it here rather than in `create_evaluation` is what keeps the three
+    # consistent: the stage would otherwise be FAILED and the event
+    # `evaluation.failed` while the row says pass.
+    #
+    # Guarded by `explains_absence` so the two lifecycle queries only run for
+    # the observation they can change: this endpoint takes ~2.3 evaluations a
+    # second, and a lookup on every one of them to answer a question that only
+    # applies to `namespace_missing` would be a scan per stage.
+    lifecycle_state = None
+    if lab_code:
+        from engine import lifecycle
+        if lifecycle.explains_absence(result):
+            result, lifecycle_state = lifecycle.apply(
+                result,
+                repository.reclamation_state_for(db, lab_code=lab_code),
+            )
+
     stage_status = StageStatus.PASSED
     if result.outcome == StageOutcome.FAIL:
         stage_status = StageStatus.FAILED
@@ -299,12 +325,8 @@ def evaluate_stage(run_id: str, stage_id: str, req: EvaluateRequest,
         for c in result.criteria_results
     ]
 
-    # Get lab_code and cluster_name from the run's DB record
-    from db.models import RunRecord
-    run_record = db.query(RunRecord).filter(RunRecord.run_id == run_id).first()
-    lab_code = run_record.lab_code if run_record else None
-    cluster_name = run_record.cluster_name if run_record else None
-
+    # lab_code and cluster_name were read above, before the lifecycle
+    # reconciliation needed them.
     repository.create_evaluation(
         db, run_id, stage_id,
         outcome=result.outcome.value,
@@ -313,6 +335,7 @@ def evaluate_stage(run_id: str, stage_id: str, req: EvaluateRequest,
         criteria_results=criteria,
         lab_code=lab_code,
         cluster_name=cluster_name,
+        lifecycle_state=lifecycle_state,
     )
 
     # Emit event

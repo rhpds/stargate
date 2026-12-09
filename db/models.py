@@ -111,6 +111,13 @@ class EvaluationRecord(Base):
     outcome = Column(String(50), nullable=False)
     failure_class = Column(String(255), nullable=True, index=True)
     sub_class = Column(String(255), nullable=True, index=True)
+    #: Non-NULL only when the row describes a lifecycle event rather than lab
+    #: health — currently `reclaimed`. A row with a tag is a `pass` that was
+    #: previously a teardown failure (`namespace_missing`), and it must be
+    #: excluded from any "readiness improved" count. Not a value in `sub_class`:
+    #: that column is a facet of `failure_class`, and a passing row carrying one
+    #: makes the reader guess which axis they are looking at.
+    lifecycle_state = Column(String(50), nullable=True)
     message = Column(Text, nullable=True)
     criteria_results = Column(JSON, nullable=True)
     evaluated_at = Column(DateTime(timezone=True), nullable=False)

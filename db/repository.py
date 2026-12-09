@@ -282,6 +282,7 @@ def create_evaluation(
     lab_code: Optional[str] = None,
     cluster_name: Optional[str] = None,
     sub_class: Optional[str] = None,
+    lifecycle_state: Optional[str] = None,
 ) -> EvaluationRecord:
     record = EvaluationRecord(
         run_id=run_id,
@@ -289,6 +290,7 @@ def create_evaluation(
         outcome=outcome,
         failure_class=failure_class,
         sub_class=sub_class,
+        lifecycle_state=lifecycle_state,
         message=message,
         criteria_results=criteria_results,
         evaluated_at=datetime.now(timezone.utc),
@@ -2252,6 +2254,96 @@ def record_reclamation_resolution(
 def dedupe_key_action(dedupe_key: str) -> str:
     """The resolution_action value used for dedupe (source:ref form)."""
     return dedupe_key.replace("reclamation:", "", 1)
+
+
+def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
+    """The lifecycle state that explains an absent namespace at `at`, if any.
+
+    Reads the record written by `record_reclamation_resolution` — an AAP
+    destroy job that reported success — and returns ``"reclaimed"`` when it
+    accounts for the absence right now.
+
+    Three deliberate exclusions:
+
+    * ``resolution_type='namespace_recycled'`` (7,260 rows in 90 days) is
+      attributed from "no evaluations in 30 minutes", which is the ordering
+      signature `docs/classification-roadmap.md` refuses to treat as proof. A
+      missed scan and a reclaimed lab look identical to that heuristic.
+    * a reclamation older than the lab's most recent pass. If the lab came
+      back and is failing again, the old reclaim no longer explains the
+      absence; the new failure is a new episode.
+    * ``gap-%`` run rows (monitoring-gap episodes) never count as that pass.
+      The reclaim episode itself is written as a `pass` row in the same cycle
+      as the reclamation record, so without this the function would answer
+      None for the very reclamations it explains.
+
+    **Known to be unreachable on current data (measured 2026-12-09).** The
+    join above is on ``lab_code``, and the two sides do not speak the same
+    language: ``evaluations.lab_code`` is the namespace
+    (``sandbox-8mpgx-ocp4-cluster``), while reclamation rows are keyed by lab
+    template (``LB1048``, ``ZT-RHEL-BU-LAB-DEVELOPER-CNV``, ``RHPDS agd-v2.*``).
+    Of 24,527 reclamation rows, zero are namespace-shaped, and `lab_mappings`
+    holds no template→namespace edge. A dry run over seven days of production
+    absences found 4,785 rows / 1,573 labs and **0** this function would
+    explain. The logic is correct and it does not fire; making it fire is an
+    evidence-path change (carry the reclaimed namespace on the destroy event),
+    not a change here. Do not read a `None` result as evidence that no lab was
+    reclaimed — only that this key cannot see it.
+
+    Returns ``None`` more often than not, and that is the intended answer: no
+    lifecycle evidence means the failure stands, not that it gets excused.
+    """
+    from datetime import datetime, timezone
+
+    if not lab_code:
+        return None
+    at = at or datetime.now(timezone.utc)
+
+    row = (
+        db.query(ResolutionRecord)
+        .filter(
+            ResolutionRecord.lab_code == lab_code,
+            ResolutionRecord.resolution_type == "reclaimed",
+            # `lifecycle_complete` is written only by
+            # record_reclamation_resolution, so it separates a real
+            # reclamation observation from any other `reclaimed` row.
+            ResolutionRecord.failure_class == "lifecycle_complete",
+            ResolutionRecord.resolved_at <= at,
+        )
+        .order_by(ResolutionRecord.resolved_at.desc())
+        .first()
+    )
+    if row is None:
+        return None
+
+    resolved_at = row.resolved_at
+    if resolved_at.tzinfo is None:
+        resolved_at = resolved_at.replace(tzinfo=timezone.utc)
+
+    came_back = (
+        db.query(EvaluationRecord.id)
+        .filter(
+            EvaluationRecord.lab_code == lab_code,
+            EvaluationRecord.outcome == "pass",
+            EvaluationRecord.lifecycle_state.is_(None),
+            # Gap episodes (`api.app._record_gap_detections`) write `pass` rows
+            # to `evaluations` too — the AAP destroy-job success is one of
+            # them, written in the same cycle as the reclamation record above.
+            # That is the lifecycle event being honoured, not a lab that came
+            # back: counting it would make this function answer None for
+            # exactly the reclamations it exists to explain.
+            ~EvaluationRecord.run_id.like("gap-%"),
+            EvaluationRecord.evaluated_at > resolved_at,
+            EvaluationRecord.evaluated_at <= at,
+        )
+        .first()
+    )
+    if came_back is not None:
+        return None
+
+    from engine.lifecycle import RECLAIMED
+
+    return RECLAIMED
 
 
 def get_run_showroom_context(db, run_id: str):

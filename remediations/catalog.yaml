@@ -475,8 +475,14 @@
   execution_method: rhdp_sandbox_api
   scope: namespace
   requires_approval: true
-  allowed_when:
-  - failure_class == namespace_missing
+  # Re-keyed 2026-12-09 with C1 (docs/classification-roadmap.md, coupling E7).
+  # `namespace_missing` used to authorize this. After C1, a reclaimed lab is a
+  # tagged pass, so the class now means only "absent, and no lifecycle evidence"
+  # — the ambiguous resident that may be mid-provision. Replacing a placement
+  # on that assertion can destroy a lab the platform is still building. The
+  # right key is the settled-failed-provision class (C7/E7), which does not
+  # exist yet; until then this is fail-closed rather than absent-reachable.
+  allowed_when: []
   commands:
   - sandbox-api:replace:{placement_uuid}
   forbidden_when:
@@ -509,8 +515,11 @@
   execution_method: rhdp_sandbox_api
   scope: namespace
   requires_approval: true
-  allowed_when:
-  - failure_class == namespace_missing
+  # Same re-keying as recreate_missing_namespace above, and more load-bearing:
+  # this is `sandbox-api:delete`. Absence after C1 is not a settled verdict, so
+  # it must not be able to authorize a delete. Fail-closed until E7 keys it on
+  # a settled failed provision.
+  allowed_when: []
   commands:
   - sandbox-api:delete:{placement_uuid}
   forbidden_when: []
