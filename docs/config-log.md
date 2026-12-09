@@ -1224,3 +1224,53 @@ runs / 20 distinct namespaces, ocpv02 19 / 18). Watch item, not a blocker: the
 tier3 threads are per-cluster and the scheduler's 5 CPU is shared, so ocpv04's
 5.77 h sweep deserves a freshness re-check now that two more clusters contend —
 it was degraded before this change and this change did not fix it.
+
+## 2026-12-08 ~20:40–21:20 — an out-of-band release for the top-5 measurement, and a red merge that nothing stopped
+
+Explicitly approved by the operator on a Tuesday: merge the PRs, build, deploy.
+The runtime delta is zero — everything in this release is docs plus one
+SELECT-only script — so the images are behaviorally identical to their
+predecessors. They exist so that what runs is `main`, and so
+`scripts/top_failure_measurement.py` is available inside the pod against the
+in-cluster database (verified below). That trade is recorded here rather than
+presented as an improvement.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 20:42 | `main` | `#223` → `cd10d26` (squash) | The 7 Dec config-log entry, read and approved. | `git revert cd10d26` |
+| 20:44 | `main` | `#224` → `60ad90f` (squash) — **CI red at the moment of merge** | The top-5 measurement (docs, HTML, script). `test_docs_index_covers_every_top_level_doc` failed: the new doc was not linked from `docs/README.md`. Nothing enforces checks on merge — there is no branch protection — so `gh pr merge` went through on a red run. Recorded as a process gap, not a one-off: the same path merges the next red PR just as quietly. | `git revert 60ad90f` |
+| 20:56 | `main` | `#225` → `0b3bae2` (squash), CI green | The one-row fix: link the doc from the docs index. Main was green again before anything was built. | `git revert 0b3bae2` |
+| 21:01 | build `stargate-api-365` | api `sha256:0de1400c…` → `sha256:05778865…`, built `--from-dir` from a clean worktree of `0b3bae2` | The working `--from-dir` form, per the build-363 lesson. | rebuild from `0b3bae2`; previous digest api `sha256:0de1400c26dc275f9b97eee0aa0330baff6db8412e9438d209465390438f19c0` |
+| 21:03 | `deploy/stargate-api` | image → `sha256:05778865…`, generation 578, 2/2 ready, `/health` 200 | API first, as always. | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:0de1400c26dc275f9b97eee0aa0330baff6db8412e9438d209465390438f19c0` |
+| 21:05 | build `stargate-scanner-57` | scanner `sha256:152ac167…` → `sha256:14fea1f0…`, same clean worktree | Second of the pair. | rebuild from `0b3bae2`; previous digest scanner `sha256:152ac16789de2f39d3f7ae2ed5f55b58bb0cc03ecc7a4610dcf6789e9fad7f78` |
+| 21:06 | `deploy/stargate-scheduler` | first attempt set `…stargate-scanner@14fea1f0…` — a digest with the `sha256:` algorithm prefix stripped. The kubelet refused it (`InvalidImageName`, 26 inspect failures) and the rollout stalled at the progress deadline. | The reference format requires the algorithm: `@sha256:<hex>`. The prefix was removed by a `sed` while composing the command. Meanwhile `maxUnavailable: 0` kept the old pod serving the whole time, so scanning never stopped — the stalled rollout was visible, not harmful. Recorded so nobody strips the prefix again. | corrected in place below |
+| 21:17 | `deploy/stargate-scheduler` | image → `sha256:14fea1f0…`, generation 81, 1/1 ready | The corrected rollout. Startup log: `Clusters: 8`, all eight started, ocpv01 and ocpv02 green. | `oc set image deploy/stargate-scheduler -n stargate scheduler=…stargate-scanner@sha256:152ac16789de2f39d3f7ae2ed5f55b58bb0cc03ecc7a4610dcf6789e9fad7f78` |
+
+Frontend (`sha256:1eb63657…`) and babylon-worker (`sha256:945cc2f3…`) were left
+untouched: no code path changed for them, and rolling them would repeat the
+identical no-op-image trade without even the in-pod script as a justification.
+
+After the rollout `/health` is `degraded` on `tier3: stale` alone — the
+pre-existing ocpv04 sweep condition, older than this deploy and older than
+today's cluster additions. A scheduler restart also resets every cluster's
+tier3 cycle, so some staleness in the first hours after a rollout is expected;
+the honest check is the freshness gauge a few hours on, not the minute after.
+
+End-to-end check that the deploy delivered what it existed for — the
+measurement script running inside the api pod, in-cluster, no port-forward:
+
+```
+$ oc exec deploy/stargate-api -c api -- sh -c \
+    'cd /opt/app-root/src && python3 -m scripts.top_failure_measurement \
+     --days 1 --top 3 --database-url "$STARGATE_DATABASE_URL"'
+
+Top failure classes — last 1 days
+  6,661 failing evaluations · 924 labs · 18 clusters · 33 distinct classes
+ 1  showroom_not_reachable    424 labs
+ 2  service_has_no_endpoints  366 labs
+ 3  namespace_missing         197 labs
+```
+
+The 24-hour ranking is led by the real failure classes with the teardown
+artefact pushed to third — the corrected ordering from the 8 Dec measurement,
+now produced by the deployed image rather than by a laptop.
