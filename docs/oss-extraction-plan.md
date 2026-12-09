@@ -224,7 +224,22 @@ eventually too.
 | D3 | what rhgaudi3r2 scans | itself first (self-scan proves the loop); Gaudi model endpoints second |
 | D4 | sync model | OSS repo is upstream core; rhpds/stargate consumes it and adds the internal overlay |
 | D5 | frontend in scope | yes — the dashboard is half the product's demonstrability |
-| D6 | public name | **collision confirmed** — `stargate/stargate` (stargate.io) is an established Apache-2.0 Cassandra data gateway, 850+ stars, 1M+ Docker pulls. A rename or a distinct namespace is required; the internal name can stay |
+| D6 | public name | **collision confirmed** for `stargate` (stargate.io, Cassandra data gateway) and `tollgate` (Go rate-limiting gateway); also ruled out: gatekeeper (OPA), lighthouse (Google), waypoint (HashiCorp), sentinel (Redis/Azure). Shortlist below; final GitHub/PyPI check at repo creation |
+
+### D6 shortlist (9 Dec)
+
+| candidate | why it fits | risk |
+|---|---|---|
+| **ReadyGate** | says exactly what the product does — a readiness gate — and speaks Kubernetes-native vocabulary (readiness probes) | plainest of the set; "gate" names are crowded |
+| **Trilight** | the tri-state doctrine (red/amber/green, warn ≠ fail, unknown ≠ pass) as identity — the product's most distinctive idea | new word; needs the doctrine explained to land |
+| **Drawbridge** | the gate that decides who crosses; evocative, infrastructure-flavoured | metaphor is indirect |
+| **Winnow** | separating real failures from teardown noise — literally the platform's hardest-won measurement | obscure verb; pronunciation varies |
+| **Verdict** | the investigation pipeline's output word; short and strong | likely contested on PyPI |
+| **Portcullis** | certainly available, memorable castle-gate | hard to spell; tone choice |
+
+Only `stargate` and `tollgate` collisions were verified by search; the rest
+need a final GitHub/PyPI check at repo-creation time. The internal name
+stays StarGate regardless.
 
 ## 7. Risks and honest limits
 
