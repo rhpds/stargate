@@ -65,6 +65,25 @@ service wiring at all, and on a non-RHDP cluster their input conventions
 never appear, so they no-op naturally. The M1 boundary is therefore thinner
 than assumed: five collectors to gate, four to carry as inert adapters.
 
+**M1 triage (9 Dec, complete):** the full file inventory is 48 files — **40
+load-bearing** (imports, env reads, or code literals), **8 cosmetic only**
+(comments/docstrings, renamed at split). The load concentrates in whole
+units rather than scattered edits: the dashboard routers (`ops` ×40,
+`remediation` ×37, `views` ×30, `infra` ×32, `deployments`, `capacity`)
+and whole RHDP-named engines (`rhdp_client`, `jira_changes`,
+`github_changes`, `partner_visibility`, `stargate_qa` ×41,
+`agent_evaluator` ×34) move **wholesale to the overlay**. The surgical
+core edits are the remaining ~15 files (notably `api/app.py` ×27,
+`api/routers/_shared.py` ×22, `engine/evidence_builder.py`,
+`engine/functional_alignment.py`).
+
+**One real gate defect found:** `sandbox_api` hardcodes the RHDP-internal
+service URL as its default (`sandbox-api.babylon-sandbox-api.svc:8080`) —
+on a foreign cluster it fails gracefully but noisily, retrying an internal
+URL every cycle instead of being off. The fix is an empty default with a
+skip (matching labagator/demolition), and the RHDP deployment supplying
+the URL through its own config.
+
 What is already portable in principle: the rubric evaluation engine
 (YAML-driven), the failure-class taxonomy registry, the event bus and
 consumers, the investigation pipeline, the LLM wiring (LiteLLM is
@@ -127,7 +146,7 @@ OSS decision); the Jira/Confluence/Slack wiring to internal instances
 
 | # | decision | recommendation |
 |---|---|---|
-| D1 | new public repo vs opening this one | **new repo** — this history is operational records of internal infra; a scrub is worse than a clean start |
+| D1 | new public repo vs opening this one | **DECIDED (9 Dec): new repo** — this history is operational records of internal infra; a scrub is worse than a clean start |
 | D2 | license | Apache-2.0 |
 | D3 | what rhgaudi3r2 scans | itself first (self-scan proves the loop); Gaudi model endpoints second |
 | D4 | sync model | OSS repo is upstream core; rhpds/stargate consumes it and adds the internal overlay |
