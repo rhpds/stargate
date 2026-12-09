@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StarGate top lab failure classes — 8 December 2026</title>
+<title>Superseded — StarGate top lab failure classes, 8 December 2026</title>
 <meta name="description" content="Measurement of the top five lab failure classes: teardown separated from failure, real ranking, recovery times, response metrics, goals and the ask.">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -171,6 +171,10 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
   <nav><a href="#tldr">The finding</a><a href="#method">Method</a><a href="#raw">1 · Raw ranking</a><a href="#real">2 · The real top five</a><a href="#daily">Trend</a><a href="#response">3 · Response</a><a href="#value">4 · Value</a><a href="#goals">5 · Goals</a><a href="#ask">6 · The ask</a><a href="#limits">Limits</a><a href="#repro">Reproduce</a></nav>
 </aside>
 <main>
+  <div style="border:2px solid var(--rh-red,#ee0000);background:var(--rh-red-tint,#fdf2f2);border-radius:12px;padding:14px 18px;margin:0 0 22px;line-height:1.55">
+    <p style="margin:0 0 6px;font-weight:700">Superseded on 9 December 2026 — do not circulate this ranking.</p>
+    <p style="margin:0">This measurement separates teardown from failure but not <strong>provisioning warm-up</strong>: labs are swept within minutes of appearing and Showroom converges at a p90 of 26.6 minutes. With both filters, <code>showroom_not_reachable</code> falls from 955 labs to <strong>13</strong> and <code>service_has_no_endpoints</code> from 785 to <strong>18</strong>. The "median recovery" column here is time to last observed pass, not time to recover. See <code>docs/top-failures-2026-12-09.md</code> and <code>docs/remediation-suggestions-2026-12-09.md</code>.</p>
+  </div>
   <p class="meta"><strong>Window:</strong> 1–8 December 2026 (7 days), plus 24 November for trend ·
   <strong>Scope:</strong> six scanned clusters (ocpv03, 04, 06, 07, 08, 09) ·
   read-only queries against the production evidence store ·
