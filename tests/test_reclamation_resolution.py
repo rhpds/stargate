@@ -56,9 +56,11 @@ class TestRecordReclamationResolution:
         assert evidence.get("contract") == "reclamation-outcome/v1"
         assert evidence.get("outcome") == "reclaimed"
 
-    def test_detected_and_resolved_same_moment(self, db):
-        """A reclamation is instantaneous in record terms: the teardown
-        completed, so detected_at == resolved_at (TTR zero, honestly)."""
+    def test_destroyed_healthy_has_no_ttr(self, db):
+        """A lab torn down with no failing evaluation resolved nothing:
+        detected_at == resolved_at (the reclaim moment) and ttr_seconds is
+        NULL — zero would claim an instant resolution of a failure that
+        never existed."""
         from db import repository
         now = datetime.now(timezone.utc)
         rec = repository.record_reclamation_resolution(
@@ -66,3 +68,42 @@ class TestRecordReclamationResolution:
             source_ref="job-999", occurred_at=now)
         assert rec.detected_at is not None
         assert rec.resolved_at is not None
+        assert rec.ttr_seconds is None
+
+    @staticmethod
+    def _eval(db, lab, outcome, at, n):
+        from db.models import EvaluationRecord
+        db.add(EvaluationRecord(
+            run_id=f"run-{lab}-{n}", stage_id="namespace-ready", outcome=outcome,
+            failure_class="namespace_missing" if outcome == "fail" else None,
+            evaluated_at=at, lab_code=lab, cluster_name="c"))
+        db.commit()
+
+    def test_ttr_is_the_terminal_failure_episode(self, db):
+        """A failure the lab recovered from was resolved by the recovery,
+        not the teardown: detection is the first fail AFTER the last pass."""
+        from db import repository
+        from datetime import timedelta
+        base = datetime.now(timezone.utc) - timedelta(hours=4)
+        lab = "sandbox-ep-lab1"
+        self._eval(db, lab, "fail", base, 1)                    # old episode
+        self._eval(db, lab, "pass", base + timedelta(hours=1), 2)  # recovered
+        self._eval(db, lab, "fail", base + timedelta(hours=3), 3)  # terminal
+        rec = repository.record_reclamation_resolution(
+            db, lab_code=lab, cluster="c", source="aap_destroy_job",
+            source_ref="job-ep1", occurred_at=base + timedelta(hours=4))
+        assert rec.ttr_seconds is not None
+        assert abs(rec.ttr_seconds - 3600.0) < 5.0, rec.ttr_seconds  # 1h, not 4h
+
+    def test_never_passed_lab_ttr_from_first_fail(self, db):
+        from db import repository
+        from datetime import timedelta
+        base = datetime.now(timezone.utc) - timedelta(hours=5)
+        lab = "sandbox-np-lab1"
+        self._eval(db, lab, "fail", base, 1)
+        self._eval(db, lab, "fail", base + timedelta(hours=1), 2)
+        rec = repository.record_reclamation_resolution(
+            db, lab_code=lab, cluster="c", source="aap_destroy_job",
+            source_ref="job-np1", occurred_at=base + timedelta(hours=5))
+        assert rec.ttr_seconds is not None
+        assert abs(rec.ttr_seconds - 18000.0) < 5.0, rec.ttr_seconds  # 5h

@@ -2188,6 +2188,44 @@ def record_reclamation_resolution(
         return None
 
     now = occurred_at or datetime.now(timezone.utc)
+
+    # Detection time: a reclamation resolves the lab's terminal failure
+    # episode when one exists — the namespace was gone or failing before the
+    # destroy job ran. detected_at is the start of that episode (the earliest
+    # fail after the lab's last pass; the earliest fail ever for a lab that
+    # never came up), and TTR is how long the lab had been failing before the
+    # reclaim. A lab destroyed healthy has no detection, and ttr_seconds
+    # stays NULL rather than being faked as zero. Before this, both
+    # timestamps were stamped at reclaim time, so the reclaimed rows written
+    # since 16 Nov 2026 carry no usable TTR — and they are the only
+    # resolution records this platform still writes.
+    from sqlalchemy import func
+
+    def _utc(value):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    last_pass = db.query(func.max(EvaluationRecord.evaluated_at)).filter(
+        EvaluationRecord.lab_code == lab_code,
+        EvaluationRecord.outcome == "pass",
+        EvaluationRecord.evaluated_at <= now,
+    ).scalar()
+    fail_query = db.query(func.min(EvaluationRecord.evaluated_at)).filter(
+        EvaluationRecord.lab_code == lab_code,
+        EvaluationRecord.outcome == "fail",
+        EvaluationRecord.evaluated_at <= now,
+    )
+    if last_pass is not None:
+        # Only the terminal episode counts: a failure the lab recovered from
+        # was resolved by the recovery, not by the teardown.
+        fail_query = fail_query.filter(EvaluationRecord.evaluated_at > last_pass)
+    detected_at = _utc(fail_query.scalar())
+    now_utc = _utc(now)
+    ttr = (now_utc - detected_at).total_seconds() if detected_at is not None else None
+
     rec = ResolutionRecord(
         lab_code=lab_code,
         cluster=cluster or None,
@@ -2195,8 +2233,9 @@ def record_reclamation_resolution(
         resolution_type="reclaimed",
         resolved_by=source,
         resolution_action=dedupe_key_action(dedupe_key),
-        detected_at=now,
+        detected_at=detected_at or now,
         resolved_at=now,
+        ttr_seconds=ttr,
         audit_evidence=json.dumps({
             "contract": "reclamation-outcome/v1",
             "outcome": "reclaimed",
