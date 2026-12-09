@@ -190,8 +190,29 @@ class TestRunCheck:
         assert count == 2
         from db.models import EvaluationRecord
         rows = db.query(EvaluationRecord).filter_by(stage_id="credential-health").all()
-        assert {r.cluster_name for r in rows} == {"kubeconfig:ocpv06", "jira"}
+        assert {r.cluster_name for r in rows} == {"ocpv06", "jira"}
         assert {r.lab_code for r in rows} == {"(credential)"}
+
+    def test_kubeconfig_credential_dedups_on_plain_cluster(self, db):
+        """The same kubeconfig probe twice in one hour writes one row.
+
+        The dedup key is (run_id, cluster_name); both must use the same
+        normalization or the second write slips through as a duplicate.
+        """
+        probe = ch._result(
+            "kubeconfig:ocpv06", "kubeconfig", "secrets/kubeconfig-ocpv06", "pass",
+            expires_at=datetime.now(timezone.utc) + timedelta(days=200),
+        )
+        again = dict(probe)
+
+        assert ch.record_credential_evaluations({"results": [probe]}, db) == 1
+        assert ch.record_credential_evaluations({"results": [again]}, db) == 0
+
+        from db.models import EvaluationRecord
+        rows = db.query(EvaluationRecord).filter_by(
+            stage_id="credential-health", cluster_name="ocpv06").all()
+        assert len(rows) == 1
+        assert rows[0].run_id.startswith("cred-health-kubeconfig:ocpv06-")
 
 
 class TestRecoveryVisibility:
