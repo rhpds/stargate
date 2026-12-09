@@ -35,7 +35,10 @@ identifiers while the lab is alive — the namespace in
 because the subject is deleted at teardown. `reclamation_state_for()` resolves
 namespace→code through it when no reclaim is keyed by the namespace directly.
 
-That makes **8,800 of 24,638 reclaims (36%) joinable**, and no more:
+That makes **8,800 of 24,638 reclaims (36%) joinable**, and no more. (24,638 is a
+later pull the same day than the 24,527 above; the table grows as destroy jobs
+run, and the share is unchanged at this rounding. These are snapshots, not
+constants.)
 
 * the 13,875 `RHPDS agd-v2.*` reclaims are keyed by catalog name, appear on no
   subject namespace, and still cannot be joined without AAP payload access;

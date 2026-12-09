@@ -465,7 +465,9 @@ AnarchySubject. `job_vars.sandbox_openshift_namespace` holds
 records use. Measured on the control plane the worker reads (`ocp-us-east-1`):
 451 subjects carried both, covering 13 lab codes. Those codes account for
 **8,800 of 24,638 reclamation rows (36%)**, so a third of reclamation evidence
-becomes joinable without waiting for D5.
+becomes joinable without waiting for D5. (The 24,638 is a later pull than the
+24,527 above; `resolution_records` grows as destroy jobs run, and the share is
+unchanged at this rounding.)
 
 The subject is deleted at teardown, so the pair cannot be looked up later — 2 of
 1,581 currently absent labs appear in the live subject list. It has to be
