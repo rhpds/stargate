@@ -1359,3 +1359,9 @@ Correction to the previous entry: the two data repairs ran at **~14:35 and
 incorrectly, which is precisely the clock trap the fleet documentation warns
 about. The `When (UTC)` values in that section should read `~14:35` and
 `~14:50`.
+
+## 2026-12-09 ~16:20 — pin the sandbox-api metrics URL before the default comes out of the code
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~16:20 | `deploy/stargate-api`, container `api`, env `STARGATE_SANDBOX_API_METRICS_URL` | unset → `http://sandbox-api.babylon-sandbox-api.svc:8080/metrics` | The collector has been running on this value only because it was **hardcoded as the code default** — the env var was never set on any deployment. The M1 gate fix (#236) removes the hardcoded default so foreign installs degrade to off instead of retrying an internal URL; pinning the RHDP value explicitly first means production behavior is identical before and after the code change. Verified: env present on the new pods, rollout clean, `/health` unaffected. | `oc set env deploy/stargate-api -n stargate --containers=api STARGATE_SANDBOX_API_METRICS_URL-` |
