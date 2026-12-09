@@ -18,6 +18,7 @@ spec:
       containers:
         - name: api
           image: {{ .Values.api.image }}
+          imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -104,6 +105,9 @@ spec:
               value: /var/run/secrets/stargate-aap/controllers.yaml
             - name: STARGATE_TRUST_PROXY_AUTH
               value: {{ .Values.oauth.enabled | ternary "true" "false" | quote }}
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           volumeMounts:
             - name: scan-history
               mountPath: /opt/app-root/src/scan-history
@@ -144,6 +148,7 @@ spec:
             - --provider=openshift
             - --openshift-service-account=stargate-oauth
             - --pass-user-headers=true
+            - --skip-auth-regex={{ .Values.oauth.skipAuthRegex | default "^/mcp" }}
           volumeMounts:
             - name: oauth-cookie
               mountPath: /var/run/secrets/oauth
