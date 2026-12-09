@@ -306,4 +306,9 @@ Working rules live in [CONTRIBUTING.md](CONTRIBUTING.md): PRs only, Friday relea
 
 ## License
 
-Internal Red Hat use.
+Apache-2.0 — see [LICENSE](LICENSE).
+
+This repository is the RHDP deployment of StarGate: it carries the RHDP
+collectors and the infra01 values that the public OSS extract does not. The
+license covers all of it, but a deployment of it into RHDP is still an internal
+operation — nothing here grants access to Red Hat infrastructure.
