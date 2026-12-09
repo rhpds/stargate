@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import time
+import urllib.error
 import urllib.request
 from typing import Optional
 
@@ -15,6 +17,49 @@ from events.bus import EventConsumer
 from events.models import Event
 
 logger = logging.getLogger(__name__)
+
+#: One GeoLux delivery may wait at most this long between attempts. The bus
+#: runs two dispatch workers with a 500-event pending cap, so a single event
+#: honouring an unbounded Retry-After could stall dispatch for everyone:
+#: better to lose one event (counted) than the queue.
+GEOLUX_RETRY_CAP_SECONDS = 30.0
+
+
+def _retry_after_seconds(exc: Exception) -> Optional[float]:
+    """Seconds from a Retry-After response header, when the server sent one."""
+    headers = getattr(exc, "headers", None)
+    if not headers:
+        return None
+    try:
+        raw = headers.get("Retry-After")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        # An HTTP-date value is legal but unused by this API; fall back to
+        # exponential backoff rather than parsing dates.
+        return None
+
+
+def _geolux_delivered() -> None:
+    """Count a successful delivery. A metric must never become a failure."""
+    try:
+        from api.metrics import geolux_delivered_total
+        geolux_delivered_total.inc()
+    except Exception:
+        pass
+
+
+def _geolux_failed(status: str) -> None:
+    """Count a delivery lost after all retries, by final status."""
+    try:
+        from api.metrics import geolux_delivery_failures
+        geolux_delivery_failures.labels(status=status).inc()
+    except Exception:
+        pass
 
 
 class LogConsumer(EventConsumer):
@@ -245,14 +290,32 @@ class GeoLuxConsumer(EventConsumer):
                         "GeoLux event delivered: %s run=%s stage=%s cluster=%s",
                         geolux_event_type, event.run_id, event.stage_id, event.cluster_name,
                     )
+                    _geolux_delivered()
                     break
-                except Exception:
+                except Exception as e:
+                    code = getattr(e, "code", None)
+                    status = str(code) if code is not None else (
+                        "network" if isinstance(e, urllib.error.URLError) else type(e).__name__
+                    )
                     if attempt < 2:
-                        time.sleep(2 ** attempt)
+                        # Honour Retry-After when the server sent one: the
+                        # measured losses are rate limits (8.4% of deliveries
+                        # on 8-9 Dec 2026, all 429), and retrying into a
+                        # rate limit without waiting makes it worse. Jitter
+                        # keeps the two dispatch workers from retrying in
+                        # lockstep.
+                        base = _retry_after_seconds(e)
+                        if base is None:
+                            base = 2 ** attempt
+                        time.sleep(min(base, GEOLUX_RETRY_CAP_SECONDS) + random.uniform(0, 0.5))
                     else:
+                        _geolux_failed(status)
                         raise
         except Exception as e:
-            logger.warning("GeoLux delivery failed after 3 attempts: %s", e)
+            logger.warning(
+                "GeoLux delivery failed after 3 attempts: %s (event_type=%s run=%s stage=%s)",
+                e, geolux_event_type, event.run_id, event.stage_id,
+            )
 
 
 class InvestigationConsumer(EventConsumer):

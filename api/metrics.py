@@ -153,3 +153,18 @@ lifecycle_outcome_age = Gauge(
     "stargate_lifecycle_outcome_age_seconds",
     "Age of the newest newly written reclamation record (feed liveness)",
 )
+
+#: GeoLux delivery outcomes. The failure counter is labelled by the status of
+#: the final attempt (HTTP code, "network", or the exception type) so both the
+#: drop rate and its cause are visible: 8.4% of deliveries were lost to 429s
+#: on 8-9 Dec 2026 and nothing counted them — the loss was measured by
+#: grepping logs.
+geolux_delivered_total = Counter(
+    "stargate_geolux_delivered_total",
+    "Events successfully delivered to GeoLux",
+)
+geolux_delivery_failures = Counter(
+    "stargate_geolux_delivery_failures_total",
+    "GeoLux deliveries lost after all retries, by final status",
+    ["status"],
+)

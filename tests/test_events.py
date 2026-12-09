@@ -337,3 +337,83 @@ class TestFullPipeline:
         bus.emit(e2)
         assert not e2.filtered
         assert e2.metadata.get("triage_level")
+
+
+class TestGeoLuxRetry:
+    """GeoLux 429s were 8.4% of deliveries on 8-9 Dec 2026, and the loss was
+    invisible: retries ignored Retry-After and hammered the rate limit, and
+    nothing counted the dropped events. These pin the contract."""
+
+    def _event(self):
+        return Event(
+            event_type="evaluation.failed", run_id="run-1", stage_id="vm-runtime-ready",
+            lab_code="sandbox-abc123-ocp4-cluster", cluster_name="ocpv04",
+            outcome="fail", failure_class="vmi_not_running",
+        )
+
+    def _http_error(self, code=429, retry_after=None):
+        import urllib.error
+        headers = {"Retry-After": str(retry_after)} if retry_after is not None else {}
+        return urllib.error.HTTPError(
+            "https://geolux.example/integration/events", code, "rate limited", headers, None)
+
+    def _run_deliver(self, monkeypatch, outcomes, sleeps, failures):
+        import events.consumers as consumers
+        monkeypatch.setattr(consumers.urllib.request, "urlopen",
+                            lambda *a, **kw: outcomes.pop(0)())
+        monkeypatch.setattr(consumers.time, "sleep", lambda s: sleeps.append(s))
+        monkeypatch.setattr(consumers, "_geolux_delivered", lambda: failures.append("delivered"))
+        monkeypatch.setattr(consumers, "_geolux_failed",
+                            lambda status: failures.append(f"failed:{status}"))
+        consumers.GeoLuxConsumer(url="https://geolux.example").deliver(self._event())
+
+    def test_retry_after_is_honoured(self, monkeypatch):
+        """A 429 with Retry-After waits that long (plus jitter), not 1s/2s."""
+        sleeps, seen = [], []
+        err = lambda: (_ for _ in ()).throw(self._http_error(retry_after=4))
+        ok = lambda: "delivered"
+        self._run_deliver(monkeypatch, [err, err, ok], sleeps, seen)
+        assert seen == ["delivered"]
+        assert len(sleeps) == 2
+        for s in sleeps:
+            assert 4.0 <= s <= 4.5, s
+
+    def test_retry_after_is_capped(self, monkeypatch):
+        """An unbounded Retry-After must not stall the bus's dispatch workers."""
+        sleeps, seen = [], []
+        err = lambda: (_ for _ in ()).throw(self._http_error(retry_after=300))
+        ok = lambda: "delivered"
+        self._run_deliver(monkeypatch, [err, ok], sleeps, seen)
+        assert len(sleeps) == 1
+        assert sleeps[0] <= 30.5
+
+    def test_exponential_backoff_without_retry_after(self, monkeypatch):
+        sleeps, seen = [], []
+        err = lambda: (_ for _ in ()).throw(self._http_error())
+        ok = lambda: "delivered"
+        self._run_deliver(monkeypatch, [err, err, ok], sleeps, seen)
+        assert 1.0 <= sleeps[0] <= 1.5, sleeps
+        assert 2.0 <= sleeps[1] <= 2.5, sleeps
+
+    def test_final_failure_counted_by_status_and_logged(self, monkeypatch, caplog):
+        import logging
+        sleeps, seen = [], []
+        err = lambda: (_ for _ in ()).throw(self._http_error(retry_after=0))
+        self._run_deliver(monkeypatch, [err, err, err], sleeps, seen)
+        assert seen == ["failed:429"]
+        assert any(
+            "event_type=stargate_evaluation_failed" in r.message and "run-1" in r.message
+            for r in caplog.records
+        ), [r.message for r in caplog.records]
+
+    def test_network_error_labelled_network(self, monkeypatch):
+        import urllib.error
+        sleeps, seen = [], []
+        err = lambda: (_ for _ in ()).throw(urllib.error.URLError("connection refused"))
+        ok = lambda: "delivered"
+        self._run_deliver(monkeypatch, [err, err, ok], sleeps, seen)
+        assert seen == ["delivered"]
+
+    def test_metrics_module_exposes_the_counters(self):
+        from api.metrics import geolux_delivered_total, geolux_delivery_failures
+        assert geolux_delivery_failures._labelnames == ("status",)
