@@ -101,9 +101,36 @@ than missing values: they read as configuration.
 | `STARGATE_SCAN_SNAPSHOT_RETENTION_DAYS` | same; `api/app.py` reads it, nothing set it | added to `api.yaml` (default 7) |
 | `STARGATE_SCAN_SNAPSHOT_CLEANUP_BATCH` | same | added to `api.yaml` (default 1000) |
 | `STARGATE_DATABASE_URL` | `values.yaml` placeholder; template hard-codes the URL from `POSTGRES_PASSWORD` | removed from `values.yaml` — pointing at an external database is not supported by this chart, and the placeholder implied it was |
+| `oauth.cookieSecret` | in both values files; no template read it. The two oauth-proxies mount `stargate-oauth-cookie` and nothing created it | `oauth.yaml` renders it, `cookieSecretExisting` references a hand-made one |
 
 `tests/test_helm_values_fidelity.py::test_every_api_env_key_is_referenced_by_a_template`
 now fails if an `api.env` key is not consumed by a template.
+
+## What a fresh install was missing
+
+`helm template` printed a Deployment and Kubernetes refused to start it. The
+chart mounted secrets it never created, and no test rendered the chart, so
+nothing caught it for four months. Three of them:
+
+| Mounted by | Secret | Was | Now |
+|---|---|---|---|
+| API, scheduler, Babylon worker — **non-optional** | `stargate-kubeconfigs` | existed only because `deploy-infra01.sh` created it | `kubeconfigs.yaml` renders it from `secrets.kubeconfigs.clusters`, or references `existingSecret`, and refuses to render with neither |
+| both oauth-proxies — **non-optional** | `stargate-oauth-cookie` | created by hand on infra01 on 2026-07-17 | `oauth.yaml` renders it from `oauth.cookieSecret`, or accepts `cookieSecretExisting`, and refuses to render an enabled proxy with neither |
+| the API mounts it `optional: true` | `stargate-aap-controllers` | RHDP-only, absent elsewhere | unchanged: optional is correct here |
+
+And the keys inside `stargate-secrets`: the chart now fails the render when
+`postgres-password`, `admin-api-key` or `litellm-api-key` has no value, instead
+of letting Kube refuse to start the pods. The scheduler's `sandbox-api-token`
+ref is `optional: true` because nothing rendered that key and only the RHDP
+sandbox API needs it — `_resolve_lab_names` already returns early without it.
+
+The fleet also has one source of truth now: `scanner.clusters` when set,
+otherwise the keys of `secrets.kubeconfigs.clusters` (`stargate.scannerClusters`
+helper). A cluster named in `scanner.clusters` with no credential fails the
+render — it would otherwise be scanned as empty, which reads like a quiet fleet.
+
+`tests/test_helm_install_path.py` renders the chart for real, and CI installs
+helm so it cannot skip.
 
 ## Structural drift fixed in the same pass
 
@@ -129,18 +156,20 @@ Stated so nobody reads the table above as "the chart is faithful now".
    two snapshot settings. Every value equals the code default, so behaviour is
    identical — but an `helm upgrade` would still add ten env entries and roll
    the pods. That is the cost of a chart that states its safety defaults.
-2. **`optional: true` on the Jira and GitHub token refs.** Live requires them;
-   the chart lets a pod start without them. Deliberate: a fresh install should
-   not fail to boot because nobody configured Jira yet.
+2. **`optional: true` on the Jira, GitHub and sandbox token refs.** Live
+   requires them; the chart lets a pod start without them. Deliberate: a fresh
+   install should not fail to boot because nobody configured Jira yet, and the
+   sandbox token is RHDP-only — the scheduler skips lab-name resolution without
+   it rather than refusing to start.
 3. **`protocol: TCP` on ports.** The API server defaults it, so the rendered
    object and the live object differ textually and not semantically.
 4. **Not described by the chart at all:** the `allow-from-*` /
    `allow-geolux-to-postgres` NetworkPolicies, `Role`/`RoleBinding
-   stargate-scanner-portforward`, the eight extra keys in `stargate-secrets`,
-   and the helm-release-stored `oauth.cookieSecret`. A chart upgrade will not
-   touch them, and it will not replace the cookie secret — which is why
-   `oauth.cookieSecret: ""` in the values is safe only because `create`-style
-   rendering of the cookie is not what production uses.
+   stargate-scanner-portforward`, and the eight extra keys in
+   `stargate-secrets`. A chart upgrade will not touch them. The two Secrets the
+   pod *cannot* start without are now described, and referenced rather than
+   rendered on infra01 (`secrets.kubeconfigs.existingSecret`,
+   `oauth.cookieSecretExisting`), so an upgrade cannot rewrite them.
 5. **`babylonWorker.clusters` is five clusters while the scheduler scans eight.**
    Live predates the ocpv01/02/04 onboarding. Copying the live value preserves
    the gap; widening it changes collection volume and is an operator decision.

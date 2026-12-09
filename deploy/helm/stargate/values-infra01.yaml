@@ -206,12 +206,21 @@ routes:
 
 oauth:
   enabled: true
-  cookieSecret: ""  # Set at install time: --set oauth.cookieSecret=$(openssl rand -hex 16)
+  # The cookie secret is hand-managed like the rest of the namespace: created
+  # with kubectl on 2026-07-17 and mounted by both proxies ever since. The chart
+  # only names it, so an upgrade cannot rotate it and log everyone out.
+  cookieSecretExisting: true
+  cookieSecretName: stargate-oauth-cookie
 
 # infra01's stargate-secrets is hand-managed (11 keys). The chart must never
 # render over it: the values-driven Secret only carries three of those keys.
 secrets:
   create: false
+  # Cluster credentials are created by scripts/deploy-infra01.sh, which merges
+  # one kubeconfig-<cluster> key per cluster from secrets/ (or keeps the one
+  # already in the Secret). The chart only mounts it.
+  kubeconfigs:
+    existingSecret: stargate-kubeconfigs
 
 # User-workload monitoring is enabled on infra01 (`cluster-monitoring-config`:
 # `enableUserWorkload: true`), so these resources are reconciled by
