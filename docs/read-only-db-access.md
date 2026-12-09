@@ -93,6 +93,14 @@ Not privileges by good intentions — the role has `SELECT` and nothing else:
   `db/models.py` grows a table that is neither granted nor explicitly excluded,
   so the decision cannot be skipped silently.
 
+**Run the grant script after the migration, not before.** The script sets
+`ON_ERROR_STOP on` and revokes every table privilege before it re-grants the
+allowlist, so a run against a database that is missing a granted table aborts
+partway through and leaves the role with *less* access than it had — possibly
+none. After a release that adds a table, the order is: roll out the app (its
+startup runs `alembic upgrade head`), then re-run `scripts/grant-readonly-db.sh`.
+The script is idempotent, so if the order was wrong the fix is to run it again.
+
 ## Connecting
 
 Two permissions are needed, and the second one is the one that gets missed.

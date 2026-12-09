@@ -14,6 +14,7 @@ from db.models import (
     EvaluationRecord,
     EvidenceRecord,
     InvestigationRecord,
+    LabPlacement,
     LabRemediationConfig,
     RemediationRecord,
     ResolutionRecord,
@@ -2256,6 +2257,74 @@ def dedupe_key_action(dedupe_key: str) -> str:
     return dedupe_key.replace("reclamation:", "", 1)
 
 
+def upsert_lab_placements(db: Session, pairs, *, now=None) -> Dict[str, int]:
+    """Persist observed (namespace, lab code) pairs and refresh their age.
+
+    Called by the Babylon worker once per collection cycle with the output of
+    `collectors.babylon.collect_placement_identity.collect_placements`. Three
+    outcomes per pair, and they mean different things:
+
+    * **insert** — a placement we had not seen (``first_seen_at`` = now).
+    * **refresh** — the same namespace still belongs to the same lab code, so
+      only ``last_seen_at`` moves. This is the common case, and it is what
+      makes the row evidence of a *current* placement rather than a memory.
+    * **rebind** — the namespace now belongs to a different lab code. The
+      namespace was reused, so ``first_seen_at`` resets: a reclaim of the
+      previous lab code must not explain the absence of the new placement,
+      which is exactly what `reclamation_state_for` checks.
+
+    Idempotent: running it twice with the same pairs writes the same rows.
+    Never raises for a pair it cannot use — a collector cycle that stores 440
+    of 451 pairs is more useful than one that aborts and stores none.
+    """
+    now = now or datetime.now(timezone.utc)
+    inserted = refreshed = rebound = 0
+    seen = set()
+    for namespace, lab_code in pairs or ():
+        if not namespace or not lab_code:
+            continue
+        if namespace in seen:
+            # Two pairs for one namespace in a single cycle means the source
+            # disagreed with itself. Keep the first: the namespace is the key,
+            # and choosing by iteration order would make the table's content
+            # depend on dict ordering in the collector.
+            logger.warning(
+                "lab_placements: duplicate namespace %s in one cycle; keeping the first lab code",
+                namespace,
+            )
+            continue
+        seen.add(namespace)
+
+        existing = (
+            db.query(LabPlacement)
+            .filter(LabPlacement.namespace == namespace)
+            .first()
+        )
+        if existing is None:
+            db.add(
+                LabPlacement(
+                    namespace=namespace,
+                    lab_code=lab_code,
+                    first_seen_at=now,
+                    last_seen_at=now,
+                )
+            )
+            inserted += 1
+            continue
+
+        if existing.lab_code != lab_code:
+            existing.lab_code = lab_code
+            existing.first_seen_at = now
+            rebound += 1
+        else:
+            refreshed += 1
+        existing.last_seen_at = now
+
+    if inserted or refreshed or rebound:
+        db.commit()
+    return {"inserted": inserted, "refreshed": refreshed, "rebound": rebound}
+
+
 def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
     """The lifecycle state that explains an absent namespace at `at`, if any.
 
@@ -2277,18 +2346,25 @@ def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
       as the reclamation record, so without this the function would answer
       None for the very reclamations it explains.
 
-    **Known to be unreachable on current data (measured 2026-12-09).** The
-    join above is on ``lab_code``, and the two sides do not speak the same
-    language: ``evaluations.lab_code`` is the namespace
-    (``sandbox-8mpgx-ocp4-cluster``), while reclamation rows are keyed by lab
-    template (``LB1048``, ``ZT-RHEL-BU-LAB-DEVELOPER-CNV``, ``RHPDS agd-v2.*``).
+    **How the key is bridged (2026-12-09).** The join above is on ``lab_code``,
+    and the two sides do not speak the same language: ``evaluations.lab_code``
+    is the namespace (``sandbox-8mpgx-ocp4-cluster``), while reclamation rows
+    are keyed by lab template (``LB1048``, ``ZT-RHEL-BU-LAB-DEVELOPER-CNV``).
     Of 24,527 reclamation rows, zero are namespace-shaped, and `lab_mappings`
-    holds no template→namespace edge. A dry run over seven days of production
-    absences found 4,785 rows / 1,573 labs and **0** this function would
-    explain. The logic is correct and it does not fire; making it fire is an
-    evidence-path change (carry the reclaimed namespace on the destroy event),
-    not a change here. Do not read a `None` result as evidence that no lab was
-    reclaimed — only that this key cannot see it.
+    holds no template→namespace edge. Without a bridge, a dry run over seven
+    days of production absences found 4,785 rows / 1,573 labs and **0** this
+    function would explain.
+
+    The bridge is `lab_placements`: the AnarchySubject carries both identifiers
+    while the lab is alive (namespace in ``job_vars.sandbox_openshift_namespace``,
+    code in the subject name), and `collectors.babylon.collect_placement_identity`
+    persists the pair each cycle. When no reclaim is keyed by the namespace
+    itself, this resolves the namespace to its lab code and looks again. That
+    covers the codes the control plane exposes — measured 8,800 of 24,638
+    reclamations (36%) — and not the rest: the RHPDS ``agd-v2.*`` catalog items
+    are stored by catalog name and appear on no subject namespace, so those
+    reclamations still cannot be joined. A ``None`` result means "no evidence
+    this key can see", not "no lab was reclaimed".
 
     Returns ``None`` more often than not, and that is the intended answer: no
     lifecycle evidence means the failure stands, not that it gets excused.
@@ -2299,26 +2375,52 @@ def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
         return None
     at = at or datetime.now(timezone.utc)
 
-    row = (
-        db.query(ResolutionRecord)
-        .filter(
-            ResolutionRecord.lab_code == lab_code,
-            ResolutionRecord.resolution_type == "reclaimed",
-            # `lifecycle_complete` is written only by
-            # record_reclamation_resolution, so it separates a real
-            # reclamation observation from any other `reclaimed` row.
-            ResolutionRecord.failure_class == "lifecycle_complete",
-            ResolutionRecord.resolved_at <= at,
+    def _latest_reclaim(key: str):
+        return (
+            db.query(ResolutionRecord)
+            .filter(
+                ResolutionRecord.lab_code == key,
+                ResolutionRecord.resolution_type == "reclaimed",
+                # `lifecycle_complete` is written only by
+                # record_reclamation_resolution, so it separates a real
+                # reclamation observation from any other `reclaimed` row.
+                ResolutionRecord.failure_class == "lifecycle_complete",
+                ResolutionRecord.resolved_at <= at,
+            )
+            .order_by(ResolutionRecord.resolved_at.desc())
+            .first()
         )
-        .order_by(ResolutionRecord.resolved_at.desc())
-        .first()
-    )
+
+    row = _latest_reclaim(lab_code)
+    placement = None
     if row is None:
-        return None
+        # The namespace is not itself a reclamation key. Resolve it through
+        # the observed placement, which is the only place the two identifiers
+        # were ever recorded together.
+        placement = (
+            db.query(LabPlacement)
+            .filter(LabPlacement.namespace == lab_code)
+            .first()
+        )
+        if placement is None or not placement.lab_code or placement.lab_code == lab_code:
+            return None
+        row = _latest_reclaim(placement.lab_code)
+        if row is None:
+            return None
 
     resolved_at = row.resolved_at
     if resolved_at.tzinfo is None:
         resolved_at = resolved_at.replace(tzinfo=timezone.utc)
+
+    if placement is not None:
+        first_seen = placement.first_seen_at
+        if first_seen is not None and first_seen.tzinfo is None:
+            first_seen = first_seen.replace(tzinfo=timezone.utc)
+        if first_seen is not None and resolved_at < first_seen:
+            # The reclaim is older than this placement, so it reclaimed a
+            # previous instance of the same lab code. The namespace was reused
+            # and its absence is a new episode with no lifecycle evidence yet.
+            return None
 
     came_back = (
         db.query(EvaluationRecord.id)
