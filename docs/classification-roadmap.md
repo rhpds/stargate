@@ -33,6 +33,12 @@ dashboard inherits. E5 is why "root cause" cannot currently be joined to the lab
 it broke. E7 is why the ranking also decides what the system is allowed to do to
 a live demo — and why that decision has never been exercised.
 
+> **Status of the first fix.** E1 now has a mechanism (PR #247) and no measured
+> effect: the reclamation evidence that would excuse a teardown is keyed by lab
+> template, the evaluations by namespace, and a seven-day dry run reclassified
+> 0 of 4,785 rows. The 1,251-labs figure is the size of the population, not a
+> result. See §C1.
+
 There is also no ground truth: **0 human corrections across 4.64M evaluations in
 90 days**. Any accuracy claim in this document is an internal-consistency
 argument (ordering, message content), not a labelled comparison. Fixing that is
@@ -120,16 +126,20 @@ honest, and it is load-bearing rather than decorative: any claim of the form
 "readiness improved" must exclude `lifecycle_state IS NOT NULL`, or it will
 count 24,480 reclaims in 90 days as recoveries.
 
-Mechanically the tag is a new nullable, indexed `evaluations.lifecycle_state`
+Mechanically the tag is a new nullable `evaluations.lifecycle_state`
 (`reclaimed`, `provision_settled_failed`, `unknown`), not a value in
 `sub_class` — `sub_class` is a facet of `failure_class`, and a row with
 `outcome='pass'` and `failure_class IS NULL` carrying a sub-class would make the
-next reader guess which axis they were looking at. One Alembic migration.
+next reader guess which axis they were looking at. One Alembic migration; no
+index, because `ADD COLUMN` on the 8.0M-row table must stay metadata-only and
+nothing filters on the tag in a hot path yet.
 
-The lifecycle evidence itself is not a separate store: `query_lifecycle_outcomes`
-reads `evaluations` rows whose `run_id` starts with `gap-`, keyed by
-`lab_code`. C1 therefore consults the same table it writes, and the ordering
-matters — the episode has to be found before the row that records the outcome.
+The evidence is read from `resolution_records`, not from the `gap-` episodes
+this document originally proposed: the post-implementation check (below) showed
+the `gap-` episode and the reclamation record are written in the same cycle, and
+only the reclamation row carries "this was an explicit, successful teardown".
+`query_lifecycle_outcomes` remains an investigation-side reader of the episodes;
+the evaluator consults `reclamation_state_for()`.
 
 **Ordering is a signature, not proof.** A lab can also stop passing because the
 demo ended normally. The 18-minute median gap between last pass and first
@@ -354,7 +364,7 @@ needs the executor kubeconfig.
 
 | Order | Item | Why first | Effort | Risk |
 |---|---|---|---|---|
-| C1 | Lifecycle (E1) | 35% of failing labs are not failures; fixes the ranking every dashboard inherits | 2–3 days + backfill | D1 decided; residual risk is the pass rate rising and being read as a recovery |
+| C1 | Lifecycle (E1) | 35% of failing labs are not failures; fixes the ranking every dashboard inherits | 2–3 days, forward-only (no backfill) | D1 decided; **ships inert until reclamation evidence carries the namespace** (§C1); residual risk is the pass rate rising and being read as a recovery |
 | C2 | Showroom semantics + probe confidence (E2, E3) | The #1 class is wrong 100% of the time; the fix is a rubric reorder and a retry | 1–2 days | Class rename ripples into remediation catalog and dashboards |
 | C3 | Indeterminate reasons + nested collector (E6) | Largest invisible population; the reason is already in the row | 1–2 days | Low |
 | C4 | AAP ingestion depth (E4) | Half of provisioning root cause is unclassifiable as stored | 2–4 days, needs AAP payload access | Medium — touches a source we do not own |
@@ -415,15 +425,47 @@ Steps:
 **Gate.** A fixture where a namespace disappears after a pass and a
 reclamation episode exists must persist `outcome='pass'` with
 `lifecycle_state='reclaimed'`, not `fail`; the same fixture without the episode
-must persist `indeterminate`. A reclaimed lab must produce exactly one tagged
-record across all stages.
+must persist `fail` (see the deviation below — not `indeterminate`). A
+reclaimed lab produces one tagged *decision*; the row count per absence is
+bounded by the number of stages that gate on `namespace_exists`.
 
-**Metric.** Failing labs/week drops by ~1,251 minus any true post-pass
-failures; `namespace_missing` stops being a fail class at all (it becomes a
+**As implemented (2026-12-09, PR #247) — and why it does not fire yet.**
+What landed differs from the steps above in three deliberate ways: the evidence
+consulted is a `resolution_records` row (`reclaimed` + `lifecycle_complete`,
+written by an AAP destroy job that reported success), not a `gap-` evaluation
+episode; a lab with no lifecycle record stays `fail`, not `indeterminate`
+(turning real absence signal into invisibility would hide 229 labs that never
+passed); and there is no backfill (D4 is open, so the change is forward-only).
+Stage multiplicity is handled at the lab level, so one absence can still be
+reclassified on all four stages that observe it, not the single row step 3 asks
+for.
+
+The part that matters is the measurement, taken read-only against production
+the same day: **4,785 `namespace_missing` fail rows across 1,573 labs in seven
+days, and 0 would reclassify.** The join is on `lab_code`, and the two sides
+disagree about what that identifier means:
+
+| Source | `lab_code` is | Example |
+|---|---|---|
+| `evaluations` (the side judged) | namespace | `sandbox-8mpgx-ocp4-cluster` |
+| `resolution_records` reclaims | lab template | `LB1048`, `ZT-RHEL-BU-LAB-DEVELOPER-CNV` |
+
+Zero of 24,527 reclamation rows are namespace-shaped, `lab_mappings` carries no
+template→namespace edge, and the AAP destroy path records only the template
+parsed from the job name. **C1 is a correct label that never fires.** It becomes
+load-bearing only when reclamation evidence carries the namespace it reclaimed —
+an AAP extra-var, or a template→namespace resolution at write time. That is a
+separate change and it needs AAP payload access (D5), which is unresolved. The
+1,251-labs figure is therefore an upper bound on the population the *label* is
+meant to explain, not a deliverable of this step.
+
+**Metric.** Once the evidence path carries the namespace, failing labs/week
+should fall by up to ~1,251 minus any true post-pass failures, and
+`namespace_missing` stops being a fail class for reclaimed labs (it becomes a
 lifecycle observation). Target: 0 fail rows attributable to a reclaimed lab,
 and 100% of reclaimed rows carrying the tag. Deliberately not a target: the
-raw pass rate, which this raises by up to ~1,251 labs/week — that is why the tag
-exists.
+raw pass rate, which that change would raise by up to ~1,251 labs/week — that is
+why the tag exists.
 
 **Rollback.** Undo table + a feature flag (`STARGATE_LIFECYCLE_CLASSIFICATION`),
 so the write path can revert without a deploy.
@@ -596,15 +638,17 @@ scope at all this quarter. "No" is a valid answer and it still requires items
 
 ## 5. Decisions
 
-D1 is decided (2026-12-09). The rest are open; each row names the default this
-document assumes until someone says otherwise.
+D1 is decided (2026-12-09) and implemented (PR #247). The rest are open; each
+row names the default this document assumes until someone says otherwise. C1 is
+inert on current data — reclamation evidence is keyed by lab template, not
+namespace — so D1 has a mechanism and no measured effect yet (§C1).
 
 | # | Decision | Why it blocks | Proposed default |
 |---|---|---|---|
 | D1 | Teardown semantics: `lifecycle` outcome vs `indeterminate` vs lifecycle-tagged `pass` | Changes what a historical row means and what every dashboard counts | **Decided 2026-12-09: lifecycle-tagged `pass`** — `outcome='pass'` + `evaluations.lifecycle_state`, so no consumer learns a new outcome and every "readiness improved" claim filters the tag |
 | D2 | Rename `showroom_not_reachable` → split `showroom_not_reachable` (transport) / `showroom_not_ready` (HTTP) | Affects remediation catalog, known issues, dashboards, agents | Split, keep the old name for transport only |
 | D3 | Is model-endpoint health a lab failure domain? | Decides whether C5 excludes it or gives it its own key space | Separate domain, excluded from lab ranking |
-| D4 | Backfill E1 history, or classify only forward? | Backfill changes published numbers; forward-only leaves two definitions in one table | Backfill with undo table, only where a lifecycle episode exists |
+| D4 | Backfill E1 history, or classify only forward? | Backfill changes published numbers; forward-only leaves two definitions in one table | **Shipped forward-only in PR #247**; backfill with an undo table is still open, and note that backfilling cannot help until the evidence carries a namespace, because there are 0 matches to rewrite |
 | D5 | AAP payload access for C4 | We cannot capture task/stderr without it | Request read access to job event payloads |
 | D6 | Is remediation execution in scope this quarter (recommend-only vs one verified pilot)? | C2 makes 5,080 labels newly eligible for `auto_execute restart_showroom`; without a decision the catalog decides | Items 1–3 of C7 regardless; pilot on one lab only if "yes" |
 
@@ -620,7 +664,10 @@ document assumes until someone says otherwise.
 - **No flipping unobserved to PASS.** The tri-state contract stands; C3 adds a
   reason, not an outcome.
 - **No counting warn as fail.** `guest_agent_not_connected` stays warn.
-- **No reclassification without an undo table.**
+- **No reclassification without an undo table.** A write-path label change (C1 as
+  shipped: forward-only, flag-reversible) rewrites nothing, so it needs a flag,
+  not an undo table. Any change that rewrites existing rows needs the undo table
+  before it runs.
 - **No new alerting on the old classes while C2 is in flight**, or the rename
   will page twice for one condition.
 - **No action keyed on an ambiguity class.** `namespace_missing` and
@@ -641,7 +688,7 @@ one failing evaluation, except C1 where the target is zero rows by construction.
 
 | Measure | Baseline | Target | Proven by |
 |---|---|---|---|
-| Labs failing only after last pass (E1) | 1,251 of 3,537 | 0 with a lifecycle record | lifecycle query, per week |
+| Labs failing only after last pass (E1) | 1,251 of 3,537 | 0 **with a lifecycle record**, after the namespace-carrying evidence lands (C1 is inert until then) | lifecycle query, per week |
 | `showroom_not_reachable` rows that are HTTP 503 (E2) | 100% | 0 | message/status join |
 | Single-fail Showroom labs with ≥5 passes (E3) | 281 | ≤50 | per-lab observation counts |
 | AAP unclassified share (E4) | 45% | <10% | 30-day stage query |
@@ -725,8 +772,15 @@ Counts move as ingestion continues; the numbers here are one pull on 9 December.
 - **Guid coverage caps C5 at 40% today.** The ≥70% target assumes Babylon can
   resolve guids for historical rows; unverified.
 - **Teardown detection is not teardown proof.** A lab whose demo ended without a
-  recorded reclamation episode stays indeterminate under the proposed semantics,
-  which is honest but means the residual is not zero.
+  recorded reclamation episode keeps failing under the shipped semantics
+  (`fail`, not `indeterminate` — see §C1), which is honest but means the
+  residual is not zero.
+- **C1 has no measured effect yet.** The reclamation evidence is keyed by lab
+  template while evaluations are keyed by namespace, so of 4,785
+  `namespace_missing` rows / 1,573 labs in a seven-day dry run, **0**
+  reclassify. The mechanism is correct and unreachable; D5-class payload work is
+  the prerequisite, and until it lands the 1,251-labs figure is an upper bound,
+  not an outcome.
 - **"0 rows" is a measurement, not an empty table.** `audit_log` is written by
   every `execute_action` call (21,701 `proposed`, 39 `executed`), which is how we
   know the trail works and the absence is real. `remediations` is narrower — only
