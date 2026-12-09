@@ -11,6 +11,12 @@ __pycache__/
 node_modules/
 secrets/
 fixtures/
+# The Confluence mirror is gitignored for public-repo sanitisation, so CI never
+# builds with it. A local `podman build` does, and Containerfile copies docs/
+# wholesale into the API image (`engine/stargate_qa.py` reads it at runtime).
+# Excluding it here is what keeps an image built on a developer's machine from
+# carrying RHDP-internal incident write-ups into a registry.
+docs/confluence/
 tests/
 scheduler.log
 .env
