@@ -148,7 +148,12 @@ WHERE created_at > now() - make_interval(days => %(days)s)
 GROUP BY failure_class
 """
 
-CONTEXT_SQL = """
+def _context_sql(cluster_filter: str) -> str:
+    # The filter must be spliced into the text, not bound as a parameter: bound,
+    # psycopg2 renders it as a quoted string literal and the WHERE clause stops
+    # being a predicate. The header then prints zeros while the ranking below it
+    # is computed from the same rows — a contradiction that is easy to miss.
+    return f"""
 SELECT count(*)                                   AS failing_evaluations,
        count(DISTINCT lab_code)                   AS labs_failing,
        count(DISTINCT cluster_name)               AS clusters,
@@ -156,7 +161,7 @@ SELECT count(*)                                   AS failing_evaluations,
 FROM evaluations
 WHERE evaluated_at > now() - make_interval(days => %(days)s)
   AND outcome = 'fail'
-  %(cluster_filter)s
+  {cluster_filter}
 """
 
 VERDICT_MIX_SQL = """
@@ -207,9 +212,42 @@ def _num(v: Optional[float]) -> str:
     return "—" if v is None else f"{v:,.0f}"
 
 
-def gather(cur, days: int, top: int, cluster: Optional[str], threshold: int) -> Dict[str, Any]:
-    cluster_filter = "AND cluster_name = %(cluster)s" if cluster else ""
-    base = {"days": days, "cluster_filter": cluster_filter, "cluster": cluster}
+def _cluster_filter(clusters: Optional[List[str]], exclude: Optional[List[str]]) -> str:
+    """Build the cluster predicate for the shared CTEs.
+
+    `exclude` exists because onboarding is not instantaneous: a cluster added
+    three days ago is inside a 7-day window with three days of coverage, and
+    folding its partial window into a ranking silently dilutes every class it
+    has not had time to accumulate. Excluding it here and measuring it in its
+    own window is the only honest comparison.
+
+    A NULL cluster_name is kept by an exclusion filter: it is unmapped data,
+    not excluded data.
+    """
+    parts = []
+    if clusters:
+        parts.append("AND cluster_name = ANY(%(clusters)s)")
+    if exclude:
+        parts.append("AND (cluster_name IS NULL OR cluster_name <> ALL(%(exclude_clusters)s))")
+    return "\n      ".join(parts)
+
+
+def gather(
+    cur,
+    days: int,
+    top: int,
+    clusters: Optional[List[str]],
+    threshold: int,
+    exclude_clusters: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    cluster_filter = _cluster_filter(clusters, exclude_clusters)
+    base = {
+        "days": days,
+        "cluster_filter": cluster_filter,
+        "clusters": clusters,
+        "exclude_clusters": exclude_clusters,
+    }
+    cluster = clusters[0] if clusters and len(clusters) == 1 else (clusters or None)
 
     leaders = _rows(cur, _top_sql(cluster_filter), top=top, **base)
     if not leaders:
@@ -234,13 +272,21 @@ def gather(cur, days: int, top: int, cluster: Optional[str], threshold: int) -> 
         row["resolutions"] = resolutions.get(cls) or {}
         row["investigations"] = investigations.get(cls) or {}
 
-    context = _rows(cur, CONTEXT_SQL, **{ "days": days, "cluster_filter": cluster_filter, "cluster": cluster})
+    context = _rows(
+        cur,
+        _context_sql(cluster_filter),
+        days=days,
+        clusters=clusters or [],
+        exclude_clusters=exclude_clusters or [],
+    )
     verdict_mix = _rows(cur, VERDICT_MIX_SQL, days=days)
     backlog = _rows(cur, BACKLOG_SQL)[0]["unreviewed"]
 
     return {
         "window_days": days,
         "cluster": cluster,
+        "clusters": clusters,
+        "exclude_clusters": exclude_clusters,
         "chronic_threshold": threshold,
         "classes": leaders,
         "context": context[0] if context else {},
@@ -252,8 +298,14 @@ def gather(cur, days: int, top: int, cluster: Optional[str], threshold: int) -> 
 def render(data: Dict[str, Any], triage_minutes: float) -> None:
     ctx = data["context"] or {}
     print()
-    print(f"Top failure classes — last {data['window_days']} days"
-          + (f", cluster {data['cluster']}" if data["cluster"] else ""))
+    scope = ""
+    clusters = data.get("clusters") or []
+    exclude = data.get("exclude_clusters") or []
+    if clusters:
+        scope += f", clusters {', '.join(clusters)}"
+    if exclude:
+        scope += f", excluding {', '.join(exclude)}"
+    print(f"Top failure classes — last {data['window_days']} days{scope}")
     print(f"  {_num(ctx.get('failing_evaluations'))} failing evaluations · "
           f"{_num(ctx.get('labs_failing'))} labs · "
           f"{_num(ctx.get('clusters'))} clusters · "
@@ -315,7 +367,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--days", type=int, default=7, help="window in days (default 7)")
     ap.add_argument("--top", type=int, default=5, help="how many classes to rank (default 5)")
-    ap.add_argument("--cluster", help="restrict to one cluster_name")
+    ap.add_argument("--cluster", action="append", metavar="NAME",
+                    help="restrict to this cluster_name; repeat for several")
+    ap.add_argument("--exclude-cluster", action="append", metavar="NAME",
+                    help="drop this cluster_name; repeat for several (use to keep a "
+                         "recently-onboarded cluster's partial window out of the ranking)")
     ap.add_argument("--chronic-threshold", type=int, default=3,
                     help="failures on one lab before it counts as chronic (default 3)")
     ap.add_argument("--triage-minutes", type=float, default=25.0,
@@ -329,7 +385,8 @@ def main() -> int:
     conn = _connect(args.database_url, args.statement_timeout)
     try:
         cur = conn.cursor()
-        data = gather(cur, args.days, args.top, args.cluster, args.chronic_threshold)
+        data = gather(cur, args.days, args.top, args.cluster, args.chronic_threshold,
+                      exclude_clusters=args.exclude_cluster)
     finally:
         conn.rollback()  # read-only; nothing to commit
         conn.close()
