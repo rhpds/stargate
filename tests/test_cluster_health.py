@@ -9,7 +9,10 @@ from engine.models import StageOutcome
 from engine.rubric_evaluator import evaluate_rubric
 from engine.rubric_loader import load_rubric
 from collectors.cluster_scheduler.collect_cluster_health import collect_cluster_health
-from collectors.openshift.collect_resource_state import collect_from_data
+from collectors.openshift.collect_resource_state import (
+    CollectedEvidence,
+    collect_from_data,
+)
 from collectors.openshift.evidence_normalizer import normalize_evidence
 
 
@@ -69,7 +72,8 @@ class TestClusterHealthNormalizer:
 
     def test_normalize_empty(self):
         normalized = normalize_evidence("cluster-health", [])
-        assert normalized["cluster_reachable"] is False
+        # A cluster-health scan that produced no row observed nothing.
+        assert normalized["cluster_reachable"] is None
 
 
 class TestClusterHealthRubricPipeline:
@@ -91,9 +95,22 @@ class TestClusterHealthRubricPipeline:
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "cluster_overloaded"
 
-    def test_unreachable_fails(self):
+    def test_unscanned_cluster_is_indeterminate(self):
+        # No ClusterHealth row means the scan produced no observation. That is
+        # unknown, not "cluster unreachable" — the old fabricated False.
         rubric = load_rubric(RUBRIC_DIR / "cluster-health.yaml")
         normalized = normalize_evidence("cluster-health", [])
+        result = evaluate_rubric(rubric, normalized)
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+
+    def test_observed_unreachable_still_fails(self):
+        # An explicit False is an observation and keeps its failure class.
+        rubric = load_rubric(RUBRIC_DIR / "cluster-health.yaml")
+        observed_unreachable = CollectedEvidence(
+            "ClusterHealth", "ocpv09", "cluster", {"cluster_reachable": False}
+        )
+        normalized = normalize_evidence("cluster-health", [observed_unreachable])
         result = evaluate_rubric(rubric, normalized)
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "cluster_unreachable"

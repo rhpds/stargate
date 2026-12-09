@@ -55,14 +55,26 @@ def _entry_failure_context(name: str, evidence: dict[str, object]) -> str:
     return f" — {', '.join(parts)}" if parts else ""
 
 
+def _criterion_passed(name: str, evidence: dict[str, object]) -> bool | None:
+    """Tri-state: an unobserved criterion is unknown, not failed.
+
+    "Not observed" is not "failed" (docs/evidence-observation-semantics.md).
+    The key may be absent because no collector ever read it, or present with
+    ``None`` because a collector ran and could not observe it; both mean
+    INDETERMINATE. Only a key observed as falsy is a failure.
+    """
+    if name not in evidence or evidence[name] is None:
+        return None
+    return _is_truthy(evidence[name])
+
+
 def evaluate_rubric(rubric: Rubric, evidence: dict[str, object]) -> EvaluationResult:
     criteria_results: list[CriterionResult] = []
     timeout = rubric.timeout_seconds
 
     for criterion in rubric.entry_criteria:
         present = criterion.name in evidence
-        value = evidence.get(criterion.name)
-        passed = None if present and value is None else _is_truthy(value)
+        passed = _criterion_passed(criterion.name, evidence)
         criteria_results.append(CriterionResult(
             name=criterion.name,
             required=criterion.required,
@@ -94,8 +106,7 @@ def evaluate_rubric(rubric: Rubric, evidence: dict[str, object]) -> EvaluationRe
 
     for criterion in rubric.exit_criteria:
         present = criterion.name in evidence
-        value = evidence.get(criterion.name)
-        passed = None if present and value is None else _is_truthy(value)
+        passed = _criterion_passed(criterion.name, evidence)
         criteria_results.append(CriterionResult(
             name=criterion.name,
             required=criterion.required,

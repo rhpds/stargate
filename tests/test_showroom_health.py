@@ -66,8 +66,9 @@ class TestShowroomNormalizer:
 
     def test_normalize_empty(self):
         normalized = normalize_evidence("showroom-healthy", [])
-        assert normalized["showroom_pod_running"] is False
-        assert normalized["showroom_route_reachable"] is False
+        # No probe result exists: every criterion is unobserved, not failed.
+        assert normalized["showroom_pod_running"] is None
+        assert normalized["showroom_route_reachable"] is None
 
 
 class TestShowroomRubricPipeline:
@@ -89,9 +90,19 @@ class TestShowroomRubricPipeline:
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "showroom_not_ready"
 
-    def test_route_unreachable_blocks_entry(self):
+    def test_uncollected_showroom_is_indeterminate(self):
         rubric = load_rubric(RUBRIC_DIR / "showroom-healthy.yaml")
         normalized = normalize_evidence("showroom-healthy", [])
+        result = evaluate_rubric(rubric, normalized)
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+
+    def test_observed_unreachable_route_blocks_entry(self):
+        rubric = load_rubric(RUBRIC_DIR / "showroom-healthy.yaml")
+        ev = collect_showroom_health({"metadata": {"name": "showroom", "namespace": "sandbox-x"},
+                                      "status": {"pod_running": True, "route_reachable": False,
+                                                 "readyz_status": None, "content_loaded": None}})
+        normalized = normalize_evidence("showroom-healthy", [ev])
         result = evaluate_rubric(rubric, normalized)
         assert result.outcome == StageOutcome.FAIL
         assert "Entry criterion" in result.message
@@ -142,13 +153,15 @@ class TestShowroomDiagnostics:
 
     def test_failure_message_names_the_url_and_status(self):
         rubric = load_rubric(RUBRIC_DIR / "showroom-healthy.yaml")
-        normalized = normalize_evidence("showroom-healthy", [])
-        normalized.update({
-            "route_url": "https://showroom-x.apps.example.com",
-            "http_status": 503,
-            "ready_endpoint_count": 0,
-            "catalog_item": "zt-rhel-bu-lab-developer-cnv",
+        health = collect_showroom_health(self._health(
+            route_url="https://showroom-x.apps.example.com", http_status=503,
+            catalog_item="zt-rhel-bu-lab-developer-cnv"))
+        endpoints = collect_from_data({
+            "kind": "Endpoints",
+            "metadata": {"name": "showroom", "namespace": "sandbox-x"},
+            "subsets": [],
         })
+        normalized = normalize_evidence("showroom-healthy", [health, endpoints])
         result = evaluate_rubric(rubric, normalized)
 
         assert result.outcome == StageOutcome.FAIL

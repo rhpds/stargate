@@ -99,9 +99,13 @@ class TestEvaluateFail:
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "namespace_missing"
 
-    def test_namespace_fail_missing_evidence(self):
+    def test_namespace_absent_evidence_is_indeterminate(self):
+        # "Not observed" is not "failed": an empty evidence set cannot prove
+        # the namespace is gone (docs/evidence-observation-semantics.md).
         result = evaluate_rubric(make_namespace_rubric(), {})
-        assert result.outcome == StageOutcome.FAIL
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+        assert result.criteria_results[0].passed is None
 
     def test_route_fail_no_endpoints(self):
         evidence = {
@@ -134,6 +138,100 @@ class TestEvaluateFail:
         }
         result = evaluate_rubric(make_smoke_rubric(), evidence)
         assert result.outcome == StageOutcome.FAIL
+
+
+# --- Absence is unmeasured, not failed (P0.3) ---
+
+class TestAbsenceIsNotFailure:
+    """A key no evidence row observed is unknown — never a manufactured fail.
+
+    Measured 2026-12-09: 96 of a 400-failure sample (24.1%, ~1,925/day) failed
+    only on keys no raw observation contained.
+    """
+
+    def test_absent_required_exit_key_is_indeterminate(self):
+        result = evaluate_rubric(make_namespace_rubric(), {})
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+        [criterion] = result.criteria_results
+        assert criterion.name == "namespace_exists"
+        assert criterion.required is True
+        assert criterion.passed is None
+
+    def test_absent_required_entry_key_is_indeterminate(self):
+        result = evaluate_rubric(make_route_rubric(), {})
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+        assert result.criteria_results[0].name == "service_exists"
+        assert result.criteria_results[0].passed is None
+
+    def test_observed_false_required_key_still_fails(self):
+        result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": False})
+        assert result.outcome == StageOutcome.FAIL
+        assert result.failure_class == "namespace_missing"
+        assert result.criteria_results[0].passed is False
+
+    def test_observed_true_required_key_still_passes(self):
+        result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": True})
+        assert result.outcome == StageOutcome.PASS
+        assert result.failure_class is None
+        assert result.criteria_results[0].passed is True
+
+    def test_present_none_stays_unobserved(self):
+        result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": None})
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.criteria_results[0].passed is None
+
+    def test_empty_evidence_set_is_indeterminate(self):
+        for rubric in (make_route_rubric(), make_smoke_rubric(), make_namespace_rubric()):
+            result = evaluate_rubric(rubric, {})
+            assert result.outcome == StageOutcome.INDETERMINATE, rubric.stage
+            assert result.failure_class is None
+
+    def test_unobserved_entry_does_not_hide_an_observed_failure(self):
+        """Unknown the front door may be; a broken exit criterion still fails."""
+        evidence = {
+            "route_exists": True,
+            "service_has_ready_endpoints": False,
+            "health_endpoint_returns_200": False,
+            "ready_endpoint_count": 0,
+        }
+        result = evaluate_rubric(make_route_rubric(), evidence)
+        assert result.outcome == StageOutcome.FAIL
+        assert result.criteria_results[0].passed is None
+
+    def test_observed_entry_and_failure_keeps_its_class(self):
+        evidence = {
+            "service_exists": True,
+            "route_exists": True,
+            "service_has_ready_endpoints": False,
+            "health_endpoint_returns_200": False,
+            "ready_endpoint_count": 0,
+        }
+        result = evaluate_rubric(make_route_rubric(), evidence)
+        assert result.outcome == StageOutcome.FAIL
+        assert result.failure_class == "service_has_no_endpoints"
+
+    def test_unobserved_optional_key_is_indeterminate(self):
+        """An unobserved optional criterion is still unknown, not a warn/pass."""
+        evidence = {
+            "route_reachable": True,
+            "smoke_test_passed": True,
+            "expected_response_received": True,
+        }
+        result = evaluate_rubric(make_smoke_rubric(), evidence)
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+
+    def test_observed_optional_failure_still_warns(self):
+        evidence = {
+            "route_reachable": True,
+            "smoke_test_passed": True,
+            "expected_response_received": True,
+            "response_time_acceptable": False,
+        }
+        result = evaluate_rubric(make_smoke_rubric(), evidence)
+        assert result.outcome == StageOutcome.WARN
 
 
 # --- Warn tests ---
@@ -180,22 +278,22 @@ class TestCriteriaResults:
 # --- Presence tracking (P0.3 measurement) ---
 
 class TestCriteriaPresence:
-    """`present` records the evidence key, `passed` keeps its old meaning.
+    """`present` records the evidence key, `passed` records what it said.
 
-    An absent key and a key that is present but falsy both produce
-    `passed is False` today; only `present` tells them apart. These tests pin
-    both halves: the new field, and the scoring that must not move.
+    The two are now independent: an absent key is not present and is
+    unobserved (`passed is None`), while a key that is present and falsy is
+    present and failed (`passed is False`). Only the second is a failure.
     """
 
     def _criterion(self, result, name="namespace_exists"):
         return next(c for c in result.criteria_results if c.name == name)
 
-    def test_absent_key_is_not_present_and_still_fails(self):
+    def test_absent_key_is_not_present_and_is_unobserved(self):
         result = evaluate_rubric(make_namespace_rubric(), {})
         criterion = self._criterion(result)
         assert criterion.present is False
-        assert criterion.passed is False
-        assert result.outcome == StageOutcome.FAIL
+        assert criterion.passed is None
+        assert result.outcome == StageOutcome.INDETERMINATE
 
     def test_present_but_none_is_present_and_unobserved(self):
         result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": None})

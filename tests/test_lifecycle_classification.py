@@ -84,6 +84,32 @@ class TestExplainsAbsence:
         passed = EvaluationResult(stage_id="namespace-ready", outcome=StageOutcome.PASS)
         assert not explains_absence(passed)
 
+    def test_unobserved_namespace_is_an_absence(self):
+        """P0.3 made an unobserved key INDETERMINATE instead of a manufactured
+        `namespace_missing`. The reclaim reclassification must still see it."""
+        unobserved = EvaluationResult(
+            stage_id="namespace-ready", outcome=StageOutcome.INDETERMINATE,
+            message="Criteria unobserved: namespace_exists",
+            criteria_results=[
+                CriterionResult(name="namespace_exists", required=True, passed=None, present=False),
+            ],
+        )
+        assert explains_absence(unobserved)
+
+    def test_unrelated_indeterminate_is_not_an_absence(self):
+        """An unknown HTTP probe on a namespace that was observed present is
+        not a reason to call the lab reclaimed."""
+        unrelated = EvaluationResult(
+            stage_id="route-ready", outcome=StageOutcome.INDETERMINATE,
+            message="Criteria unobserved: health_endpoint_returns_200",
+            criteria_results=[
+                CriterionResult(name="service_exists", required=True, passed=True, present=True),
+                CriterionResult(name="namespace_exists", required=True, passed=True, present=True),
+                CriterionResult(name="health_endpoint_returns_200", required=False, passed=None, present=True),
+            ],
+        )
+        assert not explains_absence(unrelated)
+
 
 class TestFlag:
     def test_default_is_on(self, monkeypatch):
@@ -154,6 +180,58 @@ def _run_with_namespace_outcome(client, run_id, lab_code, *, namespace_exists):
 
 
 class TestEvaluateStage:
+    def test_unobserved_absence_with_a_reclaim_is_still_a_tagged_pass(self, client, db):
+        """P0.3: an empty evidence set is INDETERMINATE, not
+        `namespace_missing`. A reclaimed lab whose namespace nobody managed to
+        read must still be tagged reclaimed, not left unknown — that was the
+        pre-change behaviour and it is the correct classification."""
+        lab = "sandbox-unobserved-reclaimed"
+        _reclaim(db, lab, at=datetime.now(timezone.utc) - timedelta(minutes=5))
+
+        assert client.post("/runs", json={
+            "run_id": "run-unobserved-reclaimed", "demo_id": "sandbox-x-lab",
+            "namespace": lab, "requested_by": "test-user",
+            "rubric_version": "v0.1.0", "lab_code": lab, "cluster_name": "ocpv09",
+        }).status_code == 201
+        assert client.post(
+            "/runs/run-unobserved-reclaimed/stages/namespace-ready/start"
+        ).status_code == 201
+        body = client.post(
+            "/runs/run-unobserved-reclaimed/stages/namespace-ready/evaluate",
+            json={"evidence": {}},
+        ).json()
+
+        assert body["outcome"] == "pass"
+        assert body["failure_class"] is None
+        assert RECLAIMED in body["message"]
+        assert any(c["name"] == "namespace_exists" and c["passed"] is None
+                   for c in body["criteria"])
+        row = db.query(EvaluationRecord).filter_by(
+            run_id="run-unobserved-reclaimed").one()
+        assert row.lifecycle_state == RECLAIMED
+
+    def test_unobserved_absence_without_a_reclaim_is_indeterminate(self, client, db):
+        """No reclaim record, no observation: unknown. It must not be
+        manufactured into a failure, nor excused as a teardown."""
+        lab = "sandbox-unobserved-live"
+        assert client.post("/runs", json={
+            "run_id": "run-unobserved-live", "demo_id": "sandbox-x-lab",
+            "namespace": lab, "requested_by": "test-user",
+            "rubric_version": "v0.1.0", "lab_code": lab, "cluster_name": "ocpv09",
+        }).status_code == 201
+        assert client.post(
+            "/runs/run-unobserved-live/stages/namespace-ready/start"
+        ).status_code == 201
+        body = client.post(
+            "/runs/run-unobserved-live/stages/namespace-ready/evaluate",
+            json={"evidence": {}},
+        ).json()
+
+        assert body["outcome"] == "indeterminate"
+        assert body["failure_class"] is None
+        row = db.query(EvaluationRecord).filter_by(run_id="run-unobserved-live").one()
+        assert row.lifecycle_state is None
+
     def test_reclaimed_absence_is_a_tagged_pass(self, client, db):
         lab = "sandbox-reclaimed-lab"
         _reclaim(db, lab, at=datetime.now(timezone.utc) - timedelta(minutes=5))

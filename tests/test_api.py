@@ -396,7 +396,10 @@ class TestEvaluateEndpoints:
         criterion = next(c for c in row.criteria_results
                          if c["name"] == "namespace_exists")
         assert criterion["present"] is False
-        assert criterion["passed"] is False
+        # P0.3 made an absent key unobserved rather than failed, so the stored
+        # row keeps `present` to tell the two apart: present-but-falsy is a
+        # failure, absent is `None`.
+        assert criterion["passed"] is None
 
     def test_stored_rows_without_present_still_read(self, db):
         """Rows written before the field existed have no `present` key.
