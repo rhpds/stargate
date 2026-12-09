@@ -13,13 +13,17 @@ reclassification, and the fact that absence alone is not a reason to
 reclassify anything.
 
 It cannot pin the third half, and the honest status of this change depends on
-saying so: **the join never matches production data today.** A read-only dry
-run on 2026-12-09 over seven days of absences found 4,785 `namespace_missing`
-rows / 1,573 labs and 0 that `reclamation_state_for()` would explain —
-`evaluations.lab_code` is a namespace, reclamation rows are keyed by lab
-template. The tests below give both tables the same key, which is exactly how a
-fixture can pass while production cannot. The 1,251-labs figure is an upper
-bound, not a result. See `engine/lifecycle.py` for the measurement.
+saying so: **this file gives both tables the same key, and production did not.**
+A read-only dry run on 2026-12-09 over seven days of absences found 4,785
+`namespace_missing` rows / 1,573 labs and 0 that `reclamation_state_for()` would
+explain — `evaluations.lab_code` is a namespace, reclamation rows are keyed by
+lab template. The bridge that resolves one to the other (`lab_placements`,
+`collectors/babylon/collect_placement_identity.py`) has its own file,
+`test_placement_identity.py`, because it is a different mechanism with a
+different failure mode (wrong string extracted, stale placement, rebound
+namespace). The 1,251-labs figure is an upper bound; the bridge makes 36% of
+reclaims reachable, the RHPDS catalog-keyed ones still are not. See
+`engine/lifecycle.py` for the measurement.
 """
 
 from datetime import datetime, timedelta, timezone

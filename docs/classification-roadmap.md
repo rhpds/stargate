@@ -33,11 +33,13 @@ dashboard inherits. E5 is why "root cause" cannot currently be joined to the lab
 it broke. E7 is why the ranking also decides what the system is allowed to do to
 a live demo — and why that decision has never been exercised.
 
-> **Status of the first fix.** E1 now has a mechanism (PR #247) and no measured
-> effect: the reclamation evidence that would excuse a teardown is keyed by lab
-> template, the evaluations by namespace, and a seven-day dry run reclassified
-> 0 of 4,785 rows. The 1,251-labs figure is the size of the population, not a
-> result. See §C1.
+> **Status of the first fix.** E1 shipped its mechanism inert (PR #247: 0 of
+> 4,785 absences reclassified) because reclamation evidence is keyed by lab
+> template and evaluations by namespace. The bridge landed separately (PR #248):
+> the AnarchySubject carries both identifiers, and persisting that pair makes
+> **8,800 of 24,638 reclaims (36%)** joinable, forward-only. The rest are RHPDS
+> `agd-v2.*` catalog-keyed reclaims that need AAP payload access. The 1,251-labs
+> figure is the size of the population, not a result. See §C1.
 
 There is also no ground truth: **0 human corrections across 4.64M evaluations in
 90 days**. Any accuracy claim in this document is an internal-consistency
@@ -364,7 +366,7 @@ needs the executor kubeconfig.
 
 | Order | Item | Why first | Effort | Risk |
 |---|---|---|---|---|
-| C1 | Lifecycle (E1) | 35% of failing labs are not failures; fixes the ranking every dashboard inherits | 2–3 days, forward-only (no backfill) | D1 decided; **ships inert until reclamation evidence carries the namespace** (§C1); residual risk is the pass rate rising and being read as a recovery |
+| C1 | Lifecycle (E1) | 35% of failing labs are not failures; fixes the ranking every dashboard inherits | 2–3 days, forward-only (no backfill) | D1 decided; the placement bridge makes 36% of reclaims joinable, RHPDS `agd-v2.*` still are not (§C1); residual risk is the pass rate rising and being read as a recovery |
 | C2 | Showroom semantics + probe confidence (E2, E3) | The #1 class is wrong 100% of the time; the fix is a rubric reorder and a retry | 1–2 days | Class rename ripples into remediation catalog and dashboards |
 | C3 | Indeterminate reasons + nested collector (E6) | Largest invisible population; the reason is already in the row | 1–2 days | Low |
 | C4 | AAP ingestion depth (E4) | Half of provisioning root cause is unclassifiable as stored | 2–4 days, needs AAP payload access | Medium — touches a source we do not own |
@@ -429,8 +431,8 @@ must persist `fail` (see the deviation below — not `indeterminate`). A
 reclaimed lab produces one tagged *decision*; the row count per absence is
 bounded by the number of stages that gate on `namespace_exists`.
 
-**As implemented (2026-12-09, PR #247) — and why it does not fire yet.**
-What landed differs from the steps above in three deliberate ways: the evidence
+**As implemented (2026-12-09, PR #247) — and why it did not fire.** What
+landed differs from the steps above in three deliberate ways: the evidence
 consulted is a `resolution_records` row (`reclaimed` + `lifecycle_complete`,
 written by an AAP destroy job that reported success), not a `gap-` evaluation
 episode; a lab with no lifecycle record stays `fail`, not `indeterminate`
@@ -440,32 +442,64 @@ Stage multiplicity is handled at the lab level, so one absence can still be
 reclassified on all four stages that observe it, not the single row step 3 asks
 for.
 
-The part that matters is the measurement, taken read-only against production
-the same day: **4,785 `namespace_missing` fail rows across 1,573 labs in seven
-days, and 0 would reclassify.** The join is on `lab_code`, and the two sides
-disagree about what that identifier means:
+The measurement taken read-only against production the same day was blunt:
+**4,785 `namespace_missing` fail rows across 1,573 labs in seven days, and 0
+would reclassify.** The join is on `lab_code`, and the two sides disagreed about
+what that identifier means:
 
 | Source | `lab_code` is | Example |
 |---|---|---|
 | `evaluations` (the side judged) | namespace | `sandbox-8mpgx-ocp4-cluster` |
 | `resolution_records` reclaims | lab template | `LB1048`, `ZT-RHEL-BU-LAB-DEVELOPER-CNV` |
 
-Zero of 24,527 reclamation rows are namespace-shaped, `lab_mappings` carries no
-template→namespace edge, and the AAP destroy path records only the template
-parsed from the job name. **C1 is a correct label that never fires.** It becomes
-load-bearing only when reclamation evidence carries the namespace it reclaimed —
-an AAP extra-var, or a template→namespace resolution at write time. That is a
-separate change and it needs AAP payload access (D5), which is unresolved. The
-1,251-labs figure is therefore an upper bound on the population the *label* is
-meant to explain, not a deliverable of this step.
+Zero of 24,527 reclamation rows are namespace-shaped and `lab_mappings` carries
+no template→namespace edge, so C1 shipped as a correct label that never fired.
+The prerequisite named here was "reclamation evidence must carry the
+namespace".
 
-**Metric.** Once the evidence path carries the namespace, failing labs/week
-should fall by up to ~1,251 minus any true post-pass failures, and
+**The bridge (2026-12-09, PR #248) — the prerequisite, without AAP access.**
+The namespace and the lab code *do* appear together in one place: the
+AnarchySubject. `job_vars.sandbox_openshift_namespace` holds
+`sandbox-274sv-ocp4-cluster` and `metadata.name` holds
+`rh1-2027.lb1284-intro-ao-cnv.event-274sv-1` — the same `LB1284` the reclaim
+records use. Measured on the control plane the worker reads (`ocp-us-east-1`):
+451 subjects carried both, covering 13 lab codes. Those codes account for
+**8,800 of 24,638 reclamation rows (36%)**, so a third of reclamation evidence
+becomes joinable without waiting for D5.
+
+The subject is deleted at teardown, so the pair cannot be looked up later — 2 of
+1,581 currently absent labs appear in the live subject list. It has to be
+recorded continuously, which is what `lab_placements` is for:
+
+| Piece | Role |
+|---|---|
+| `lab_placements` (`namespace` PK, `lab_code`, `first_seen_at`, `last_seen_at`) | the observed pair, persisted |
+| `collectors/babylon/collect_placement_identity.py` | reads AnarchySubjects each cycle; longest-match code extraction (a ZT name contains both `zt-rhelbu` and `zt-rhel-bu-lab-developer-cnv`, and only the latter is a reclaim key) |
+| `db.repository.upsert_lab_placements` | insert / refresh `last_seen_at` / rebind on namespace reuse (resets `first_seen_at`) |
+| `db.repository.reclamation_state_for` | when no reclaim is keyed by the namespace, resolve it through the placement; reject a reclaim older than `first_seen_at`, because that reclaimed the previous tenant |
+
+Two honest limits survive the bridge. **`RHPDS agd-v2.*` reclaims (13,875 rows,
+56% of the table) are still unmappable** — those records are keyed by catalog
+name, which appears on no subject namespace, so only D5-class AAP payload access
+can join them. And **the bridge is forward-only**: it explains absences whose
+placement was recorded while the lab was alive, not the historical ones in the
+4,785-row dry run (D4 is still open, and had nothing to rewrite before this
+table existed).
+
+The 1,251-labs figure therefore remains an upper bound, but a reachable one: the
+ceiling on what the evidence path can join is the share of reclaims whose code
+the control plane exposes. Coverage is a property of the placement table, so
+"how much of C1 is live" is now measurable as `lab_placements` rows against
+reclaims, not asserted.
+
+**Metric.** Once the bridge has run for a week, failing labs/week should fall by
+up to the joinable share of ~1,251 minus any true post-pass failures, and
 `namespace_missing` stops being a fail class for reclaimed labs (it becomes a
-lifecycle observation). Target: 0 fail rows attributable to a reclaimed lab,
-and 100% of reclaimed rows carrying the tag. Deliberately not a target: the
-raw pass rate, which that change would raise by up to ~1,251 labs/week — that is
-why the tag exists.
+lifecycle observation). Target: 0 fail rows attributable to a reclaimed lab
+whose code the placement table can reach, and 100% of reclaimed rows carrying
+the tag. Deliberately not a target: the raw pass rate, which that change would
+raise — that is why the tag exists. Report coverage alongside the number, or the
+residual will be misread as a regression.
 
 **Rollback.** Undo table + a feature flag (`STARGATE_LIFECYCLE_CLASSIFICATION`),
 so the write path can revert without a deploy.
@@ -638,10 +672,11 @@ scope at all this quarter. "No" is a valid answer and it still requires items
 
 ## 5. Decisions
 
-D1 is decided (2026-12-09) and implemented (PR #247). The rest are open; each
-row names the default this document assumes until someone says otherwise. C1 is
-inert on current data — reclamation evidence is keyed by lab template, not
-namespace — so D1 has a mechanism and no measured effect yet (§C1).
+D1 is decided (2026-12-09) and implemented (PR #247), and its evidence path was
+bridged the same day (PR #248). The rest are open; each row names the default
+this document assumes until someone says otherwise. C1's effect is now bounded
+by what the placement table can see: 36% of reclaims today, none of the RHPDS
+catalog-keyed ones (§C1).
 
 | # | Decision | Why it blocks | Proposed default |
 |---|---|---|---|
@@ -688,7 +723,7 @@ one failing evaluation, except C1 where the target is zero rows by construction.
 
 | Measure | Baseline | Target | Proven by |
 |---|---|---|---|
-| Labs failing only after last pass (E1) | 1,251 of 3,537 | 0 **with a lifecycle record**, after the namespace-carrying evidence lands (C1 is inert until then) | lifecycle query, per week |
+| Labs failing only after last pass (E1) | 1,251 of 3,537 | 0 **with a lifecycle record**, among labs whose reclaim the placement table can reach (36% of reclaims today) | lifecycle query, per week + `lab_placements` coverage |
 | `showroom_not_reachable` rows that are HTTP 503 (E2) | 100% | 0 | message/status join |
 | Single-fail Showroom labs with ≥5 passes (E3) | 281 | ≤50 | per-lab observation counts |
 | AAP unclassified share (E4) | 45% | <10% | 30-day stage query |
@@ -775,12 +810,13 @@ Counts move as ingestion continues; the numbers here are one pull on 9 December.
   recorded reclamation episode keeps failing under the shipped semantics
   (`fail`, not `indeterminate` — see §C1), which is honest but means the
   residual is not zero.
-- **C1 has no measured effect yet.** The reclamation evidence is keyed by lab
-  template while evaluations are keyed by namespace, so of 4,785
-  `namespace_missing` rows / 1,573 labs in a seven-day dry run, **0**
-  reclassify. The mechanism is correct and unreachable; D5-class payload work is
-  the prerequisite, and until it lands the 1,251-labs figure is an upper bound,
-  not an outcome.
+- **C1's effect is bounded by its bridge, and the bound is 36%.** Reclamation
+  evidence is keyed by lab template while evaluations are keyed by namespace; the
+  `lab_placements` table joins the 13 lab codes the AnarchySubject exposes, which
+  cover 8,800 of 24,638 reclaims. The 13,875 `RHPDS agd-v2.*` reclaims are keyed
+  by catalog name, appear on no subject namespace, and still need D5-class AAP
+  payload access. The bridge is also forward-only, so the 4,785-row dry run stays
+  unexplained. The 1,251-labs figure is an upper bound, not an outcome.
 - **"0 rows" is a measurement, not an empty table.** `audit_log` is written by
   every `execute_action` call (21,701 `proposed`, 39 `executed`), which is how we
   know the trail works and the absence is real. `remediations` is narrower — only

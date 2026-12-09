@@ -493,6 +493,32 @@ class ResolutionRecord(Base):
     audit_evidence = Column(JSON, nullable=True)
 
 
+class LabPlacement(Base):
+    """An observed (namespace, lab code) pair for one lab placement.
+
+    The evaluator identifies a lab by its namespace
+    (``sandbox-8mpgx-ocp4-cluster``), while reclamation evidence written by an
+    AAP destroy job is keyed by the lab code taken from the job name
+    (``LB2144``, ``ZT-RHEL-BU-LAB-DEVELOPER-CNV``). No other table carried
+    both, so a reclaimed lab could not be matched to its own absence —
+    measured 2026-12-09: 0 of 4,785 `namespace_missing` rows reclassified.
+
+    The pair is observable on the AnarchySubject while the lab is alive
+    (``job_vars.sandbox_openshift_namespace`` plus the code in the subject
+    name) and is destroyed with the subject, so it has to be recorded
+    continuously rather than looked up at teardown time. `last_seen_at` makes
+    a stale row distinguishable from a live placement; `first_seen_at` bounds
+    which reclamations can explain this namespace, so an old reclaim of the
+    same lab code does not excuse a newer placement.
+    """
+    __tablename__ = "lab_placements"
+
+    namespace = Column(String(255), primary_key=True)
+    lab_code = Column(String(100), nullable=False, index=True)
+    first_seen_at = Column(DateTime(timezone=True), nullable=False)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class LabRemediationConfig(Base):
     """Per-lab auto-remediation settings for gradual rollout."""
     __tablename__ = "lab_remediation_config"

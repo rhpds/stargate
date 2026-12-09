@@ -721,6 +721,27 @@ def run_collection() -> Dict:
         results["stuck_teardowns"] = {"error": str(e)}
         print(f"    Stuck teardown detection failed: {e}")
 
+    # Namespace → lab code placements. Evaluations are keyed by namespace and
+    # reclamation records by lab code; the AnarchySubject is the only place the
+    # two identifiers appear together, and it is deleted at teardown. Record
+    # the pair every cycle so a reclaim can still be resolved after the subject
+    # is gone (db.repository.reclamation_state_for).
+    print("  Recording lab placements...")
+    try:
+        from collectors.babylon.collect_placement_identity import collect_placements
+        results["lab_placements"] = collect_placements(kubeconfig=gap_kubeconfig)
+        pl = results["lab_placements"]
+        if pl.get("error"):
+            print(f"    Placement collection failed: {pl['error']}")
+        else:
+            print(
+                f"    {pl.get('pairs_observed', 0)} namespace→lab-code pairs "
+                f"from {pl.get('subjects_scanned', 0)} subjects"
+            )
+    except Exception as e:
+        results["lab_placements"] = {"error": str(e)}
+        print(f"    Placement collection failed: {e}")
+
     print("  Detecting resource leaks...")
     try:
         from collectors.cleanup.collect_leaks import detect_resource_leaks
@@ -798,6 +819,13 @@ def _persist_babylon_snapshots(results) -> bool:
         repository.save_scan_snapshot(db, "babylon_scan", results)
         if results.get("provisioning"):
             repository.save_provisioning_snapshot(db, results["provisioning"])
+        placements = results.get("lab_placements") or {}
+        if placements.get("pairs"):
+            stats = repository.upsert_lab_placements(db, placements["pairs"])
+            logging.getLogger("stargate.babylon").info(
+                "lab placements: %s inserted, %s refreshed, %s rebound",
+                stats["inserted"], stats["refreshed"], stats["rebound"],
+            )
         return True
     except Exception as exc:
         logging.getLogger("stargate.babylon").warning(
