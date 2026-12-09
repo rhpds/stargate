@@ -1,0 +1,140 @@
+# OSS extraction plan: the portable core, then rhgaudi3r2
+
+**Status:** proposal
+**Owner:** StarGate
+**Date:** 9 December 2026
+**Motivated by:** two requests that share a path — deploy the StarGate
+ecosystem into `rhgaudi3r2` (Folsom Labs, Gaudi 3 GPU + CPU), and figure out
+what an OSS version of StarGate looks like. The recommendation is
+**OSS first**, because the OSS artifact *is* the rhgaudi install path.
+
+---
+
+## 1. Why OSS-first, not rhgaudi-first
+
+Installing today's StarGate into rhgaudi would work — the OpenShift collector
+is generic and every RHDP-internal collector degrades to
+`collection-unavailable` rather than crashing — but it would prove nothing
+about portability and cost more than it looks:
+
+- it drags nine dead integrations into a fresh environment,
+- it creates a **third config-management story** (after the Helm drift and
+  the hand-applied `oc set env` patches the config-log is full of), and
+- it tests none of the install path an external user would experience.
+
+The discipline gap that OSS fixes is already documented:
+`docs/helm-reconciliation.md` says the Helm release is *not* the source of
+truth, because production config drifted into patches. An OSS release makes
+the chart the only install path — the gap closes itself the moment someone
+has to install from nothing. rhgaudi then becomes the first consumer of the
+packaged artifact, which is the honest test.
+
+## 2. Measured coupling (directory-level, 9 Dec 2026)
+
+The collectors — the part that talks to the outside world — are **2:1
+portable**:
+
+| | LOC | |
+|---|---|---|
+| OpenShift scanning, cleanup, scheduler | 3,500 | generic |
+| AAP, Babylon, Tekton, Sandbox API, Poolboy, Demolition, Labagator, Zerotouch, Showroom | 1,630 | RHDP-internal, one directory each |
+
+The large packages are mixed and **not yet line-audited** — this is a
+directory-level count, not a call graph:
+
+| package | LOC | assessment |
+|---|---|---|
+| `api/` | 18,346 | mixed — routers generic, wiring internal |
+| `engine/` | 17,508 | mixed — rubric/taxonomy core generic, ingestion paths internal |
+| `cli/` | 5,069 | mixed — scheduler/worker generic |
+| `db/` | 4,546 | mostly generic; `lab_identity` (sandbox-* conventions) is the seam |
+| `events/` | 956 | generic |
+
+What is already portable in principle: the rubric evaluation engine
+(YAML-driven), the failure-class taxonomy registry, the event bus and
+consumers, the investigation pipeline, the LLM wiring (LiteLLM is
+provider-agnostic by design), the SQLite path (the test suite runs on it),
+and the whole metrics surface.
+
+What is genuinely RHDP: the nine internal collectors, the identity
+conventions in `db/lab_identity`, the internal service wiring
+(AgnosticV, Launchpad, Jira, Confluence, Demolition, Labagator URLs and
+tokens in the env inventory), and — decisively — this repository's history
+and documentation, which are operational records of internal infrastructure.
+
+## 3. Milestones
+
+**M0 — decisions.** Section 5. Nothing downstream is stable until D1–D3.
+
+**M1 — the collector plugin boundary.** The nine internal collectors move
+behind a disabled-by-default boundary (an `stargate-internal` module or an
+overlay image). Each is verified to degrade to *off*, not error, when its
+config is absent — the AAP collector already demonstrates the pattern
+(`collection-unavailable` is a monitoring state, not a crash). Straggler
+internal references in `api/`/`engine/` get found here; the count above says
+there will be some.
+
+**M2 — the chart becomes the install path.** The chart installs a working
+stack from zero: postgres, api, scanner, frontend, migrations, a secrets
+template, sane resource defaults. The proof is migrating *this repo's own
+production* to the chart — closing the `helm-reconciliation.md` gap for
+real, on infra01, before any external user sees it.
+
+**M3 — quickstart.** One kubeconfig, one LLM endpoint, SQLite or Postgres:
+`helm install` on any OpenShift/k8s (or a compose file for laptop use), and
+a first scan of a single cluster. Smoke-tested in CI so the install path
+cannot silently rot — the same discipline `test_docs_consistency` gives the
+docs.
+
+**M4 — the repo split.** The extracted core moves to a **new public repo**;
+this repository remains the RHDP deployment of it. The sync model (D4)
+determines whether the RHDP side consumes the OSS chart and image directly
+with internal collectors as an overlay, or vendors the core. The new repo
+starts with clean history; nothing operational travels with it.
+
+**M5 — rhgaudi3r2, first external consumer.** Installed from the chart, from
+the OSS artifact, with its own kubeconfig (self-scanning to start). It
+exercises the `model-endpoint-ready` rubric — already generic — against the
+Gaudi inference workloads, and closes the racmaas integration gap already
+on the books (no API key in the pod, noted 8 Dec). GPU/CPU capacity
+reporting becomes the first genuinely new collector work, driven by a real
+second environment instead of speculation.
+
+## 4. What stays RHDP-only
+
+The nine internal collectors; the config-log and every operational record in
+`docs/`; the fleet-specific identity work (the namespace→lab_code bridge is
+an RHDP convention question); GeoLux integration (its own product, its own
+OSS decision); the Jira/Confluence/Slack wiring to internal instances
+(generic in shape, internal in configuration).
+
+## 5. Decisions needed
+
+| # | decision | recommendation |
+|---|---|---|
+| D1 | new public repo vs opening this one | **new repo** — this history is operational records of internal infra; a scrub is worse than a clean start |
+| D2 | license | Apache-2.0 |
+| D3 | what rhgaudi3r2 scans | itself first (self-scan proves the loop); Gaudi model endpoints second |
+| D4 | sync model | OSS repo is upstream core; rhpds/stargate consumes it and adds the internal overlay |
+| D5 | frontend in scope | yes — the dashboard is half the product's demonstrability |
+| D6 | public name | needs a check; "stargate" will collide (GitHub/PyPI) |
+
+## 6. Risks and honest limits
+
+- The coupling numbers are **directory-level, not call-graph-level**. M1
+  will find internal references inside `api/` and `engine/`; the count says
+  some, not how many.
+- M2 is the real lift. The Helm reconciliation gap is documented, dated, and
+  still open; making the chart authoritative on infra01 is production work
+  on a live system, scheduled like any release.
+- A split repo is a permanent maintenance cost — two histories, sync
+  discipline, and a boundary that will be tested by every "just one quick
+  internal reference" PR.
+- No estimate is attached to any milestone on purpose: M1 and M2 are
+  measurable after a spike, not before.
+
+## 7. What this is not
+
+Not a rewrite. The core moves as-is; behavior changes are not part of
+extraction. Anything that wants to behave differently gets its own PR in the
+OSS repo, where it starts with a CI that installs from nothing.
