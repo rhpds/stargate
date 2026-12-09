@@ -154,6 +154,14 @@ order by e.run_id, e.stage_id, e.timestamp, e.id
 
 
 def _sql_literal(value: str) -> str:
+    """Quote a value for a single-quoted SQL literal.
+
+    Doubling the quote is sufficient while ``standard_conforming_strings`` is
+    on, which has been the server default since 9.1 and is the only setting
+    this statement runs under. If it were ever turned off, a backslash in a
+    run id would begin an escape sequence, so the assumption is written down
+    rather than implied.
+    """
     return value.replace("'", "''")
 
 
@@ -275,6 +283,7 @@ def print_export_cmd(sample: int, hours: int, only_failures: bool = False) -> No
         "-c \"set statement_timeout='60s'\" -c \"explain <the evidence query>\""
     )
     print()
+    print("# The ('<run_id>', '<stage_id>') above are placeholders: substitute the sampled pairs.")
     print("# Named pairs are exported by the script itself; `--csv DIR` replays an export")
     print("# with no database access. Never scan evidence by timestamp; it has no such index.")
 
@@ -359,6 +368,7 @@ def analyse(evals_path: Path, evidence_path: Path, census: Optional[Dict[str, An
     # stage -> criterion -> counters
     per_criterion: Dict[Tuple[str, str], Dict[str, int]] = defaultdict(
         lambda: {
+            "required": 0,
             "evaluations": 0,
             "present": 0,
             "absent": 0,
@@ -454,7 +464,10 @@ def analyse(evals_path: Path, evidence_path: Path, census: Optional[Dict[str, An
             absent_derived = absent and normalized_false
 
             counters = per_criterion[(stage_id, name)]
-            counters["required"] = 1 if required else 0
+            # "required" is sticky: a criterion required by any rubric version
+            # stays required in the table rather than taking the last row's
+            # word for it.
+            counters["required"] = max(counters["required"], 1 if required else 0)
             counters["evaluations"] += 1
             counters["present" if not absent else "absent"] += 1
             if normalized_false:
@@ -697,8 +710,9 @@ def render_markdown(report: Dict[str, Any]) -> str:
     add(f"- Failed only on observed criteria: {report['present_only_failures']}")
     add(
         "- Share of analysed failures that are manufactured: **{:.1f}%** "
-        "(95% normal-approximation interval {:.1f}%–{:.1f}%)".format(
-            100.0 * report["share"], 100.0 * report["share_lo"], 100.0 * report["share_hi"]
+        "(95% normal-approximation interval {:.1f}%–{:.1f}% on n={})".format(
+            100.0 * report["share"], 100.0 * report["share_lo"], 100.0 * report["share_hi"],
+            report["failures_analysed"],
         )
     )
     if report["per_day_fail"] is not None:

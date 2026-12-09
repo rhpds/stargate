@@ -127,7 +127,11 @@ with the sign flipped, and it means "make missing keys true" is not a fix.
 - It is **one 24 h window** on the current fleet. A provisioning wave or upgrade
   can dominate it; this is not a stable rate.
 - The specified uniform sample has only 11 failures (interval 1%–54%). The tight
-  interval comes from the failure-enriched supplement.
+  interval comes from the failure-enriched supplement. That interval is the
+  normal approximation on **n = 399 evaluated failures**, not on the 400 rows
+  sampled — the denominator is the failures analysed, and one sample had no
+  usable rubric. Because the failures cluster (next bullet), the reported
+  interval is a **floor** on the uncertainty, not a planning-grade range.
 - Merge order is approximated: the CLI stamps one timestamp per batch and ties
   are broken by row id, which reproduces insertion order, not necessarily the
   collector's ordering.
@@ -146,6 +150,10 @@ with the sign flipped, and it means "make missing keys true" is not a fix.
 
 Sampling, census, evidence export and the plan gate are implemented in
 `scripts/measure_absent_evidence.py`; `--export-cmd` prints the exact statements.
+The parts that do not need a database — the truthiness mirror, the interval, the
+SQL quoting, and the read-only property of every generated statement — are
+covered by `tests/test_measure_absent_evidence.py`; the analysis loop itself
+needs production data and is not faked.
 The census and evidence shape:
 
 ```sql
