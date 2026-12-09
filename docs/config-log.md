@@ -1274,3 +1274,40 @@ Top failure classes — last 1 days
 The 24-hour ranking is led by the real failure classes with the teardown
 artefact pushed to third — the corrected ordering from the 8 Dec measurement,
 now produced by the deployed image rather than by a laptop.
+
+## 2026-12-09 ~01:00–01:30 — a second out-of-band release: four PRs, three verified live
+
+Operator-approved. All four PRs merged one after another, each already green
+independently; main CI on the final head (`5686767`) confirmed green before
+anything was built.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~01:05 | `main` | `#226` → `6061758` (8 Dec release record), `#227` → `feb73c5` (credential cluster name), `#228` → `489462f` (AAP patterns), `#229` → `5686767` (runner-event signal) | #226 documents the previous release; #227 stops credential probes appearing as pseudo-clusters; #228+#229 shrink `unclassified`, driven by the audit of the unknown classifications. | `git revert 5686767 489462f feb73c5 6061758` |
+| 01:11 | build `stargate-api-366` | api `sha256:05778865…` → `sha256:5ab3c09f…`, built `--from-dir` from a clean worktree of `5686767` | **API-only.** All three code changes run in the API pod: the AAP collection and `functional_alignment` ingestion, the credential-health loop, and the classifier reading `failure-classes/aap.yaml`. The scheduler imports none of the touched modules, and the babylon-worker's use of `collect_aap_jobs` is metrics-only (`save_aap_metrics` — counts, unaffected by the signal fix), so per the 7 Dec no-op-image doctrine the scanner image was deliberately left at `sha256:14fea1f0…` and babylon-worker at `sha256:945cc2f3…`. | rebuild from `5686767`; previous digest api `sha256:057788657009ad559a7a0ab56ef86bd42282e828d262538598874cb97915b055` |
+| 01:13 | `deploy/stargate-api` | image → `sha256:5ab3c09f…`, generation 579, 2/2 ready, 0 restarts | API first, as always. | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:057788657009ad559a7a0ab56ef86bd42282e828d262538598874cb97915b055` |
+
+Verified live, per fix:
+
+- **#227** — a forced `run_credential_check` (14 credentials) wrote
+  `cluster_name` as `ocpv01`…`ocpv09`, zero `kubeconfig:` prefixes, and
+  ocpv01/ocpv02 **pass** on the 365-day tokens minted during onboarding.
+  ocpv04 still fails `credential_no_expiry` — pre-existing, untouched.
+- **#229** — the first post-rollout AAP ingestion touched 189
+  previously-no-signal events and recovered a real failing task for 144 of
+  them (`Install helm command`, `Enable and Start showroom service`,
+  `Wait till VM is running`…) and a real error for 166. A manual collection
+  in the pod shows **3 no-signal events per 24 h, down from ~96/day**.
+- **#228** — brand-new failed events classify: `argocd_convergence_timeout`,
+  `ansible_playbook_bug` (408 events in the re-ingested 24 h window — the
+  `Finalization of task args` shapes with signal now flowing), and the new
+  forward unclassified rate is **23%** on the first 13 new events, against
+  ~60% before.
+
+Two honest limits, both already noted in the PRs: healed events keep their
+stored `unclassified` class because the `functional_alignment` update path
+refreshes `normalized_error`/`raw_evidence` but never re-classifies — a
+backfill is a separate decision; and 13 new events is a small morning sample,
+so the 23% is direction, not a rate. `/health` remains `degraded` on
+`tier3: stale` for ocpv04 alone — the pre-existing sweep arithmetic, older
+than any of this.
