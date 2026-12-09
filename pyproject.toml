@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "stargate"
 version = "0.1.0"
 description = "Centralized validation layer for RHDP — evidence collection, rubric evaluation, failure classification, and event processing"
+license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = [
     "pydantic>=2.5",
