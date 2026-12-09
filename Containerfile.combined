@@ -28,7 +28,6 @@ COPY collectors/ collectors/
 COPY engine/ engine/
 COPY events/ events/
 COPY constraints/ constraints/
-COPY normalizers/ normalizers/
 COPY db/ db/
 COPY rubrics/ rubrics/
 COPY remediations/ remediations/
@@ -37,9 +36,6 @@ COPY prompts/ prompts/
 COPY policies/ policies/
 COPY alembic/ alembic/
 COPY alembic.ini .
-
-# Bundle synthetic client emulator (makes emulator.* importable via PYTHONPATH)
-COPY stargate-synthetic-client-emulator/emulator/ emulator/
 
 COPY --from=frontend-build /build/dist frontend/dist/
 
