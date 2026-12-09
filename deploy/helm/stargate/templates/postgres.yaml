@@ -25,9 +25,14 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
+          # Live runs IfNotPresent (not Always like the app deployments) —
+          # matching it keeps reconciliation a no-op for the pod template.
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5432
           env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
             - name: POSTGRES_USER
               value: {{ .Values.postgres.user }}
             - name: POSTGRES_PASSWORD

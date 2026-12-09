@@ -50,7 +50,7 @@ scanner:
   # criterion green. It has no kubeconfig in parsec-dev/ocpv-kubeconfigs, so the
   # scanner credential is a dedicated read-only ServiceAccount minted on the
   # cluster itself (see docs/config-log.md).
-  clusters: ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09
+  clusters: ocpv01,ocpv02,ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09
   tier1: 300
   tier2: 900
   # Must match values.yaml: tier 3 is on its own thread here too, and 600 would
@@ -75,14 +75,14 @@ frontend:
   replicas: 1
 
 postgres:
-  storage: 40Gi
+  storage: 80Gi
 
 scanHistory:
   storage: 10Gi
 
 routes:
-  frontend: ""  # Set at deploy time: --set routes.frontend=<hostname>
-  api: ""       # Set at deploy time: --set routes.api=<hostname>
+  frontend: stargate.apps.ocpv-infra01.dal12.infra.demo.redhat.com
+  api: stargate-api.apps.ocpv-infra01.dal12.infra.demo.redhat.com
 
 oauth:
   enabled: true

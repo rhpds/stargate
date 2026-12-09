@@ -100,6 +100,10 @@ postgres:
   database: stargate
 
 secrets:
+  # Fresh installs render stargate-secrets from provided values; existing
+  # deployments (infra01) set create: false so the chart can never render
+  # over a hand-managed secret.
+  create: true
   mountPath: /opt/app-root/src/secrets
   litellmApiKey: ""
   adminApiKey: ""
