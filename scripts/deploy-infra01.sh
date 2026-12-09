@@ -11,8 +11,11 @@
 #
 # Environment:
 #   STARGATE_SECRETS_DIR   where the kubeconfig files live (default ./secrets)
-#   STARGATE_VALUES_FILE   values file whose scanner.clusters is authoritative
-#                          (default deploy/helm/stargate/values-infra01.yaml)
+#   STARGATE_VALUES_FILE   the values file this script deploys. Its
+#                          scanner.clusters is authoritative (default
+#                          deploy/helm/stargate/values-infra01.yaml), and its
+#                          oauth block decides whether the chart or the caller
+#                          owns the cookie secret.
 
 set -euo pipefail
 
@@ -68,6 +71,25 @@ if [ -z "$FLEET" ]; then
   echo "ERROR: no scanner.clusters value in $VALUES_FILE"
   exit 1
 fi
+
+# Which cookie-secret mode did the values file pick? templates/oauth.yaml fails
+# when oauth.cookieSecret and oauth.cookieSecretExisting are both set, so
+# `--set oauth.cookieSecret` is only valid when the file did not claim an
+# existing Secret. values-infra01.yaml sets cookieSecretExisting: true, and the
+# unconditional --set meant this script could not deploy with its own default
+# values file at all. Read scoped to the oauth block for the same reason
+# scanner.clusters is scoped: a bare `cookieSecretExisting:` grep matches any
+# section, and the name means nothing outside oauth:.
+OAUTH_COOKIE_EXISTING="$(awk '
+  /^oauth:[[:space:]]*$/ { in_oauth = 1; next }
+  in_oauth && /^[^[:space:]]/ { exit }
+  in_oauth && /^[[:space:]]+cookieSecretExisting:/ {
+    sub(/^[[:space:]]+cookieSecretExisting:[[:space:]]*/, "")
+    print
+    exit
+  }
+' "$VALUES_FILE" \
+  | sed 's/#.*//' | tr -d "\"'" | tr -d '[:space:]')"
 
 LIVE_SECRET_EXISTS=false
 LIVE_KEYS=""
@@ -245,7 +267,6 @@ fi
 echo "4. Creating app secrets..."
 PG_PASS=$(openssl rand -hex 16)
 ADMIN_KEY=$(openssl rand -hex 24)
-COOKIE_SECRET=$(openssl rand -hex 16)
 
 if oc get secret stargate-secrets -n "$NAMESPACE" &>/dev/null; then
   echo "   Secret exists — keeping existing values"
@@ -282,10 +303,23 @@ fi
 
 # Deploy
 echo "7. Deploying with Helm..."
+# The cookie secret is generated only when the chart is the one rendering it.
+# When the values file names an existing Secret, generating one here would be a
+# throwaway value at best and a chart `fail` at worst: templates/oauth.yaml
+# refuses cookieSecret and cookieSecretExisting together.
+HELM_ARGS=""
+if [ "$OAUTH_COOKIE_EXISTING" = true ]; then
+  echo "   OAuth cookie secret: $VALUES_FILE sets oauth.cookieSecretExisting: true, so reusing the existing Secret and not passing --set oauth.cookieSecret"
+else
+  COOKIE_SECRET=$(openssl rand -hex 16)
+  echo "   OAuth cookie secret: $VALUES_FILE does not set oauth.cookieSecretExisting: true, so generating one and passing --set oauth.cookieSecret"
+  HELM_ARGS="--set oauth.cookieSecret=${COOKIE_SECRET}"
+fi
+
 HELM_CMD="helm upgrade --install stargate ${PROJECT_DIR}/deploy/helm/stargate \
   -n ${NAMESPACE} \
-  -f ${PROJECT_DIR}/deploy/helm/stargate/values-infra01.yaml \
-  --set oauth.cookieSecret=${COOKIE_SECRET} \
+  -f ${VALUES_FILE} \
+  ${HELM_ARGS} \
   --wait --timeout 300s"
 
 if [ "$DRY_RUN" = true ]; then
