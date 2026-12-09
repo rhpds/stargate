@@ -21,9 +21,13 @@ logger = logging.getLogger("stargate.sandbox_api")
 _cache: Dict[str, Any] = {"data": None, "ts": 0}
 _CACHE_TTL = 300
 
+#: Unset means off, not broken. This used to default to the RHDP in-cluster
+#: service URL, which made every foreign install retry an internal address
+#: each cycle — failing gracefully but noisily instead of being off. The
+#: RHDP deployment sets the URL explicitly (config-log, 9 Dec 2026).
 SANDBOX_API_METRICS_URL = os.environ.get(
     "STARGATE_SANDBOX_API_METRICS_URL",
-    "http://sandbox-api.babylon-sandbox-api.svc:8080/metrics",
+    "",
 )
 
 
@@ -63,6 +67,12 @@ def collect_sandbox_api_health() -> Dict[str, Any]:
         "db_connections_active": 0,
         "db_connections_idle": 0,
     }
+
+    if not SANDBOX_API_METRICS_URL:
+        # Degrade-to-off, matching labagator/demolition: an install without
+        # the sandbox-api must not fetch, warn, or retry anything.
+        result["status"] = "disabled"
+        return result
 
     try:
         ctx = ssl.create_default_context()
