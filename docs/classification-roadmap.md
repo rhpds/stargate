@@ -111,10 +111,25 @@ tier-3 batch is taken from a namespace snapshot
 (`query_lifecycle_outcomes`, provision/reclamation episodes) is available to
 *investigations*, not to the evaluator.
 
-**Not in scope for a code cleanup:** whether a teardown-marked lab should be
-`lifecycle` (neither pass nor fail), `indeterminate`, or a `pass` with a
-lifecycle tag. That is a semantics decision (D1 below), and it changes the
-meaning of every historical row unless backfilled consistently.
+**Decided (D1, 2026-12-09): a teardown-marked lab evaluates `pass` with a
+lifecycle tag.** Not a new `outcome` value and not `indeterminate`. `outcome`
+gains no fourth state — every consumer, the frontend and every historical query
+keep working — and the lab stops being counted as failing, which is the whole
+point: a reclaimed lab is not a broken lab. The tag is what keeps the pass
+honest, and it is load-bearing rather than decorative: any claim of the form
+"readiness improved" must exclude `lifecycle_state IS NOT NULL`, or it will
+count 24,480 reclaims in 90 days as recoveries.
+
+Mechanically the tag is a new nullable, indexed `evaluations.lifecycle_state`
+(`reclaimed`, `provision_settled_failed`, `unknown`), not a value in
+`sub_class` — `sub_class` is a facet of `failure_class`, and a row with
+`outcome='pass'` and `failure_class IS NULL` carrying a sub-class would make the
+next reader guess which axis they were looking at. One Alembic migration.
+
+The lifecycle evidence itself is not a separate store: `query_lifecycle_outcomes`
+reads `evaluations` rows whose `run_id` starts with `gap-`, keyed by
+`lab_code`. C1 therefore consults the same table it writes, and the ordering
+matters — the episode has to be found before the row that records the outcome.
 
 **Ordering is a signature, not proof.** A lab can also stop passing because the
 demo ended normally. The 18-minute median gap between last pass and first
@@ -339,7 +354,7 @@ needs the executor kubeconfig.
 
 | Order | Item | Why first | Effort | Risk |
 |---|---|---|---|---|
-| C1 | Lifecycle (E1) | 35% of failing labs are not failures; fixes the ranking every dashboard inherits | 2–3 days + backfill | Semantics decision; historical rows change meaning |
+| C1 | Lifecycle (E1) | 35% of failing labs are not failures; fixes the ranking every dashboard inherits | 2–3 days + backfill | D1 decided; residual risk is the pass rate rising and being read as a recovery |
 | C2 | Showroom semantics + probe confidence (E2, E3) | The #1 class is wrong 100% of the time; the fix is a rubric reorder and a retry | 1–2 days | Class rename ripples into remediation catalog and dashboards |
 | C3 | Indeterminate reasons + nested collector (E6) | Largest invisible population; the reason is already in the row | 1–2 days | Low |
 | C4 | AAP ingestion depth (E4) | Half of provisioning root cause is unclassifiable as stored | 2–4 days, needs AAP payload access | Medium — touches a source we do not own |
@@ -369,11 +384,11 @@ right. No phase is allowed to make a number improve by changing a threshold.
 
 ### C1 — Teardown is lifecycle, not failure
 
-**Decision required (D1) before code.** Proposed semantics: a lab whose
-namespace no longer exists *and* whose reclamation/provision-complete episode
-says the lifecycle ended is `lifecycle` — neither pass nor fail, excluded from
-fail-lab counts, visible as its own outcome. A lab that never existed and has no
-lifecycle record stays `indeterminate` (not fail).
+**Decided (D1).** A lab whose namespace no longer exists *and* whose
+reclamation/provision-complete episode says the lifecycle ended evaluates
+**`pass` with `lifecycle_state` set** — not a fourth outcome, not
+`indeterminate`. A lab that never existed and has no lifecycle record stays
+`indeterminate` (not fail).
 
 Steps:
 
@@ -382,12 +397,13 @@ Steps:
    than trusting the snapshot. (`cli/worker.py::_tier3_namespaces`,
    `_collect_namespace`.)
 2. **Classification.** In the evaluator, when the only observed fact is
-   `namespace_exists == false`, consult the lifecycle store (provision/reclaim
-   episodes, keyed by namespace or guid). Ended → `lifecycle_complete` /
-   `lifecycle_reclaimed`; unknown → indeterminate with reason
-   `namespace_absent_no_lifecycle_record`.
+   `namespace_exists == false`, look for a `gap-` episode in `evaluations`
+   for that `lab_code`. Ended → `outcome='pass'` with
+   `lifecycle_state='reclaimed'` (or `'provision_settled_failed'` when the
+   episode says provisioning failed rather than completed); no episode →
+   `indeterminate` with reason `namespace_absent_no_lifecycle_record`.
 3. **Guard against stage multiplicity.** One missing namespace must produce one
-   lifecycle record, not three failures. `storage-clone-ready` and
+   tagged record, not three failures. `storage-clone-ready` and
    `deployment-ready` must not re-answer a question already settled at
    `namespace-ready`.
 4. **Backfill**, with an undo table, same pattern as
@@ -397,13 +413,17 @@ Steps:
    record — never the ordering signature alone.
 
 **Gate.** A fixture where a namespace disappears after a pass and a
-reclamation episode exists must evaluate `lifecycle`, not `fail`; the same
-fixture without the episode must evaluate `indeterminate`. A reclaimed lab must
-produce exactly one record across all stages.
+reclamation episode exists must persist `outcome='pass'` with
+`lifecycle_state='reclaimed'`, not `fail`; the same fixture without the episode
+must persist `indeterminate`. A reclaimed lab must produce exactly one tagged
+record across all stages.
 
 **Metric.** Failing labs/week drops by ~1,251 minus any true post-pass
-failures; `namespace_missing` stop being a fail class at all (it becomes a
-lifecycle observation). Target: 0 fail rows attributable to a reclaimed lab.
+failures; `namespace_missing` stops being a fail class at all (it becomes a
+lifecycle observation). Target: 0 fail rows attributable to a reclaimed lab,
+and 100% of reclaimed rows carrying the tag. Deliberately not a target: the
+raw pass rate, which this raises by up to ~1,251 labs/week — that is why the tag
+exists.
 
 **Rollback.** Undo table + a feature flag (`STARGATE_LIFECYCLE_CLASSIFICATION`),
 so the write path can revert without a deploy.
@@ -574,11 +594,14 @@ scope at all this quarter. "No" is a valid answer and it still requires items
 
 ---
 
-## 5. Decisions needed
+## 5. Decisions
+
+D1 is decided (2026-12-09). The rest are open; each row names the default this
+document assumes until someone says otherwise.
 
 | # | Decision | Why it blocks | Proposed default |
 |---|---|---|---|
-| D1 | Teardown semantics: `lifecycle` outcome vs `indeterminate` vs lifecycle-tagged `pass` | Changes what a historical row means and what every dashboard counts | New `lifecycle` outcome, excluded from fail-lab counts |
+| D1 | Teardown semantics: `lifecycle` outcome vs `indeterminate` vs lifecycle-tagged `pass` | Changes what a historical row means and what every dashboard counts | **Decided 2026-12-09: lifecycle-tagged `pass`** — `outcome='pass'` + `evaluations.lifecycle_state`, so no consumer learns a new outcome and every "readiness improved" claim filters the tag |
 | D2 | Rename `showroom_not_reachable` → split `showroom_not_reachable` (transport) / `showroom_not_ready` (HTTP) | Affects remediation catalog, known issues, dashboards, agents | Split, keep the old name for transport only |
 | D3 | Is model-endpoint health a lab failure domain? | Decides whether C5 excludes it or gives it its own key space | Separate domain, excluded from lab ranking |
 | D4 | Backfill E1 history, or classify only forward? | Backfill changes published numbers; forward-only leaves two definitions in one table | Backfill with undo table, only where a lifecycle episode exists |
