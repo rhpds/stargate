@@ -1365,3 +1365,61 @@ about. The `When (UTC)` values in that section should read `~14:35` and
 | When (UTC) | Where | Change | Why | Revert |
 |---|---|---|---|---|
 | ~16:20 | `deploy/stargate-api`, container `api`, env `STARGATE_SANDBOX_API_METRICS_URL` | unset → `http://sandbox-api.babylon-sandbox-api.svc:8080/metrics` | The collector has been running on this value only because it was **hardcoded as the code default** — the env var was never set on any deployment. The M1 gate fix (#236) removes the hardcoded default so foreign installs degrade to off instead of retrying an internal URL; pinning the RHDP value explicitly first means production behavior is identical before and after the code change. Verified: env present on the new pods, rollout clean, `/health` unaffected. | `oc set env deploy/stargate-api -n stargate --containers=api STARGATE_SANDBOX_API_METRICS_URL-` |
+
+## 2026-12-09 ~21:20 — the Apache-2.0 / GHCR / placement-identity release
+
+Out of band, on a Wednesday, at your explicit approval. `main` is `524557e`,
+which carries `#244` (pull secrets as a value, RHDP defaults out of the chart),
+`#245` (GHCR publishing in CI), `#246` (Apache-2.0), `#247` (C1 lifecycle
+classification), `#248` (placement identity, the C1 evidence path) and `#249`
+(warm-up in the top-failures measurement, plus its HTML copy).
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 21:12 → 21:19 | build `stargate-api-368` | api `sha256:37ce1ea1…` → `sha256:416f8fc0…` | Built at `524557e` with `oc start-build --from-dir=.` from a clean checkout, so the tree sent is the merge commit CI tested. | rebuild from `524557e`; previous digest `37ce1ea1…` (build 367) |
+| 21:16 → 21:19 | build `stargate-scanner-58` | scanner `sha256:14fea1f0…` → `sha256:653123da…` | Same tree, same command. Carries `#248`'s Babylon placement collector, which runs in the scanner image. | rebuild from `524557e`; previous digest `14fea1f0…` (scanner 57) |
+| ~21:20 | `deploy/stargate-api` | api `37ce1ea1…` → `416f8fc0…`, rolled first | API before scanner, as every release here does: the new API digests whatever namespace the caller sends, so collisions stop before the collector change lands. Rollout clean, 2/2 ready, 0 restarts, `/health` `200 ok`. | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:37ce1ea1ff762e0cf136c6038dc9e91cbd511c7e3b0b77d99aeea4bd8cca11b8` |
+| ~21:22 | `deploy/stargate-scheduler`, `deploy/stargate-babylon-worker` | scanner `14fea1f0…` / `945cc2f3…` → `653123da…` | Both run the scanner image. Scheduler is scanning all eight clusters after the roll; the Babylon worker is collecting. | `oc set image deploy/stargate-scheduler -n stargate scheduler=…@sha256:14fea1f0d2a2d31cb79a344cb19847310fc9fb6beafb1baa4b5701a82869e4c1`; `oc set image deploy/stargate-babylon-worker -n stargate babylon-worker=…@sha256:945cc2f3bab73d1d563c4e52739d4f72d1f66a89e8ea9070613a495c72c1f895` |
+| ~21:23 | `deploy/stargate-worker`, `deploy/stargate-beat` | api `7d3e51fc…` → `416f8fc0…` | Both are at **0 replicas**, so nothing runs differently today. They had been left on the pre-`#181` image since the November release; pointing them at build 368 means a future scale-up no longer starts stale code. | same `oc set image`, back to `7d3e51fc…` |
+| ~21:14 | `alembic` | `s0b1c2d3e4f5` → `t1c2d3e4f5a6` → `u2d3e4f5a6b7` | Two migrations were pending, not one: `#247`'s `evaluations.lifecycle_state` and `#248`'s `lab_placements`. Ran from `524557e` over a port-forward, **before** any pod ran the new code, so a failure could not be hidden by `init_db()`'s `create_all` fallback. | no down migration was run; both are additive (`DROP COLUMN` / `DROP TABLE` are the downgrades) |
+| ~21:25 | `scripts/grant-readonly-db.sh` | re-applied | `readonly_role.sql` now lists `lab_placements`; re-running grants it. Verified: `stargate_ro` has `SELECT` on `lab_placements` and `evaluations`, 44 table grants, no access to the credential tables. | see `docs/read-only-db-access.md` |
+
+### The migration was blocked, and the blocker is a standing defect
+
+The first `alembic upgrade head` aborted with `LockNotAvailable` after 5 s. The
+cause was not the migration: two sessions had been **idle in transaction for 391
+and 314 seconds** holding `AccessShareLock` on `evaluations`, from both API pods
+(`10.128.5.59`, `10.130.2.112`). `ADD COLUMN` needs `ACCESS EXCLUSIVE`, so those
+two readers blocked it indefinitely.
+
+`idle_in_transaction_session_timeout` is **`0`** (disabled) on this database.
+With `statement_timeout=30s` and no idle-transaction timeout, any API request
+that opens a transaction and then stalls pins a lock on `evaluations` until the
+connection cycles — which also blocks autovacuum, not just DDL. The two sessions
+were terminated (`pg_terminate_backend`, read-only transactions, nothing lost)
+and the migration then applied on the first attempt with `lock_timeout=3000`.
+
+Recommendation, not done today: set `idle_in_transaction_session_timeout` to
+something bounded (5–10 min) so a stalled reader cannot pin a lock for six
+minutes again. That is a server-level setting, so it belongs in its own change
+with its own log entry, and it should be checked against the longest legitimate
+transaction the API opens before being set.
+
+### What this release does not do yet
+
+- **`lab_placements` is empty at the time of writing.** The table exists and the
+  code path is live, but the Babylon worker records placements near the end of a
+  collection cycle, and a cycle spends ~200 `oc get resourceclaim` calls mapping
+  GUIDS to catalog items — several minutes, unchanged from the old image. C1 is
+  therefore still inert: it needs placements before it can reclassify a reclaim.
+- **No `helm upgrade` was run.** The release is `oc set image` plus
+  `values-infra01.yaml` pinned to the same digests. A straight `helm upgrade`
+  would drop `STARGATE_DRY_RUN` (live `true`, code default `false`) and turn
+  remediation from a dry run into an executing one — see
+  `docs/helm-reconciliation.md`. The release is still revision 7, status
+  `failed`, and still needs reconciling on a Friday.
+- **`scripts/deploy-infra01.sh` cannot run against these values.** It always
+  passes `--set oauth.cookieSecret=…`, and `values-infra01.yaml` sets
+  `oauth.cookieSecretExisting: true`; the chart's `oauth.yaml` fails on both
+  being set. `helm template` with the values file and no `--set` renders; the
+  script needs its OAuth branch fixed before it is the deploy path again.
