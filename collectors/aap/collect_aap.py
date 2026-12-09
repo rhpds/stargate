@@ -424,24 +424,48 @@ def _fetch_jobs(controller: Dict, query: str) -> List[Dict]:
 
 
 def _fetch_job_events(controller: Dict, job_id: int) -> List[Dict]:
-    """Fetch failed task events for a specific job."""
+    """Fetch failed task events for a specific job.
+
+    The ``failed=true`` filter matches the playbook recap event too, and
+    ``order_by=-counter`` puts that recap first — so taking the first
+    result handed back the stats event, which has no task and no message,
+    and the job ingested as the no-signal pair ``Unknown error`` /
+    ``Unknown task`` (measured at 674 events in the week to 8 Dec 2026;
+    the largest single shape inside ``unclassified``). The recap keeps its
+    place as the identity of the source event — swapping the id to the
+    runner event's would re-ingest every recently-failed job as a
+    duplicate — while the task, play, role and message now come from the
+    first ``runner_*`` failure event on the same page.
+    """
     ctx = _make_ssl_ctx()
-    url = f"{controller['url']}/api/v2/jobs/{job_id}/job_events/?failed=true&page_size=1&order_by=-counter"
+    url = f"{controller['url']}/api/v2/jobs/{job_id}/job_events/?failed=true&page_size=10&order_by=-counter"
     try:
         req = urllib.request.Request(url, headers={"Authorization": _authorization_header(controller)})
         with closing(urllib.request.urlopen(req, timeout=10, context=ctx)) as resp:
             data = json.loads(resp.read())
-        events = []
-        for event in data.get("results", []):
-            details = event.get("event_data") or {}
-            events.append({
-                "id": event.get("id"),
-                "task": event.get("task") or details.get("task"),
-                "play": event.get("play") or details.get("play"),
-                "role": event.get("role") or details.get("role"),
-                "event_data": {"res": {"msg": str((details.get("res") or {}).get("msg") or "")[:65536]}},
-            })
-        return events
+        events = data.get("results", [])
+        if not events:
+            return []
+        identity = events[0]
+        # The recap is the only non-runner event that carries failed=true;
+        # every other match is a task-level failure (runner_on_failed,
+        # runner_on_unreachable, runner_item_on_failed, ...).
+        signal = next(
+            (e for e in events if str(e.get("event") or "").startswith("runner")),
+            identity,
+        )
+        details = signal.get("event_data") or {}
+        res = details.get("res") or {}
+        # res.msg is the usual signal; shell/command tasks put it in stderr,
+        # some modules raise an exception instead.
+        msg = str(res.get("msg") or res.get("stderr") or res.get("exception") or "")[:65536]
+        return [{
+            "id": identity.get("id"),
+            "task": signal.get("task") or details.get("task"),
+            "play": signal.get("play") or details.get("play"),
+            "role": signal.get("role") or details.get("role"),
+            "event_data": {"res": {"msg": msg}},
+        }]
     except Exception as e:
         logger.warning("Job events fetch failed: %s", e)
         return []
