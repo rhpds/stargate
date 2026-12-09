@@ -6,7 +6,8 @@ plan for work that has not started.
 the preceding 7 days (2–9 Dec) unless a line says 30 days.
 **Companion documents:** [Top failures, 8 Dec](top-failures-2026-12-08.md)
 answers *what breaks*. This document answers *why the label we attach to it is
-sometimes wrong*. [Taxonomy registry gap](taxonomy-registry-gap.md) covers the
+sometimes wrong* — and, for E7, *what that label authorizes*. [Taxonomy registry
+gap](taxonomy-registry-gap.md) covers the
 structural half (classes that exist but are not published); this one covers the
 behavioural half (classes that are published but describe the wrong thing).
 
@@ -14,7 +15,8 @@ behavioural half (classes that are published but describe the wrong thing).
 
 ## TL;DR
 
-Six classification defects, all measurable, none requiring new access:
+Six defects in what a class *means*, and one in what a class *does* — all
+measurable, none requiring new access:
 
 | # | Error | Measured size (7 days) | Where it lives |
 |---|---|---|---|
@@ -24,10 +26,12 @@ Six classification defects, all measurable, none requiring new access:
 | E4 | Unclassified residue | 45% of AAP provisioning failures (6,807 of 15,137, 30 days) | `engine/aap_ingestion`, AAP pattern catalog |
 | E5 | Cause and symptom in different key spaces | 0 of 15,137 AAP failures keyed to a namespace; 0 of 3,341 model-health failures | `aap_ingestion`, model health collection |
 | E6 | Invisible "unobserved" | 34,565 indeterminate evaluations (93% one stage: `nested-cluster-api-ready`) | collector coverage, no reason taxonomy |
+| E7 | The label selects the action | 148 catalog actions / 155 `failure_class ==` bindings; **0 actions ever executed against a lab**, 0 of 35,804 fail→pass resolutions attributed to StarGate | `remediations/catalog.yaml`, `api/action_executor.py` |
 
 Two of these (E1, E2) account for most of the misleading ranking that every
 dashboard inherits. E5 is why "root cause" cannot currently be joined to the lab
-it broke.
+it broke. E7 is why the ranking also decides what the system is allowed to do to
+a live demo — and why that decision has never been exercised.
 
 There is also no ground truth: **0 human corrections across 4.64M evaluations in
 90 days**. Any accuracy claim in this document is an internal-consistency
@@ -45,10 +49,14 @@ collect (10 oc get per namespace, 1 HTTPS probe for Showroom)
        entry criterion fails -> ENTRY_FAILURE_MAP[criterion]   (class = the criterion)
        exit criterion fails  -> rubric.failure_classes[].when  (class = the condition)
   -> sub_class                engine/sub_classifier.py
-  -> investigation / remediation lookup
+  -> investigation            engine/investigation_agent.py
+  -> action lookup            remediations/catalog.yaml   (allowed_when: failure_class == X)
+        -> gates              api/action_executor.py      (lab mode, dry run, risk, rate, confidence)
+        -> execution          engine/oc_executor.py / sandbox-api / anarchy
+        -> verification       resolution_records, remediations.verification_eval_id
 ```
 
-Three properties of this chain matter for accuracy:
+Four properties of this chain matter for accuracy:
 
 1. **A class is often just the criterion's name.** `namespace_missing` is a
    literal mapping from `namespace_exists == false`
@@ -64,6 +72,11 @@ Three properties of this chain matter for accuracy:
    definition, a test, or a labelling standard. The registry plan in
    `taxonomy-registry-gap.md` addresses the naming half; it does not address
    whether the label is true.
+4. **The class is also the routing key for action.** The remediation catalog
+   selects an action with a string condition — `allowed_when: failure_class ==
+   X`, 155 bindings over 148 actions. A class is therefore not only a vocabulary
+   item; it is an authorization. Changing what a class means changes which
+   actions become eligible, and in 8 cases that means `auto_execute`. That is E7.
 
 ---
 
@@ -107,6 +120,13 @@ meaning of every historical row unless backfilled consistently.
 demo ended normally. The 18-minute median gap between last pass and first
 post-pass fail (measured in the 8 Dec document) is what makes teardown the
 likely reading. The plan treats it as one, not as certainty.
+
+**Independent corroboration.** `resolution_records` — a different subsystem,
+written for a different purpose — attributes 35,804 fail→pass transitions in 90
+days: `reclaimed` 24,480 (68%), `namespace_recycled` 7,260 (20%),
+`self_resolved` 4,048 (11%), `incident_acknowledged` 16. Most recovery in the
+system is, by its own accounting, the lab being reclaimed: the same event the
+evaluator scores as a failure.
 
 ### E2 — Reachable-but-unhealthy labelled "not reachable"
 
@@ -246,6 +266,56 @@ The one deliberate case is `showroom-healthy` with no route containing
 "showroom" (1,097 labs) — that is correct behaviour and should be tagged as
 such, not silently mixed with collector failures.
 
+### E7 — The label selects the action
+
+This one is not about a class being wrong. It is about a class being an
+authorization.
+
+`remediations/catalog.yaml` holds 148 actions with 155 `failure_class ==`
+bindings; 8 are `auto_execute`. Three couplings from the errors above:
+
+| Class | Bound actions | Why the binding is wrong |
+|---|---|---|
+| `namespace_missing` (1,561 labs/week — and 97% of them are teardown per E1) | `create_namespace` (`oc new-project`, low/recommend_only), `recreate_missing_namespace` (`sandbox-api:replace`, medium/manual), `reclaim_sandbox_placement` (`sandbox-api:delete`, medium/manual) | Absence does not distinguish teardown from a provision that has not finished from a real failure. All three actions are lifecycle mutations keyed on a symptom with three meanings |
+| `showroom_not_reachable` (E2: 100% HTTP 503) | `inspect_showroom_not_reachable` — declared **risk: high**, sole command `oc get events` (read-only) | The risk label describes the confusion, not the blast radius. A read-only inspection that outranks a `rollout restart` in declared risk is a taxonomy bug with a policy consequence |
+| `showroom_not_ready` (the class E2 wants to move 5,080 labels into) | `restart_showroom` — **`auto_execute`, risk: low**, `oc rollout restart deployment/showroom` | C2 silently converts 5,080 wrong labels into 5,080 newly auto-eligible restart targets. Only the per-lab mode gate (default `recommend_only`) stands between the fix and a live demo restart — configuration, not classification |
+
+So the correctness fixes and the safety property are the same edits, in this
+order:
+
+- **C1 must land with** the re-keying of the three `namespace_missing` actions.
+  Reclaiming a lab is a lifecycle decision, not a response to a missing
+  namespace.
+- **C2 must land with** E3's retry. A single 503 that triggers one restart of a
+  working demo is precisely the failure mode E3 measures (281 labs failed once
+  and passed ≥5 times).
+- **The risk label must be re-derived** from the command set, once, for all 148
+  entries.
+
+And the execution posture, measured rather than assumed:
+
+| Signal | Measured (single pull, 9 Dec) |
+|---|---|
+| `remediations` rows (executed action → verification; investigation-sourced only) | **0**, ever |
+| `audit_log` | 21,701 `proposed`, **39 `executed`** — all 39 on `stargate-test`, all `proof_*` / `cleanup_stuck`, last on **2026-07-30** |
+| `resolution_records`, 90 days | 35,804 fail→pass transitions; **0 `stargate_remediated`**. Causes: `reclaimed` 24,480, `namespace_recycled` 7,260, `self_resolved` 4,048, `incident_acknowledged` 16 |
+| `pending_actions` | 22,763 total: 11,099 `auto_resolved`, **10,610 `dismissed`**, 1,033 `pending` (oldest 2026-07-30), 21 `approved` |
+| `lab_remediation_config` | 3 labs, all `low_risk_auto`: `deepfield`, `intel-rh-demo`, `deepfield-e2e`. **No sandbox lab** |
+| Defaults | `STARGATE_EXECUTION_TARGET=mock`, `STARGATE_DRY_RUN=false`, no executor kubeconfig |
+
+The honest reading is not "remediation is untuned". It is: **no action has ever
+been executed against a customer lab, and nothing in the system would have
+noticed if it had been wrong** — there are no rows to be right or wrong about.
+The 39 executions are the proof harness against `stargate-test`; they prove the
+write path works, and they stop there. The 10,610 dismissed approvals are the
+strongest human signal in this document: recommendations were surfaced, and
+declined or ignored, ten thousand times.
+
+This belongs in *this* document rather than a remediation strategy document
+because the coupling is a single string. Every phase above rewrites either a
+class or the population a class selects. A roadmap that changes the class
+without changing the binding ships a safety change as a correctness change.
+
 ### Constraints, not defects
 
 - **Warn is separate and must stay separate.** `guest_agent_not_connected`
@@ -264,7 +334,8 @@ such, not silently mixed with collector failures.
 ## 3. Priority
 
 Ordered by (labs unblocked × confidence in the fix) ÷ cost. Nothing here needs
-cluster access beyond what the scanner already has.
+cluster access beyond what the scanner already has, except the C7 pilot, which
+needs the executor kubeconfig.
 
 | Order | Item | Why first | Effort | Risk |
 |---|---|---|---|---|
@@ -274,9 +345,20 @@ cluster access beyond what the scanner already has.
 | C4 | AAP ingestion depth (E4) | Half of provisioning root cause is unclassifiable as stored | 2–4 days, needs AAP payload access | Medium — touches a source we do not own |
 | C5 | Identity join (E5) | Root cause cannot be joined to the lab it broke | 3–5 days | Medium — guid coverage is 40% |
 | C6 | Labelling loop | Without it, C1–C5 are unverifiable | 2 days + ongoing sample | Low |
+| C7 | Remediation contract (E7) | The class routes the action; C1 and C2 change which actions are eligible | 2–3 days + a 2-week pilot | Medium–high — first execution path on a customer lab |
 
 E1 and E2 are independent and can ship in parallel. C6 should start early even
 though it ships last, because it needs calendar time to accumulate labels.
+
+C7 is last in number and not last in time. Three of its parts are preconditions:
+the `namespace_missing` re-keying ships **with** C1, the retry ships **with** C2,
+and the dry-run default plus the risk-label audit ship **before either**. The
+pilot is the only part that can wait.
+
+No effectiveness claim about remediation appears in this document, because there
+is nothing to claim from: 0 executed actions against a lab and 0 of 35,804
+fail→pass resolutions attributed to StarGate (E7). The pilot's purpose is to
+produce the first verified row, not to move a number.
 
 ---
 
@@ -326,6 +408,14 @@ lifecycle observation). Target: 0 fail rows attributable to a reclaimed lab.
 **Rollback.** Undo table + a feature flag (`STARGATE_LIFECYCLE_CLASSIFICATION`),
 so the write path can revert without a deploy.
 
+**Coupling (E7).** `namespace_missing` is the routing key for three
+lifecycle-mutating actions (`create_namespace`, `recreate_missing_namespace`,
+`reclaim_sandbox_placement`). C1 must land with the re-keying, not before it:
+after C1, whatever still evaluates `namespace_missing` is the *ambiguous*
+residual — possibly mid-provision — and must not be able to authorize
+`sandbox-api:delete`. Lifecycle actions key on a settled failed provision, which
+is a different assertion from absence.
+
 ### C2 — Say what was observed (Showroom)
 
 Steps:
@@ -352,6 +442,13 @@ current 503 population.
 
 **Metric.** 100% of `showroom_not_reachable` rows carry a transport-level error;
 `showroom_not_ready` becomes the populated class; single-fail labs drop.
+
+**Coupling (E7).** `showroom_not_ready` is bound to `auto_execute
+restart_showroom`. Shipping the reclassification without the retry turns a
+labelling fix into a restart licence: a single flaky 503 on a working demo
+becomes an eligible auto-restart. Step 3 is therefore a precondition of step 1,
+not a companion. The gate must fail if a single failed attempt can produce
+`showroom_not_ready`.
 
 ### C3 — Give "unobserved" a reason
 
@@ -427,6 +524,54 @@ number exists for the top five classes; the sample is reproducible from a seed.
 **Metric.** ≥150 reviewed rows/week; precision baseline published for each top
 class (no target in the first month — the first month sets the baseline).
 
+### C7 — The label selects the action
+
+Not a feature: a contract, in the sense that each item is a property the system
+must have before any execution is allowed at all.
+
+1. **Two-key action.** An action needs a class *and* an evidence assertion. A
+   missing namespace may not authorize `oc new-project`; require
+   `provision_settled_failed == true` from the lifecycle store (C1). The class
+   is the routing key; the evidence is the authorization. This is the general
+   form of the C1 coupling, and it should be expressed as one catalog field
+   (`requires_evidence:`), not as prose in three entries.
+2. **Risk from commands, not from class.** Derive `risk` from the command set:
+   read verbs → low; workload restart/delete → medium; namespace, PVC or
+   placement mutation → high. Then re-audit all 148 entries against that rule.
+   `inspect_showroom_not_reachable` (`oc get events`, declared high) and
+   `restart_showroom` (`oc rollout restart`, declared low) are both wrong in
+   opposite directions; they are unlikely to be the only two.
+3. **Dry run is the default.** `STARGATE_DRY_RUN` currently defaults to `false`
+   while `execution_target` defaults to `mock`. Make dry-run the default and
+   require an explicit env flip **and** a per-lab `low_risk_auto` row. Two
+   independent keys, neither of which is a class name.
+4. **One pilot, one lab, one verified outcome.** Pick one reversible pair
+   (`showroom_not_ready` → `restart_showroom` is reversible;
+   `service_has_no_endpoints` → inspect is read-only), enable it for a single lab
+   in `low_risk_auto` for two weeks. Success is not "it ran": it is a
+   `remediations` row with `verification_eval_id` set and a
+   `resolution_records.resolution_type = 'stargate_remediated'` pointing at the
+   same action. That would be the first such row the system has ever had.
+5. **Effectiveness is computed, never asserted.** Once (4) exists, per-class TTR
+   and the resolution-type split become publishable. Before (4), every sentence
+   about remediation effectiveness — in this document, in dashboards, in
+   proposals — is a description of a catalog.
+
+**Gate.** A test asserting no `auto_execute` entry has a destructive command
+outside its declared risk class; a test asserting no lifecycle-mutating entry is
+bound to an ambiguity class (`namespace_missing`, `showroom_not_reachable`); a
+test asserting `STARGATE_DRY_RUN` defaults to true; and a query asserting
+`stargate_remediated` appears only for a lab with a matching executed audit row.
+
+**Metric.** 0 catalog entries whose declared risk understates their commands;
+0 lifecycle-mutating actions on an ambiguity class; ≥1 sandbox lab with an
+executed, verified, attributed action. That last number is 0 today, and the
+phase is successful when it is 1 — honestly — not when it is large.
+
+**Decision required (D6) before the pilot.** Whether remediation execution is in
+scope at all this quarter. "No" is a valid answer and it still requires items
+1–3, because C1 and C2 change what the catalog would be allowed to do.
+
 ---
 
 ## 5. Decisions needed
@@ -438,6 +583,7 @@ class (no target in the first month — the first month sets the baseline).
 | D3 | Is model-endpoint health a lab failure domain? | Decides whether C5 excludes it or gives it its own key space | Separate domain, excluded from lab ranking |
 | D4 | Backfill E1 history, or classify only forward? | Backfill changes published numbers; forward-only leaves two definitions in one table | Backfill with undo table, only where a lifecycle episode exists |
 | D5 | AAP payload access for C4 | We cannot capture task/stderr without it | Request read access to job event payloads |
+| D6 | Is remediation execution in scope this quarter (recommend-only vs one verified pilot)? | C2 makes 5,080 labels newly eligible for `auto_execute restart_showroom`; without a decision the catalog decides | Items 1–3 of C7 regardless; pilot on one lab only if "yes" |
 
 ---
 
@@ -454,6 +600,14 @@ class (no target in the first month — the first month sets the baseline).
 - **No reclassification without an undo table.**
 - **No new alerting on the old classes while C2 is in flight**, or the rename
   will page twice for one condition.
+- **No action keyed on an ambiguity class.** `namespace_missing` and
+  `showroom_not_reachable` each cover several incompatible situations. An action
+  attached to them is a coin flip with a blast radius.
+- **No remediation before the retry.** Reclassifying into an `auto_execute` class
+  is the only change in this document that can restart a running demo. E3 ships
+  first.
+- **No effectiveness claim from the catalog.** 148 actions and 0 executed rows
+  is a plan, not a track record.
 
 ---
 
@@ -471,6 +625,9 @@ one failing evaluation, except C1 where the target is zero rows by construction.
 | AAP rows keyed to a namespace (E5) | 0% | ≥70% | identity query |
 | Indeterminate rows with a reason (E6) | 0% | 100% | reason column/counter |
 | Reviewed classifications (ground truth) | 0 | ≥150/week | `human_confirmed` |
+| Executed actions against a sandbox lab (E7) | 0 (39 executions, all `stargate-test`, last 30 Jul) | ≥1 verified end-to-end | `audit_log` + `remediations` + `resolution_records` |
+| Resolutions attributed to StarGate (E7) | 0 of 35,804 in 90 days | sourced from the pilot action | resolution query |
+| Catalog entries whose risk understates their commands (E7) | ≥1 known (`inspect_showroom_not_reachable`) | 0 | catalog risk test |
 
 No target is expressed as "fewer failures" until C6 exists; the first month of
 C6 sets the precision baseline that would make such a claim meaningful.
@@ -514,6 +671,15 @@ WHERE evaluated_at > now() - interval '30 days' AND stage_id='aap-provisioning';
 SELECT stage_id, count(*), count(DISTINCT lab_code) FROM evaluations
 WHERE evaluated_at > now() - interval '7 days' AND outcome='indeterminate'
 GROUP BY 1 ORDER BY 2 DESC;
+
+-- E7: has the action side ever run, and what did it fix?
+SELECT status, count(*), min(created_at)::date, max(created_at)::date
+FROM audit_log GROUP BY 1 ORDER BY 2 DESC;
+SELECT count(*) AS executed_remediations FROM remediations;
+SELECT resolution_type, count(*) FROM resolution_records
+WHERE detected_at > now() - interval '90 days' GROUP BY 1 ORDER BY 2 DESC;
+SELECT status, count(*), min(proposed_at)::date FROM pending_actions GROUP BY 1;
+SELECT lab_code, execution_mode FROM lab_remediation_config;
 ```
 
 Counts move as ingestion continues; the numbers here are one pull on 9 December.
@@ -538,3 +704,21 @@ Counts move as ingestion continues; the numbers here are one pull on 9 December.
 - **Teardown detection is not teardown proof.** A lab whose demo ended without a
   recorded reclamation episode stays indeterminate under the proposed semantics,
   which is honest but means the residual is not zero.
+- **"0 rows" is a measurement, not an empty table.** `audit_log` is written by
+  every `execute_action` call (21,701 `proposed`, 39 `executed`), which is how we
+  know the trail works and the absence is real. `remediations` is narrower — only
+  an investigation-sourced approval that actually executes writes a row
+  (`api/routers/admin/llm.py:670-689`) — so its 0 is the same absence seen
+  through a smaller window, not a stronger claim.
+- **The 39 executions are the proof harness.** They ran against
+  `stargate-test` under `proof_*` action types. "StarGate has executed an
+  action" is true; "StarGate has remediated a lab" is false. This document only
+  makes the second claim.
+- **`pending_actions` is mostly not this loop.** ~19k of 22,763 are `deepfield_*`
+  incident types written by a different producer; only a small slice
+  (`inspect_showroom_health` 306) is the sandbox remediation path. Counting the
+  whole table as remediation demand would overstate it by an order of magnitude.
+- **Risk labels were audited by reading, not by running.** The two mismatches in
+  E7 were established from the `commands` list. Whether every other entry's
+  declared risk matches what the executor would actually do for that action type
+  is suspected, not measured — that is item 2 of C7.
