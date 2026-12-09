@@ -54,6 +54,99 @@ def test_job_pagination_does_not_stop_after_500(monkeypatch):
     assert json.loads(result[0]["extra_vars"])["target_host"] == "host.example"
 
 
+def test_job_events_takes_signal_from_runner_event_not_recap(monkeypatch):
+    """The failed=true filter matches the playbook recap, and -counter puts
+    that recap first. Taking the first result yielded the stats event — no
+    task, no message — which is where the no-signal 'Unknown error'/
+    'Unknown task' pair came from (674 events in the week to 8 Dec 2026).
+    The recap must stay the identity (changing the id would re-ingest every
+    recently-failed job as a duplicate); the signal must come from the
+    runner event. Shape mirrors a real production job (405856)."""
+    from collectors.aap import collect_aap as collector
+
+    class Response:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self):
+            return json.dumps(self.data).encode()
+
+        def close(self):
+            pass
+
+    page = {"results": [
+        {"id": 419760804, "event": "playbook_on_stats", "counter": 3310,
+         "task": None, "play": None, "role": None, "event_data": {}},
+        {"id": 419760802, "event": "runner_on_failed", "counter": 3308,
+         "task": "Check API until Z / CaC / Satellite job is successful",
+         "play": "provision", "role": "satellite",
+         "event_data": {"res": {"msg": "OK (5445 bytes)"}}},
+    ]}
+    monkeypatch.setattr(collector.urllib.request, "urlopen", lambda *a, **kw: Response(page))
+    events = collector._fetch_job_events({"url": "https://aap.example", "token": "t"}, 405856)
+
+    assert len(events) == 1
+    # identity: the recap event, as every previously-ingested job used
+    assert events[0]["id"] == 419760804
+    # signal: the failing task
+    assert events[0]["task"] == "Check API until Z / CaC / Satellite job is successful"
+    assert events[0]["play"] == "provision"
+    assert events[0]["role"] == "satellite"
+    assert events[0]["event_data"]["res"]["msg"] == "OK (5445 bytes)"
+
+
+def test_job_events_recap_only_degrades_to_empty_signal(monkeypatch):
+    """A page with only the recap must not invent a task or a message."""
+    from collectors.aap import collect_aap as collector
+
+    class Response:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self):
+            return json.dumps(self.data).encode()
+
+        def close(self):
+            pass
+
+    page = {"results": [
+        {"id": 1, "event": "playbook_on_stats", "counter": 9,
+         "task": None, "play": None, "role": None, "event_data": {}},
+    ]}
+    monkeypatch.setattr(collector.urllib.request, "urlopen", lambda *a, **kw: Response(page))
+    events = collector._fetch_job_events({"url": "https://aap.example", "token": "t"}, 1)
+    assert events == [{"id": 1, "task": None, "play": None, "role": None,
+                       "event_data": {"res": {"msg": ""}}}]
+
+
+def test_job_events_uses_stderr_when_msg_absent(monkeypatch):
+    """Shell/command tasks report through res.stderr, not res.msg."""
+    from collectors.aap import collect_aap as collector
+
+    class Response:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self):
+            return json.dumps(self.data).encode()
+
+        def close(self):
+            pass
+
+    page = {"results": [
+        {"id": 5, "event": "playbook_on_stats", "counter": 20,
+         "task": None, "event_data": {}},
+        {"id": 4, "event": "runner_on_failed", "counter": 19,
+         "task": "Run installer", "play": None, "role": None,
+         "event_data": {"res": {"stderr": "installer: fatal error"}}},
+    ]}
+    monkeypatch.setattr(collector.urllib.request, "urlopen", lambda *a, **kw: Response(page))
+    events = collector._fetch_job_events({"url": "https://aap.example", "token": "t"}, 2)
+    assert events[0]["id"] == 5
+    assert events[0]["task"] == "Run installer"
+    assert events[0]["event_data"]["res"]["msg"] == "installer: fatal error"
+
+
 class TestAAPCollector:
     """AAP collector fetches provisioning job data from Tower controllers."""
 
