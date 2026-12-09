@@ -10,6 +10,9 @@ had time to accumulate.
 **Method:** `scripts/top_failure_measurement.py` plus the lifecycle and warm-up
 queries described below. Every number comes from a SELECT; nothing was written
 to the database.
+**Forwardable copy:** [`top-failures-2026-12-09.html`](top-failures-2026-12-09.html)
+— the same measurement with the collapse and warm-up charts inline. This
+Markdown file is the source of truth; the HTML is for circulating.
 
 ---
 
