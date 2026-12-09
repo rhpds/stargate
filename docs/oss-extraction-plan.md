@@ -55,10 +55,15 @@ carry internal references — 21 in `api/`, 17 in `engine/`, 5 in `cli/`, 2 in
 `db/`, 1 in `events/`. Of those, ~26 are hard `import`/module references to
 the nine internal collectors (worst: `api/` at 17); the rest are env-var
 wiring (~13 files, `AGNOSTICV` the most common) and name literals that M1
-must triage into code, comment, or docstring. Degrade-to-off is verified for
-four of the nine collectors (AAP: empty controller inventory →
-`collection-unavailable`; zerotouch, labagator, demolition: empty-URL
-guards); the remaining five are the first M1 checklist item.
+must triage into code, comment, or docstring. The nine "internal" collectors
+split cleaner than the directory count suggests: only **five are network
+integrations** (AAP, labagator, demolition, sandbox_api, zerotouch —
+URL/token driven, guards verified or env-defaulted to empty), while **four
+are convention-coupled pure functions** (babylon, poolboy, showroom, tekton)
+that normalize data the OpenShift collector already gathered — no internal
+service wiring at all, and on a non-RHDP cluster their input conventions
+never appear, so they no-op naturally. The M1 boundary is therefore thinner
+than assumed: five collectors to gate, four to carry as inert adapters.
 
 What is already portable in principle: the rubric evaluation engine
 (YAML-driven), the failure-class taxonomy registry, the event bus and
