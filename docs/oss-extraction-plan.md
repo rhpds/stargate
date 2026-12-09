@@ -56,14 +56,17 @@ carry internal references — 21 in `api/`, 17 in `engine/`, 5 in `cli/`, 2 in
 the nine internal collectors (worst: `api/` at 17); the rest are env-var
 wiring (~13 files, `AGNOSTICV` the most common) and name literals that M1
 must triage into code, comment, or docstring. The nine "internal" collectors
-split cleaner than the directory count suggests: only **five are network
-integrations** (AAP, labagator, demolition, sandbox_api, zerotouch —
-URL/token driven, guards verified or env-defaulted to empty), while **four
-are convention-coupled pure functions** (babylon, poolboy, showroom, tekton)
-that normalize data the OpenShift collector already gathered — no internal
-service wiring at all, and on a non-RHDP cluster their input conventions
-never appear, so they no-op naturally. The M1 boundary is therefore thinner
-than assumed: five collectors to gate, four to carry as inert adapters.
+split by a rule simpler than gating: **RHDP features leave the OSS repo
+entirely** — sandbox_api (Babylon's sandbox API), labagator, demolition and
+zerotouch are RHDP-internal services, and babylon/poolboy/showroom are
+RHDP control-plane and demo-stack conventions. They move to the overlay,
+not into a disabled core. The only network adapter with an OSS case is
+**AAP** — a commercial product other organizations run, speaking a
+standard v2 API. Tekton is a genuinely generic OSS framework, so its
+adapter is a legitimate core citizen (it parses whatever pipelines exist
+on the cluster). The M1 boundary is therefore thinner
+than assumed: seven collectors move to the overlay, AAP is a
+ship-or-overlay decision, and the tekton adapter stays.
 
 **M1 triage (9 Dec, complete):** the full file inventory is 48 files — **40
 load-bearing** (imports, env reads, or code literals), **8 cosmetic only**
@@ -77,12 +80,15 @@ core edits are the remaining ~15 files (notably `api/app.py` ×27,
 `api/routers/_shared.py` ×22, `engine/evidence_builder.py`,
 `engine/functional_alignment.py`).
 
-**One real gate defect found:** `sandbox_api` hardcodes the RHDP-internal
-service URL as its default (`sandbox-api.babylon-sandbox-api.svc:8080`) —
-on a foreign cluster it fails gracefully but noisily, retrying an internal
-URL every cycle instead of being off. The fix is an empty default with a
-skip (matching labagator/demolition), and the RHDP deployment supplying
-the URL through its own config.
+**One real gate defect found and fixed (#236):** `sandbox_api` hardcoded
+the RHDP-internal service URL as its default — on a foreign cluster it
+failed gracefully but noisily, retrying an internal URL every cycle. The
+fix (empty default, skip, `status: disabled`, RHDP value pinned in config
+first) is not the end state — the collector leaves the OSS core entirely —
+but it is the mechanism: **off-able code is liftable code**. Pin config,
+de-hardcode, then lift the file to the overlay at M4 with zero behavior
+change. That sequence is now the pattern for all seven departing
+collectors.
 
 What is already portable in principle: the rubric evaluation engine
 (YAML-driven), the failure-class taxonomy registry, the event bus and
@@ -136,7 +142,9 @@ second environment instead of speculation.
 
 ## 4. What stays RHDP-only
 
-The nine internal collectors; the config-log and every operational record in
+The RHDP-internal service collectors (sandbox_api, labagator, demolition,
+zerotouch) and the RHDP convention adapters (babylon, poolboy, showroom);
+the config-log and every operational record in
 `docs/`; the fleet-specific identity work (the namespace→lab_code bridge is
 an RHDP convention question); GeoLux integration (its own product, its own
 OSS decision); the Jira/Confluence/Slack wiring to internal instances
