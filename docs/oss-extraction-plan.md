@@ -142,7 +142,54 @@ an RHDP convention question); GeoLux integration (its own product, its own
 OSS decision); the Jira/Confluence/Slack wiring to internal instances
 (generic in shape, internal in configuration).
 
-## 5. Decisions needed
+## 5. Provisioning and lifecycle evidence without a control plane
+
+Most installs will not have Babylon/Anarchy governors, Poolboy, or AAP. On
+RHDP, those provide StarGate's lifecycle ground truth (destroy jobs →
+reclamation records) and its provisioning-failure classification (Ansible
+job output → source events). The OSS core needs an answer for both, and it
+has one in three layers:
+
+**Layer 1 — the core signals never needed the control plane.** Measured on
+RHDP itself (8 Dec): the entire *real* failure top-5 —
+`showroom_not_reachable`, `service_has_no_endpoints`, `vmi_not_running`,
+`pods_not_ready` — comes from cluster evidence (routes, endpoints, VMIs,
+pods) through rubrics. Scanning, evaluation, classification, and
+investigation are control-plane-independent. An OSS install with nothing
+but a kubeconfig gets the product's core loop.
+
+**Layer 2 — cluster-native sources replace the control plane where it
+matters.**
+
+- *Lifecycle*: a namespace being torn down is visible **cluster-scope**
+  before it and its events vanish — the `deletionTimestamp` on the
+  Namespace object. Watching that produces the same reclamation-record
+  contract the AAP destroy jobs feed today, with no control plane. It is
+  not mined today (new, small collector work). The **evaluation-ordering
+  heuristic** — pass-before-fail, never-passed-after, measured 8 Dec at 931
+  labs/week — becomes the universal fallback and is already proven on RHDP
+  data. RHDP keeps the authoritative control-plane truth; OSS gets
+  k8s-native truth plus the heuristic.
+- *Provisioning failures*: the `source_events` ingestion is
+  source-agnostic by design (`source_system` + event id + error +
+  failing task — any log source can feed it). OSS ships cluster-native
+  adapters: Tekton pipeline failures (collector exists as a
+  convention-coupled adapter) and k8s events (miner exists). Environments
+  that provision by other mechanisms bring their own logs to the same
+  interface.
+
+**Layer 3 — what is honestly lost.** Authoritative teardown attribution
+(k8s says a namespace was deleted, not who asked or why); pre-namespace
+provisioning failures (a failed install leaves nothing to scan — only the
+install mechanism's own events know); and Poolboy pool/capacity projection
+(replaced by generic node capacity, which the tier-1 scan already sees).
+
+One consequence for the identity seam: the `sandbox-*` namespace
+convention in `db/lab_identity` becomes a **configurable selector**
+(label or regex) in the OSS core — which is the right change for RHDP
+eventually too.
+
+## 6. Decisions needed
 
 | # | decision | recommendation |
 |---|---|---|
@@ -153,7 +200,7 @@ OSS decision); the Jira/Confluence/Slack wiring to internal instances
 | D5 | frontend in scope | yes — the dashboard is half the product's demonstrability |
 | D6 | public name | **collision confirmed** — `stargate/stargate` (stargate.io) is an established Apache-2.0 Cassandra data gateway, 850+ stars, 1M+ Docker pulls. A rename or a distinct namespace is required; the internal name can stay |
 
-## 6. Risks and honest limits
+## 7. Risks and honest limits
 
 - The line-audit is regex-based, not a call graph: it counts files that
   reference internal names, not whether the reference is load-bearing. The
@@ -168,7 +215,7 @@ OSS decision); the Jira/Confluence/Slack wiring to internal instances
 - No estimate is attached to any milestone on purpose: M1 and M2 are
   measurable after a spike, not before.
 
-## 7. What this is not
+## 8. What this is not
 
 Not a rewrite. The core moves as-is; behavior changes are not part of
 extraction. Anything that wants to behave differently gets its own PR in the
