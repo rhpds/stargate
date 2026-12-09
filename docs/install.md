@@ -39,7 +39,9 @@ from empty; a database with a recorded Alembic revision is upgraded.
 
 ## Step 1 — Put the images somewhere
 
-The chart does not build or publish images. Four are deployed:
+Four images are deployed. Three are published to GHCR on every push to `main`;
+`postgres` is stock. The base values still name local images, so whichever route
+you take — published or your own build — you set three of the four values.
 
 | Value | Containerfile | What it is |
 |-------|---------------|------------|
@@ -49,6 +51,34 @@ The chart does not build or publish images. Four are deployed:
 | `postgres.image` | — | stock `postgres:15` |
 
 `babylonWorker.image` defaults to `scanner.image`; leave it.
+
+### Images that are already published
+
+Three of the four are built and pushed to GHCR on every push to `main`
+(`.github/workflows/publish-images.yml`):
+
+| Image | Tags |
+|-------|------|
+| `ghcr.io/rhpds/stargate-oss-api` | `latest`, `main`, `sha-<commit>` |
+| `ghcr.io/rhpds/stargate-oss-scanner` | `latest`, `main`, `sha-<commit>` |
+| `ghcr.io/rhpds/stargate-oss-frontend` | `latest`, `main`, `sha-<commit>` |
+
+A released tag `vX.Y.Z` also publishes `X.Y.Z` and `X.Y`. The packages are
+published from this public repository. Start here, and pin the commit rather
+than the branch — `sha-<commit>` is immutable, `main` is not:
+
+```bash
+helm install stargate deploy/helm/stargate \
+  --set api.image=ghcr.io/rhpds/stargate-oss-api:sha-<commit> \
+  --set scanner.image=ghcr.io/rhpds/stargate-oss-scanner:sha-<commit> \
+  --set frontend.image=ghcr.io/rhpds/stargate-oss-frontend:sha-<commit> \
+  ...
+```
+
+`postgres.image` stays `postgres:15`. There is no published postgres image and
+no reason for one.
+
+### Or build them yourself
 
 The base values name them `stargate-api:latest`, `stargate-scanner:latest`,
 `stargate-frontend:latest` — no registry, so on OpenShift they resolve against
