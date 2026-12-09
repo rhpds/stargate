@@ -2277,6 +2277,19 @@ def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
       as the reclamation record, so without this the function would answer
       None for the very reclamations it explains.
 
+    **Known to be unreachable on current data (measured 2026-12-09).** The
+    join above is on ``lab_code``, and the two sides do not speak the same
+    language: ``evaluations.lab_code`` is the namespace
+    (``sandbox-8mpgx-ocp4-cluster``), while reclamation rows are keyed by lab
+    template (``LB1048``, ``ZT-RHEL-BU-LAB-DEVELOPER-CNV``, ``RHPDS agd-v2.*``).
+    Of 24,527 reclamation rows, zero are namespace-shaped, and `lab_mappings`
+    holds no template→namespace edge. A dry run over seven days of production
+    absences found 4,785 rows / 1,573 labs and **0** this function would
+    explain. The logic is correct and it does not fire; making it fire is an
+    evidence-path change (carry the reclaimed namespace on the destroy event),
+    not a change here. Do not read a `None` result as evidence that no lab was
+    reclaimed — only that this key cannot see it.
+
     Returns ``None`` more often than not, and that is the intended answer: no
     lifecycle evidence means the failure stands, not that it gets excused.
     """

@@ -12,9 +12,31 @@ inherits.
 Decision D1 (2026-12-09) made the shape of the fix: a reclaimed lab evaluates
 `pass` **with a lifecycle tag**, not a fourth `outcome` value and not
 `indeterminate`. Consumers keep working; the tag is what lets a readiness claim
-exclude a reclaim. It is load-bearing — this raises the raw pass rate by up to
-~1,251 labs/week, so anything saying "readiness improved" must filter
+exclude a reclaim. Anything saying "readiness improved" must filter
 `lifecycle_state IS NULL`.
+
+**This mechanism is currently inert, and the measurement says so.** A
+read-only dry run against production on 2026-12-09 replayed the decision
+against seven days of real absences: 4,785 `namespace_missing` fail rows
+across 1,573 labs, and **0 would reclassify**. The cause is a key mismatch,
+not a logic error:
+
+* `evaluations.lab_code` is the *namespace* (`sandbox-8mpgx-ocp4-cluster`).
+* `resolution_records` reclamation rows are keyed by *lab template*
+  (`LB1048`, `ZT-RHEL-BU-LAB-DEVELOPER-CNV`, `RHPDS agd-v2.*`). Of 24,527
+  reclamation rows, **zero** are namespace-shaped.
+* `lab_mappings` is namespace-keyed and carries no template→namespace map, and
+  the AAP destroy path (`collectors/aap/collect_aap.py`) records only the
+  template code from the job name.
+
+So `reclamation_state_for()` joins on `lab_code` and finds nothing, every time.
+The 1,251-labs figure is an **upper bound that no current evidence can reach**,
+not a delivered number. C1 ships as the correct mechanism waiting for the
+prerequisite: reclamation evidence has to carry the namespace it reclaimed
+(AAP destroy-job extra vars, or a template→namespace resolution at write time).
+Until then the honest status is "the label is right and it never fires".
+`test_lifecycle_classification.py` proves the reclassification logic; only a
+production query can prove the join, and it does not yet.
 
 What this module does **not** do: invent a lifecycle record. The evidence has to
 exist already, written by an explicit observation (an AAP destroy job that

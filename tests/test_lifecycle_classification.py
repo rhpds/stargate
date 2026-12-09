@@ -8,9 +8,18 @@ broken lab, and every dashboard that counts failing labs inherits the error.
 
 D1 fixed the shape: a reclaimed lab evaluates `pass` **with** a lifecycle tag
 (`lifecycle_state = 'reclaimed'`), not a fourth `outcome` value and not
-`indeterminate`. So the pass rate and the failing-lab count move, which means
-the tag is load-bearing — this file pins both halves: the reclassification,
-and the fact that absence alone is not a reason to reclassify anything.
+`indeterminate`. This file pins the two halves it can pin: the
+reclassification, and the fact that absence alone is not a reason to
+reclassify anything.
+
+It cannot pin the third half, and the honest status of this change depends on
+saying so: **the join never matches production data today.** A read-only dry
+run on 2026-12-09 over seven days of absences found 4,785 `namespace_missing`
+rows / 1,573 labs and 0 that `reclamation_state_for()` would explain —
+`evaluations.lab_code` is a namespace, reclamation rows are keyed by lab
+template. The tests below give both tables the same key, which is exactly how a
+fixture can pass while production cannot. The 1,251-labs figure is an upper
+bound, not a result. See `engine/lifecycle.py` for the measurement.
 """
 
 from datetime import datetime, timedelta, timezone
