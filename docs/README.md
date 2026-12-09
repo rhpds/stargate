@@ -55,6 +55,7 @@
 | [Integration Findings](integration-findings.md) | Data source join reliability, gap analysis |
 | [Evidence Observation Semantics](evidence-observation-semantics.md) | The tri-state evidence contract: observed / unobserved / indeterminate |
 | [Taxonomy Registry Gap](taxonomy-registry-gap.md) | Proposed: one generated failure-class registry, enforced in CI (proposal) |
+| [OSS Extraction Plan](oss-extraction-plan.md) | Proposed: the portable core as an OSS artifact, then rhgaudi3r2 as its first consumer |
 
 ## Rotation page
 
