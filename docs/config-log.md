@@ -1326,3 +1326,36 @@ The re-classification is `scripts/backfill_aap_classification.py` (committed
 with this entry): dry-run by default, `--apply --backup` writes the JSONL
 undo log before updating, classification mirrors ingest exactly (registry
 lookup on `error + failing_task + role`, source `aap2_grafana`).
+
+## 2026-12-09 ~14:50–15:00 — a third out-of-band release: GeoLux retry and reclamation TTR
+
+Operator-approved. `#230`, `#233`, `#232` merged in that order (`#232` rebased
+over `#230`'s config-log append — the two 9 Dec sections now sit in
+chronological order), main CI green on the final head `366c535` before
+anything was built.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~14:50 | `main` | `#230` → `6190c52`, `#233` → `aeebe1d`, `#232` → `366c535` | The 8 Dec release record; reclamation TTR (the only resolution type still written had never carried a duration); the two data repairs with their script. | `git revert 366c535 aeebe1d 6190c52` |
+| 14:53 | build `stargate-api-367` | api `sha256:5ab3c09f…` → `sha256:37ce1ea1…`, built `--from-dir` from a clean worktree of `366c535` | Carries the two API runtime changes that were waiting in main: `#231` (GeoLux Retry-After, merged at ~14:05) and `#233` (reclamation TTR). Scanner image deliberately untouched — no scanner-path code changed. | rebuild from `366c535`; previous digest api `sha256:5ab3c09f3b3111dcc4b3363798cc905aafa638b8453627299c67bf3c3ac77d5c` |
+| 14:53 | `deploy/stargate-api` | image → `sha256:37ce1ea1…`, 2/2 ready, 0 restarts | API first, as always. | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:5ab3c09f3b3111dcc4b3363798cc905aafa638b8453627299c67bf3c3ac77d5c` |
+
+Verified live within the first minute of the new pods:
+
+- **GeoLux counters exist and count**: `stargate_geolux_delivered_total 60`,
+  `stargate_geolux_delivery_failures_total{status="429"} 4`. The drop rate is
+  a metric now. The 429s themselves persist — the rate limit is server-side
+  (GeoLux), so the client fix stops the hammering and makes the loss visible,
+  but does not change what the server allows.
+- **Reclamation TTR**: no reclamation landed in the first minutes (they
+  arrive with destroy jobs as labs finish); the behaviour is pinned by
+  tests — episode-start detection, NULL for healthy teardowns — and the live
+  confirmation will accumulate on its own.
+- `/health` `degraded` on `tier3: stale` for ocpv04 alone — pre-existing,
+  older than everything in this entry.
+
+Correction to the previous entry: the two data repairs ran at **~14:35 and
+~14:50 UTC**, not 15:35–15:50 as recorded — the writer converted CST to UTC
+incorrectly, which is precisely the clock trap the fleet documentation warns
+about. The `When (UTC)` values in that section should read `~14:35` and
+`~14:50`.
