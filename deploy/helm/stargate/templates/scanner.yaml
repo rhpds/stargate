@@ -28,6 +28,7 @@ spec:
       containers:
         - name: scheduler
           image: {{ .Values.scanner.image }}
+          imagePullPolicy: Always
           command: ["python3", "-m", "cli.scheduler"]
           args: ["--clusters", {{ .Values.scanner.clusters | quote }},
                  "--api-url", {{ .Values.scanner.apiUrl | quote }}, "--no-babylon",
@@ -57,6 +58,18 @@ spec:
               value: {{ .Values.scanner.labagatorUrl | quote }}
             - name: STARGATE_DEMOLITION_URL
               value: {{ .Values.scanner.demolitionUrl | quote }}
+            # The cluster→kubeconfig map is derived from the one fleet list, so
+            # onboarding a cluster stays a single-line change. It used to be a
+            # fourth hand-maintained copy of the roster (args, this env, the API
+            # env, and this map) and it drifted silently.
+            - name: STARGATE_CLUSTERS
+              value: '{{ "{" }}{{ range $i, $c := splitList "," .Values.scanner.clusters }}{{ if $i }},{{ end }}"{{ trim $c }}":"kubeconfig-{{ trim $c }}"{{ end }}{{ "}" }}'
+            - name: STARGATE_NESTED_API_PROBE
+              value: {{ .Values.scanner.nestedApiProbe | default true | quote }}
+            - name: STARGATE_ROUTE_PROBE
+              value: {{ .Values.scanner.routeProbe | default true | quote }}
+            - name: STARGATE_ROUTE_PROBE_TIMEOUT
+              value: {{ .Values.scanner.routeProbeTimeout | default 5 | quote }}
             {{- with .Values.scanner.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -128,6 +141,14 @@ spec:
               value: {{ .Values.scanner.labagatorUrl | quote }}
             - name: STARGATE_DEMOLITION_URL
               value: {{ .Values.scanner.demolitionUrl | quote }}
+            # Babylon's collection scope is deliberately its own value: live
+            # points it at five clusters while the scheduler scans eight, and
+            # changing that is an operator decision, not a chart fix. Empty
+            # means "same fleet as the scanner".
+            - name: STARGATE_CLUSTERS
+              value: {{ .Values.babylonWorker.clusters | default .Values.scanner.clusters | quote }}
+            - name: STARGATE_WORKSHOP_PROVISION_NAMESPACES
+              value: {{ .Values.babylonWorker.workshopProvisionNamespaces | default "-A" | quote }}
             {{- with .Values.babylonWorker.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

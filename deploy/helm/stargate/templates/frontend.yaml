@@ -18,6 +18,7 @@ spec:
       containers:
         - name: frontend
           image: {{ .Values.frontend.image }}
+          imagePullPolicy: Always
           ports:
             - containerPort: {{ .Values.frontend.port }}
           env:
@@ -27,6 +28,7 @@ spec:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
         {{- if .Values.oauth.enabled }}
         - name: oauth-proxy
+          imagePullPolicy: Always
           image: {{ .Values.oauth.image | default "registry.redhat.io/openshift4/ose-oauth-proxy:latest" }}
           ports:
             - containerPort: 4180

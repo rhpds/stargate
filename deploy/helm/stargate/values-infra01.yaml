@@ -3,20 +3,31 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. api and scanner below are the 2026-11-30 ~18:39 out-of-band release,
-# both built from a clean `git archive 744e290` (the merge of #208); frontend and
+# rendered. The digests below are the ones running at 2026-12-09 (api build
+# 367, scanner from the 2026-11-30 out-of-band release). frontend and
 # babylonWorker were not rebuilt and are pinned to the digests already running.
-# The 2026-11-24 ~22:50 release (`3d3ef9f`), the 2026-11-30 15:42 API-only
-# rollout (`c12781d`) and the 17:03 release (`e586b6a`) are superseded.
+#
+# This file's contract: rendering the chart with it produces exactly the live
+# pod templates. `tests/test_helm_values_fidelity.py` pins the parts that can
+# be checked without a cluster.
+#
+# Env entries live in two places on purpose:
+#   api.env / scanner.<x>   first-class knobs the chart template names
+#   *.extraEnv              raw entries — needed for valueFrom.secretKeyRef
+#                           and for every knob the template does not name.
+# A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:38ae29d1da333cb2aed46f058b1dc4a432c32d2f288d2faecec02f4ba3945e6d
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:37ce1ea1ff762e0cf136c6038dc9e91cbd511c7e3b0b77d99aeea4bd8cca11b8
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
-    STARGATE_CORS_ORIGINS: ""  # Set at deploy time: --set api.env.STARGATE_CORS_ORIGINS=https://<frontend>,https://<api>
-    STARGATE_LITELLM_URL: "https://litellm.example.com/v1/chat/completions"
-    STARGATE_INVESTIGATE_MAX_PER_DAY: "200"
+    # Live serves the frontend through the same origin as the API route, so the
+    # browser never cross-origins. Kept at the value the API actually runs (the
+    # chart default, reached by accident when this was "").
+    STARGATE_CORS_ORIGINS: "http://localhost:3000"
+    STARGATE_LITELLM_URL: "https://maas-rhdp.apps.maas.redhatworkshops.io/v1/chat/completions"
+    STARGATE_INVESTIGATE_MAX_PER_DAY: "400"
     STARGATE_INVESTIGATE_MAX_PER_CATALOG_HOUR: "0"
     STARGATE_INVESTIGATE_MAX_PER_SCAN: "10"
     STARGATE_INVESTIGATE_PATTERN_DEDUP_HOURS: "2"
@@ -26,16 +37,119 @@ api:
     # against a plan figure. 300 GB matches the 300Gi PVC expanded on
     # 2026-11-30; the 60 GB code default reported 121% critical permanently.
     STARGATE_DB_SIZE_BUDGET_GB: "300"
-    STARGATE_GATE_SOURCE_INGESTION: "false"
+    # Live enables AAP source ingestion. The other six gates are unset in
+    # production and therefore take the code default (false), which the chart
+    # states explicitly as its safe default.
+    STARGATE_GATE_SOURCE_INGESTION: "true"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
     STARGATE_GATE_SLACK_DELIVERY: "false"
     STARGATE_GATE_JIRA_DRAFTING: "false"
     STARGATE_GATE_JIRA_EXECUTION: "false"
     STARGATE_GATE_KNOWLEDGE_RETRIEVAL: "false"
     STARGATE_GATE_TREND_DETECTION: "false"
+    STARGATE_JIRA_URL: "https://redhat.atlassian.net"
+
+  # Raw env entries. Three groups, and the grouping matters at M4: the first is
+  # core, the second is secret plumbing, the third leaves for the RHDP overlay.
+  extraEnv:
+    # --- core knobs the template does not name -----------------------------
+    # Promoting the ones OSS users actually need to first-class values is a
+    # later, deliberate change; two places of truth is worse than one list.
+    - name: STARGATE_LLM_MODEL
+      value: llama-scout-17b
+    - name: STARGATE_AGENT_MODEL
+      value: claude-sonnet-4-6
+    - name: STARGATE_AUTO_INVESTIGATE
+      value: "true"
+    - name: STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY
+      value: "25"
+    - name: STARGATE_ADJUDICATION_ENABLED
+      value: "true"
+    - name: STARGATE_ADJUDICATION_JUDGE
+      value: llama-scout-17b
+    - name: STARGATE_ADJUDICATION_REVIEWERS
+      value: granite-3-2-8b-instruct,qwen3-14b
+    - name: STARGATE_ADJUDICATION_DAILY_LIMIT
+      value: "20"
+    # Dry run is intentional and permanent here: remediation recommendations
+    # are recorded, never executed, while EXECUTION_TARGET stays at "test".
+    - name: STARGATE_DRY_RUN
+      value: "true"
+    - name: STARGATE_EXECUTION_TARGET
+      value: test
+    - name: STARGATE_MEMORY_DIAGNOSTICS
+      value: "true"
+    - name: STARGATE_GITHUB_REPOS
+      value: rhpds/agnosticv,rhpds/agnosticd-v2,redhat-cop/agnosticv,redhat-cop/agnosticd
+    - name: STARGATE_JIRA_EMAIL
+      value: jkershaw@redhat.com
+    - name: STARGATE_API_KEY_LABELS
+      value: '{"629de852": "sha", "9691813b": "sha", "929e6e5f": "wharris", "95937b32": "jkershaw"}'
+    # glibc arena cap: the API's RSS is dominated by many small allocations
+    # across threads, and the default per-thread arenas pushed memory limits.
+    - name: MALLOC_ARENA_MAX
+      value: "2"
+
+    # --- secret references -------------------------------------------------
+    # infra01 owns stargate-secrets by hand (secrets.create: false), so the
+    # chart names the keys and never renders their contents.
+    - name: STARGATE_ADDITIONAL_API_KEYS
+      valueFrom:
+        secretKeyRef:
+          name: stargate-secrets
+          key: additional-api-keys
+    - name: STARGATE_READONLY_API_KEYS
+      valueFrom:
+        secretKeyRef:
+          name: stargate-secrets
+          key: readonly-api-keys
+    - name: STARGATE_LLM_HEALTH_TARGETS
+      valueFrom:
+        secretKeyRef:
+          name: stargate-secrets
+          key: llm-health-targets
+    - name: STARGATE_GEOLUX_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: stargate-secrets
+          key: geolux-api-key
+    - name: STARGATE_AAP_EVENT0_PASS
+      valueFrom:
+        secretKeyRef:
+          name: stargate-secrets
+          key: aap-event0-pass
+    # AgnosticV reads the GitHub token; the same key is referenced under a
+    # second name because live does.
+    - name: STARGATE_AGNOSTICV_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: stargate-secrets
+          key: github-token
+
+    # --- RHDP overlay ------------------------------------------------------
+    # Endpoints of collectors that leave the OSS core at M4 (AAP Event0,
+    # Demolition, Labagator, Sandbox-API, GeoLux) and the RHDP credential
+    # rotation dashboard. Present here for fidelity; they move to
+    # values-overlay.yaml when the repo splits.
+    - name: STARGATE_AAP_EVENT0_URL
+      value: https://event0.apps.ocpv-infra01.dal12.infra.demo.redhat.com
+    - name: STARGATE_AAP_EVENT0_USER
+      value: monitor
+    - name: STARGATE_DEMOLITION_URL
+      value: http://coordinator-api.demolition-prod.svc:8000/api/v1
+    - name: STARGATE_LABAGATOR_URL
+      value: http://labagator-backend.labagator-prod.svc:8080/api/v1
+    - name: STARGATE_SANDBOX_API_METRICS_URL
+      value: http://sandbox-api.babylon-sandbox-api.svc:8080/metrics
+    - name: STARGATE_GEOLUX_URL
+      value: http://geolux-geolux.geolux.svc:8091
+    - name: STARGATE_ROTATION_SYNC_ENABLED
+      value: "true"
+    - name: STARGATE_ROTATION_LINKS
+      value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:94a5eb10f093690aa9b1ac27b95008085fc3141338159b8b04966e521183483b
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:14fea1f0d2a2d31cb79a344cb19847310fc9fb6beafb1baa4b5701a82869e4c1
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -62,6 +176,12 @@ scanner:
 babylonWorker:
   image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:945cc2f3bab73d1d563c4e52739d4f72d1f66a89e8ea9070613a495c72c1f895
   interval: 180
+  # Live scope is these five, not the eight the scheduler scans. That gap is
+  # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
+  # changes how much the Babylon worker collects, so it is left as-is and
+  # flagged rather than silently aligned.
+  clusters: ocpv03,ocpv06,ocpv07,ocpv08,ocpv09
+  workshopProvisionNamespaces: "-A"
   resources:
     requests:
       cpu: 100m
@@ -87,6 +207,11 @@ routes:
 oauth:
   enabled: true
   cookieSecret: ""  # Set at install time: --set oauth.cookieSecret=$(openssl rand -hex 16)
+
+# infra01's stargate-secrets is hand-managed (11 keys). The chart must never
+# render over it: the values-driven Secret only carries three of those keys.
+secrets:
+  create: false
 
 # User-workload monitoring is enabled on infra01 (`cluster-monitoring-config`:
 # `enableUserWorkload: true`), so these resources are reconciled by

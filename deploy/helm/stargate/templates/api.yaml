@@ -63,6 +63,18 @@ spec:
               value: {{ .Values.api.env.STARGATE_INVESTIGATE_MAX_PER_SCAN | default "10" | quote }}
             - name: STARGATE_INVESTIGATE_PATTERN_DEDUP_HOURS
               value: {{ .Values.api.env.STARGATE_INVESTIGATE_PATTERN_DEDUP_HOURS | default "2" | quote }}
+            # The DB-size budget is compared against the volume the database
+            # lives on. 60 (the code default) is a laptop-scale figure and
+            # reports a permanent critical on any real install.
+            - name: STARGATE_DB_SIZE_BUDGET_GB
+              value: {{ .Values.api.env.STARGATE_DB_SIZE_BUDGET_GB | default "60" | quote }}
+            # Read by the snapshot-cleanup loop (api/app.py). They were listed
+            # in both values files for months without any template rendering
+            # them, so the knob looked configurable and was not.
+            - name: STARGATE_SCAN_SNAPSHOT_RETENTION_DAYS
+              value: {{ .Values.api.env.STARGATE_SCAN_SNAPSHOT_RETENTION_DAYS | default "7" | quote }}
+            - name: STARGATE_SCAN_SNAPSHOT_CLEANUP_BATCH
+              value: {{ .Values.api.env.STARGATE_SCAN_SNAPSHOT_CLEANUP_BATCH | default "1000" | quote }}
             - name: STARGATE_GATE_SOURCE_INGESTION
               value: {{ .Values.api.env.STARGATE_GATE_SOURCE_INGESTION | default "false" | quote }}
             - name: STARGATE_GATE_DIAGNOSIS_CLAIMS
@@ -135,6 +147,7 @@ spec:
             timeoutSeconds: 3
         {{- if .Values.oauth.enabled }}
         - name: oauth-proxy
+          imagePullPolicy: Always
           image: {{ .Values.oauth.image | default "registry.redhat.io/openshift4/ose-oauth-proxy:latest" }}
           ports:
             - containerPort: 4180

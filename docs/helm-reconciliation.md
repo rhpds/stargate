@@ -6,6 +6,12 @@ been changed out of band ever since. This document records the size of that gap,
 what an upgrade would actually do, and the three ways to close it. It does not
 recommend running an upgrade.
 
+> **Status 2026-12-09:** posture (c) is being executed. The values half is
+> classified in [helm-values-classification.md](helm-values-classification.md);
+> the chart now renders the live pod templates except for ten env entries whose
+> values equal the code defaults. The measurements below are from 2026-11-21 and
+> predate this week's 8-cluster onboarding.
+
 ## The release as it stands
 
 | Field | Value |
