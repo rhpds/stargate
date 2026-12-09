@@ -112,6 +112,9 @@ class CriterionResult(BaseModel):
     name: str
     required: bool
     passed: Optional[bool]
+    # Absent from responses that predate the field, and from stored rows that
+    # were written before it: None means "presence was not recorded", not false.
+    present: Optional[bool] = None
 
 
 class EvaluateResponse(BaseModel):

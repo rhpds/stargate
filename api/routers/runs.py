@@ -321,7 +321,8 @@ def evaluate_stage(run_id: str, stage_id: str, req: EvaluateRequest,
     repository.update_stage(db, run_id, stage_id, status=stage_status, result=stage_result)
 
     criteria = [
-        {"name": c.name, "required": c.required, "passed": c.passed}
+        {"name": c.name, "required": c.required, "passed": c.passed,
+         "present": c.present}
         for c in result.criteria_results
     ]
 

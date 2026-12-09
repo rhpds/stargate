@@ -110,8 +110,8 @@ class TestFailureSummarizer:
             failure_class=failure_class,
             message="Required criteria failed: service_has_ready_endpoints",
             criteria_results=[
-                CriterionResult(name="service_exists", required=True, passed=True),
-                CriterionResult(name="service_has_ready_endpoints", required=True, passed=False),
+                CriterionResult(name="service_exists", required=True, passed=True, present=True),
+                CriterionResult(name="service_has_ready_endpoints", required=True, passed=False, present=True),
             ],
         )
 
@@ -121,7 +121,7 @@ class TestFailureSummarizer:
             outcome=StageOutcome.PASS,
             message="All criteria passed",
             criteria_results=[
-                CriterionResult(name="namespace_exists", required=True, passed=True),
+                CriterionResult(name="namespace_exists", required=True, passed=True, present=True),
             ],
         )
 
@@ -205,9 +205,9 @@ class TestRubricProposer:
             failure_class=None,
             message="Required criteria failed",
             criteria_results=[
-                CriterionResult(name="service_exists", required=True, passed=True),
-                CriterionResult(name="route_exists", required=True, passed=False),
-                CriterionResult(name="service_has_ready_endpoints", required=True, passed=False),
+                CriterionResult(name="service_exists", required=True, passed=True, present=True),
+                CriterionResult(name="route_exists", required=True, passed=False, present=True),
+                CriterionResult(name="service_has_ready_endpoints", required=True, passed=False, present=True),
             ],
         )
         diff = propose_new_failure_class("run-001", rubric, result)
@@ -243,7 +243,7 @@ class TestRubricProposer:
             outcome=StageOutcome.FAIL,
             failure_class=None,
             criteria_results=[
-                CriterionResult(name="route_exists", required=True, passed=False),
+                CriterionResult(name="route_exists", required=True, passed=False, present=True),
             ],
         )
         diff = propose_new_failure_class("run-001", rubric, result)
@@ -285,7 +285,7 @@ class TestRunbookProposer:
             outcome=StageOutcome.FAIL,
             failure_class="totally_unknown",
             criteria_results=[
-                CriterionResult(name="check1", required=True, passed=False),
+                CriterionResult(name="check1", required=True, passed=False, present=True),
             ],
         )
         update = propose_runbook_update("run-001", result)

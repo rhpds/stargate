@@ -11,6 +11,12 @@ class CriterionResult:
     name: str
     required: bool
     passed: bool | None
+    # Whether the evidence carried this key at all. `passed` alone cannot say:
+    # an absent key and a present-but-falsy value are both False (P0.3,
+    # docs/review-2026-11-23.md). This field records the distinction without
+    # changing what `passed` means, so the absent-key rate can be measured
+    # from evaluations.criteria_results before anyone changes the scoring.
+    present: bool
 
 
 @dataclass
@@ -54,12 +60,14 @@ def evaluate_rubric(rubric: Rubric, evidence: dict[str, object]) -> EvaluationRe
     timeout = rubric.timeout_seconds
 
     for criterion in rubric.entry_criteria:
+        present = criterion.name in evidence
         value = evidence.get(criterion.name)
-        passed = None if criterion.name in evidence and value is None else _is_truthy(value)
+        passed = None if present and value is None else _is_truthy(value)
         criteria_results.append(CriterionResult(
             name=criterion.name,
             required=criterion.required,
             passed=passed,
+            present=present,
         ))
         # Unknown entries must not hide a later observed required failure.
         # Resolve unknowns only after examining the remaining criteria.
@@ -85,12 +93,14 @@ def evaluate_rubric(rubric: Rubric, evidence: dict[str, object]) -> EvaluationRe
             )
 
     for criterion in rubric.exit_criteria:
+        present = criterion.name in evidence
         value = evidence.get(criterion.name)
-        passed = None if criterion.name in evidence and value is None else _is_truthy(value)
+        passed = None if present and value is None else _is_truthy(value)
         criteria_results.append(CriterionResult(
             name=criterion.name,
             required=criterion.required,
             passed=passed,
+            present=present,
         ))
 
     required_failures = [c for c in criteria_results if c.required and c.passed is False]

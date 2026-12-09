@@ -177,6 +177,60 @@ class TestCriteriaResults:
         assert len(failed) >= 1
 
 
+# --- Presence tracking (P0.3 measurement) ---
+
+class TestCriteriaPresence:
+    """`present` records the evidence key, `passed` keeps its old meaning.
+
+    An absent key and a key that is present but falsy both produce
+    `passed is False` today; only `present` tells them apart. These tests pin
+    both halves: the new field, and the scoring that must not move.
+    """
+
+    def _criterion(self, result, name="namespace_exists"):
+        return next(c for c in result.criteria_results if c.name == name)
+
+    def test_absent_key_is_not_present_and_still_fails(self):
+        result = evaluate_rubric(make_namespace_rubric(), {})
+        criterion = self._criterion(result)
+        assert criterion.present is False
+        assert criterion.passed is False
+        assert result.outcome == StageOutcome.FAIL
+
+    def test_present_but_none_is_present_and_unobserved(self):
+        result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": None})
+        criterion = self._criterion(result)
+        assert criterion.present is True
+        assert criterion.passed is None
+        assert result.outcome == StageOutcome.INDETERMINATE
+
+    def test_present_truthy_keeps_passing(self):
+        result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": True})
+        criterion = self._criterion(result)
+        assert criterion.present is True
+        assert criterion.passed is True
+        assert result.outcome == StageOutcome.PASS
+
+    def test_present_falsy_is_present_and_still_fails(self):
+        result = evaluate_rubric(make_namespace_rubric(), {"namespace_exists": False})
+        criterion = self._criterion(result)
+        assert criterion.present is True
+        assert criterion.passed is False
+        assert result.outcome == StageOutcome.FAIL
+
+    def test_entry_criterion_records_presence_too(self):
+        evidence = {
+            "service_exists": False,
+            "route_exists": True,
+            "service_has_ready_endpoints": True,
+            "health_endpoint_returns_200": True,
+        }
+        result = evaluate_rubric(make_route_rubric(), evidence)
+        criterion = self._criterion(result, "service_exists")
+        assert criterion.present is True
+        assert criterion.passed is False
+
+
 # --- Fixture-based tests ---
 
 class TestFixtureRuns:
