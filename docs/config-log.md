@@ -1311,3 +1311,18 @@ backfill is a separate decision; and 13 new events is a small morning sample,
 so the 23% is direction, not a rate. `/health` remains `degraded` on
 `tier3: stale` for ocpv04 alone — the pre-existing sweep arithmetic, older
 than any of this.
+
+## 2026-12-09 ~15:35–15:50 — two data repairs, both undo-kept
+
+In the 23 Nov tradition: single-purpose, reversible, counts verified. No
+image changed and no running code is touched by either.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~15:35 | `evaluations.cluster_name` | **2,862 rows** `kubeconfig:<cluster>` → `<cluster>`; undo table `evaluations_kc_rename_undo_20261209` | `#227` stopped writing the prefixed form at 01:13, but history kept it, so every cluster-grouped query still carried credential probes as pseudo-clusters. Verified: zero prefixed rows remain; the renamed rows now count under `ocpv01`…`ocpv09`. | `UPDATE evaluations e SET cluster_name=u.old_cluster_name FROM evaluations_kc_rename_undo_20261209 u WHERE e.id=u.id;` |
+| ~15:50 | `source_events.failure_class` + linked `evaluations.failure_class` | **7,993 of 50,009** signal-bearing unclassified AAP events re-classified; `unclassified` 77,472 → 69,479; undo log `aap_class_undo.jsonl` (7,993 lines); human-corrected evaluations skipped by the script | `#229` healed the stored text but the ingest update path never re-classifies, and `#228`'s patterns only apply forward. Dry-run reviewed before applying: top gains `ansible_playbook_bug` 1,572, `json_decode_error` 1,276, `argocd_convergence_timeout` 820, `olm_installplan_timeout` 701; every touched row was state `new` — no reviewed or suppressed event affected. The remaining 42,016 signal-bearing rows match no pattern and stay unclassified honestly; the 27,463 no-signal rows are the collector-level gap that only upstream enrichment fixes. | replay the undo log per line: `UPDATE source_events SET failure_class=<old> WHERE id=<id>`, and the same class for evaluations linked through `source_event_id`. |
+
+The re-classification is `scripts/backfill_aap_classification.py` (committed
+with this entry): dry-run by default, `--apply --backup` writes the JSONL
+undo log before updating, classification mirrors ingest exactly (registry
+lookup on `error + failing_task + role`, source `aap2_grafana`).
