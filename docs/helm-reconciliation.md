@@ -1,175 +1,449 @@
-# Helm reconciliation: what it would take, and whether to do it
+# Helm reconciliation: what an upgrade would do, and why it is not Friday's job
 
-Production in the `stargate` namespace is not described by the Helm release that
-owns it. The release has not been applied since 2026-07-17; the Deployments have
-been changed out of band ever since. This document records the size of that gap,
-what an upgrade would actually do, and the three ways to close it. It does not
-recommend running an upgrade.
+Production in the `stargate` namespace is still not described by the Helm release
+that claims to own it. The release has not been applied since 2026-07-17; the
+Deployments have been changed out of band ever since.
 
-> **Status 2026-12-09:** posture (c) is being executed. The values half is
-> classified in [helm-values-classification.md](helm-values-classification.md);
-> the chart now renders the live pod templates except for ten env entries whose
-> values equal the code defaults. The measurements below are from 2026-11-21 and
-> predate this week's 8-cluster onboarding.
+> **Status 2026-12-09 — re-measured against the live namespace.** Posture (c)
+> (fix the chart for installs, never upgrade production) has been executed for
+> the pod templates: the chart now renders the same images and, except for ten
+> env entries on `api`, the same pod templates as live. That is the good news,
+> and it is why the upgrade looks tempting.
+>
+> The bad news is what the 21 November edition of this document could not see.
+> A plain `helm upgrade` today fails immediately on an ownership conflict; the
+> obvious flag to get past it (`--take-ownership`) then walks into two immutable
+> PVCs; and clearing those PVCs is precisely what removes the last obstacle
+> between the release and a **silent deletion of `Secret/stargate-secrets`**.
+> The upgrade also rolls `api` and `scheduler` *before* it reports failure, so
+> "the upgrade failed, therefore nothing changed" is not true either.
+>
+> That Secret deletion is not hypothetical. The live `stargate-secrets` was
+> created **2026-07-17T23:05:03Z — 34 minutes after revision 7 was marked
+> failed**, while every Deployment this release manages dates from May–June. The
+> namespace has already been through the delete-and-restore cycle this document
+> warns about at least once.
+>
+> **Recommendation: do not run an upgrade on Friday.** Do the two preparatory
+> changes (PVC adoption in the chart; `helm.sh/resource-policy: keep` on the live
+> Secret), land #250 (the image pins) so the chart matches production, land the
+> monitoring-threshold correction, and give the upgrade its own day with a clean
+> `--dry-run=server` first. Sequence in [§5](#5-the-friday-sequence).
 
-## The release as it stands
+## 1. What an upgrade does, in the order helm does it
 
-| Field | Value |
-|---|---|
-| Release | `stargate`, revision 7 |
-| Status | `failed` — `Upgrade "stargate" failed: context deadline exceeded` |
-| First deployed | 2026-06-12 |
-| Last attempt | 2026-07-17 (over four months before this document) |
-| Chart version | 1.0.0 |
-| Images in stored values | `:latest` for api, scanner, babylonWorker, frontend |
-| `oauth.cookieSecret` | present in stored values, and nowhere else |
+Helm 3.17 runs three passes, and the ordering is the entire story. Sources are
+read from the tag of the installed binary (`v3.17.3+ge4da497`):
 
-The `failed` status is itself a problem: `helm upgrade` on a failed release is
-allowed, but `helm rollback` and `helm history` are already unreliable here, and
-any tooling that treats `deployed` as a precondition will misbehave.
-
-## What an upgrade would change today
-
-A straight `helm upgrade` with the current chart and `values-infra01.yaml` is not
-a no-op. It is a full-namespace rollout with several destructive changes.
-
-### API Deployment
-
-The `api` container has 51 env vars live and 31 in the chart:
-
-| Direction | Count | Examples |
+| Pass | Where | Behaviour |
 |---|---|---|
-| Live only | 28 | adjudication config, AAP and GeoLux endpoints, `ROTATION_SYNC_ENABLED`, `AUTO_INVESTIGATE`, `DRY_RUN`, `EXECUTION_TARGET`, `MALLOC_ARENA_MAX` |
-| Chart only | 8 | six `STARGATE_GATE_*` (all `false`), `STARGATE_JIRA_PROJECT`, `STARGATE_JIRA_ISSUE_TYPE` |
-| Changed | 4 | `STARGATE_GATE_SOURCE_INGESTION` (`true` → `false`), `STARGATE_INVESTIGATE_MAX_PER_DAY` (400 → 200), `STARGATE_JIRA_URL`, `STARGATE_LITELLM_URL` |
+| 1. Ownership | `pkg/action/upgrade.go` → `existingResourceConflict` | For each object in the new manifest but *not* in the old one, if it exists and lacks this release's ownership metadata, **abort before writing anything** |
+| 2. Update | `pkg/kube/client.go` → `Client.Update`, `target.Visit` | Patch every object in kind order (`pkg/releaseutil/kind_sorter.go: InstallOrder`). A rejected patch is **collected and the pass continues**; the upgrade is reported failed at the end |
+| 3. Delete | `pkg/kube/client.go`, `original.Difference(target)` | Delete objects in the old manifest and not the new one — **only if pass 2 collected zero errors**, and delete failures are logged, never fatal |
 
-Three of those deserve to be called out individually:
+That gives four surprises, in this order:
 
-- **`STARGATE_DRY_RUN`** is dropped, and the code default is `"false"`
-  (`api/routers/_shared.py`). Live is `true`. Losing the var silently turns
-  remediation from a dry run into an executing one. This is the single most
-  dangerous line in the diff.
-- **`STARGATE_LITELLM_URL`** reverts to `https://litellm.example.com/...`.
-  Every LLM call fails.
-- **`STARGATE_GATE_SOURCE_INGESTION`** flips to `false`, stopping ingestion.
+| # | Object | Pass | Result |
+|---|---|---|---|
+| 1 | `ServiceMonitor/stargate-api`, `PrometheusRule/stargate-alerts` | ownership | upgrade aborts, nothing written |
+| 2 | `PVC/stargate-postgres-pvc` | update | patch rejected (`spec is immutable`), **pass continues** |
+| 3 | `Deployment/stargate-api`, `Deployment/stargate-scheduler` | update | patched and **rolled**, even though the upgrade is then reported failed |
+| 4 | `Secret/stargate-secrets` | delete | deleted, **silently**, and only if passes 1–3 all succeed |
 
-The `oauth-proxy` sidecar has 32 env vars live and 0 in the chart, and its args
-differ by `--skip-auth-regex=^/mcp`. An apply removes the skip, so MCP clients
-start receiving login redirects.
+The consequences are counter-intuitive and worth stating plainly:
 
-### Other Deployments
+- The PVC rejection is **not** a brake on the Deployments. It is only a brake on
+  the delete pass. `PersistentVolumeClaim` sorts before `Deployment` in
+  `InstallOrder`, but a rejected PVC patch does not stop the visit.
+- Therefore every failed upgrade attempt that got as far as patching — revisions
+  2 and 4 (an invalid `api` env entry), 3, 5 and 6 (the PVC) — also patched
+  whatever sorted after the failing object. A `failed` release status does not
+  mean nothing was written. Revisions 1 and 7 failed with `context deadline
+  exceeded`, which says nothing about what ran.
+- Consequently the PVC rejection is the only thing currently preventing the
+  Secret deletion, and "fix the PVCs" is the action that arms it.
 
-- **scheduler** — the chart puts the flags in `command`; live keeps
-  `["python3", "-m", "cli.scheduler"]` and puts the same flags in `args`. Same
-  behaviour, different pod template, so a restart. Three env vars are live-only:
-  `STARGATE_CLUSTERS`, `STARGATE_ROUTE_PROBE`, `STARGATE_ROUTE_PROBE_TIMEOUT`.
-- **postgres** — `PGDATA` is live-only. Adding it changes the template, so the
-  database restarts for no reason.
-- **babylon-worker** — `STARGATE_CLUSTERS` and
-  `STARGATE_WORKSHOP_PROVISION_NAMESPACES` are live-only.
-- **frontend** — the only difference is `imagePullPolicy`, which the chart omits
-  and Kubernetes defaults to `IfNotPresent` while live says `Always`.
-- Every Deployment's `imagePullPolicy` follows the same pattern.
+### 1.1 The ownership conflict (fires first, writes nothing)
 
-### Objects that would fail or break
+`ServiceMonitor/stargate-api` and `PrometheusRule/stargate-alerts` were created
+by hand on 2026-11-24, after the metrics review found 356 metric lines with
+nothing scraping them (the template's own comment dates the finding to the 23rd;
+the objects themselves say 24 Nov 16:20Z). The chart was taught to render them
+later. Neither carries `meta.helm.sh/release-name` or
+`app.kubernetes.io/managed-by`.
 
-| Object | Problem |
+They are in the new manifest and not in revision 7's, so `existingResourceConflict`
+examines them first and refuses:
+
+```
+Unable to continue with update: ServiceMonitor "stargate-api" in namespace
+"stargate" exists and cannot be imported into the current release: invalid
+ownership metadata
+```
+
+This has never actually fired, because `monitoring.enabled` postdates the last
+upgrade attempt — the error is new, not a regression.
+
+The hand-made `ServiceMonitor` is byte-identical to the chart's (labels and spec),
+so adopting it is a no-op. The `PrometheusRule` is not identical — see §3 — and
+that is a live bug independent of the upgrade.
+
+`--take-ownership` is the documented escape hatch and it is weaker than it
+looks: `pkg/action/validate.go: requireAdoption` only checks that the object
+exists. It requires no pre-existing helm metadata, so it will adopt both objects
+and stamp them with this release's ownership as part of the patch.
+
+### 1.2 The two PVCs (fails safely, but does not stop anything else)
+
+Both PVCs predate the chart. The chart renders them unconditionally from
+`postgres.storage` and `scanHistory.storage`, with no `storageClassName`:
+
+| PVC | Chart | Live | Immutable field that differs |
+|---|---|---|---|
+| `stargate-postgres-pvc` | 80Gi, RWO, no class | 300Gi, RWO, `ocs-storagecluster-ceph-rbd` | size (a shrink) and `storageClassName` |
+| `stargate-scan-history-pvc` | 10Gi, RWX, no class | 10Gi, RWX, `ocs-storagecluster-cephfs` | `storageClassName` |
+
+The API server names the rule: *"spec is immutable after creation except
+resources.requests and volumeAttributesClassName for bound claims"*.
+`resources.requests` may grow, never shrink; `storageClassName` may not change at
+all. Matching the numbers would fix the first field and not the second — the
+StorageClass only compares equal if the template learns to set it, which means
+hardcoding infra01's storage classes into the chart.
+
+Adopting the existing claims is the smaller change: render the PVCs only when
+`postgres.existingClaim` / `scanHistory.existingClaim` are unset, and take the
+claim names from values. `values-infra01.yaml` sets both, and the upgrade becomes
+a no-op on the two objects instead of a rejection. Neither PVC is managed by the
+chart today in any meaningful sense — it has never successfully written to either.
+
+### 1.3 The Deployments roll anyway
+
+Because pass 2 continues past the PVC error, the `api` and `scheduler` pod
+templates are patched before the upgrade reports failure. `api` has 63 env
+entries in the render versus 53 live (all ten are no-ops, §2), so the patch is
+non-empty and the Deployment rolls. `scheduler` differs by one entry.
+
+This is not dangerous by itself — the rendered templates are otherwise identical
+— but it means the existing failure mode is not the pause button people assume
+it is. Any future chart change to those two templates will reach production on
+the next failed attempt.
+
+### 1.4 The Secret (the reason not to "just add `--take-ownership`")
+
+`Secret/stargate-secrets` is in revision 7's stored manifest, rendered by the
+chart back when `secrets.create` defaulted to true. It contains three keys with
+empty values:
+
+```
+admin-api-key, litellm-api-key, postgres-password
+```
+
+The live object is hand-managed, has **eleven** keys, and carries no release
+annotations at all:
+
+```
+aap-event0-pass, additional-api-keys, admin-api-key, geolux-api-key,
+github-token, jira-token, litellm-api-key, llm-health-targets,
+postgres-password, readonly-api-keys, sandbox-api-token
+```
+
+Since 2026-11 (`values-infra01.yaml: secrets.create: false`) the chart renders no
+Secret by that name. It is therefore in the delete set of every upgrade, and pass
+3 removes it. Two properties make this the worst of the four:
+
+- **It cannot fail.** Pass 3 logs a failed delete and moves on
+  (`c.Log("Failed to delete %q, err: %s", …); continue`). No error, no rollback.
+- **It is not the outage, it is the time bomb.** Every pod already has those
+  values in its environment; Kubernetes does not re-read `secretKeyRef` for a
+  running pod. Postgres keeps serving, the API keeps answering. The damage
+  appears at the *next* pod start — a reschedule, a node drain, a rolling update,
+  a `postgres` restart — which then fails with `CreateContainerConfigError` on
+  `api`, `scheduler`, `babylon-worker` and `postgres` alike.
+
+And `api`/`scheduler` are rolling in the same upgrade (§1.3), so the window
+between "Secret deleted" and "first new pod needs it" is measured in seconds.
+Under the default `RollingUpdate` strategy the old pods keep serving while the
+new ones are stuck, so it presents as a rollout that never finishes rather than
+an immediate blackout — which is worse for diagnosis: the release says
+`deployed`, the chart no longer renders the Secret, and re-running the upgrade
+does not bring it back.
+
+There is direct evidence that this has already happened once. The live Secret's
+`metadata.creationTimestamp` is **2026-07-17T23:05:03Z**. Revision 7 was marked
+failed at 2026-07-17T22:30:45Z, and `Secret/stargate-oauth-cookie` was created at
+22:37:50Z the same evening. The five Deployments this release manages and both
+PVCs all date from 2026-05-26 to 2026-06-12, so nothing else in this namespace
+was being rebuilt that night: the sequence was `stargate-kubeconfigs` at 22:11Z
+(before the attempts), the upgrade attempts at 22:29–22:30Z, the OAuth cookie at
+22:37Z, and `stargate-secrets` not until 23:05Z. The release history cannot say
+why, because Helm records what it deployed and not what it deleted; but two
+Secrets created in the 35 minutes after the last attempt, on an evening when
+nothing else in the namespace was created, is a delete-and-restore cycle and not
+a coincidence.
+
+The naive fix — set `secrets.create: true` and let the chart own the object — is
+worse than it looks. The template renders four keys. Helm's three-way merge would
+null out the seven keys the manifest no longer mentions, including the AAP token
+and the read-only API keys, and would write empty strings into the three it does
+render unless every value is supplied.
+
+**The cheap fix is an annotation, not a chart change.** Helm's delete pass skips
+any object carrying
+
+```
+helm.sh/resource-policy: keep
+```
+
+(`pkg/kube/resource_policy.go`: `ResourcePolicyAnno = "helm.sh/resource-policy"`,
+`KeepPolicy = "keep"`; checked in `Client.Update` before calling
+`deleteResource`). Annotating the live Secret once makes every future
+upgrade — and `helm uninstall` — leave it alone, permanently and without the
+chart rendering it. That is the one production-side action this document
+recommends doing *before* any upgrade attempt.
+
+## 2. What the chart now matches, measured
+
+Rendered with `helm template stargate deploy/helm/stargate -f deploy/helm/stargate/values-infra01.yaml`
+and compared per container against `oc get deploy -o json`.
+
+**Two renders matter here, and they differ.** `main` still pins the 2026-12-08
+builds; the images running in production are the 2026-12-09 21:21Z rollout.
+PR #250 (`pr/release-2026-12-09-images`, unmerged) exists to close exactly that
+gap. Measured from `main`, an upgrade would roll `api` **backwards** to the
+previous api digest and swap both scanner images for older digests — which is the
+single strongest argument for landing #250 before attempting anything:
+
+| Deployment | Image on `main` | With #250 = live | Pod template |
+|---|---|---|---|
+| `stargate-api` | `stargate-api@sha256:37ce1ea1…` (previous build) | `…@sha256:416f8fc0…` | 63 env vs 53 live; nothing else differs |
+| `stargate-scheduler` | `stargate-scanner@sha256:14fea1f0…` | `…@sha256:653123da…` | one env entry differs |
+| `stargate-babylon-worker` | `stargate-scanner@sha256:945cc2f3…` | `…@sha256:653123da…` | identical |
+| `stargate-frontend` | `stargate-frontend@sha256:1eb63657…` | same | identical |
+| `stargate-postgres` | `postgres:15` | same | identical |
+
+Replicas, `imagePullPolicy`, `command`, `args` and resource requests/limits are
+identical on all five. There are no checksum annotations on any pod template, so
+a change to a ConfigMap or Secret does not roll anything by itself.
+
+**The ten `api` additions are all no-ops.** Each equals the default the code
+already applies when the variable is unset:
+
+| Env | Value | Code default |
+|---|---|---|
+| `STARGATE_GATE_DIAGNOSIS_CLAIMS` … `_SLACK_DELIVERY`, `_TREND_DETECTION` (6) | `false` | falsy (`engine/functional_alignment.py:31`) |
+| `STARGATE_JIRA_PROJECT` | `""` | `""` (`functional_alignment.py:511`) |
+| `STARGATE_JIRA_ISSUE_TYPE` | `Task` | `Task` (`functional_alignment.py:514`) |
+| `STARGATE_SCAN_SNAPSHOT_RETENTION_DAYS` | `7` | `7` (`api/app.py:1485`) |
+| `STARGATE_SCAN_SNAPSHOT_CLEANUP_BATCH` | `1000` | `1000` (`api/app.py:1486`) |
+
+The only *semantic* difference in the whole render is three secret references
+gaining `optional: true` — `STARGATE_GITHUB_TOKEN` and `STARGATE_JIRA_TOKEN` on
+`api`, `STARGATE_SANDBOX_API_TOKEN` on `scheduler`. All three keys exist, so this
+changes the failure mode (a missing key no longer blocks the pod) and nothing
+else.
+
+### What the 21 November edition got wrong
+
+Four claims in the previous version of this document are no longer true, and one
+of them was described as "the single most dangerous line in the diff":
+
+| 21 Nov claim | Measured 2026-12-09 |
 |---|---|
-| `PersistentVolumeClaim/stargate-postgres-pvc` | chart asks 40Gi, live is 80Gi. Shrinking a bound PVC is rejected, so the upgrade fails. |
-| `ServiceAccount/stargate-frontend` | rendered **twice** in `templates/rbac.yaml`. The second copy sets an oauth redirect annotation pointing at Route `stargate-frontend`, which does not exist; live points at Route `stargate`. Applying risks a login redirect loop. |
-| `Secret/stargate-secrets` | the chart renders three keys with empty values; live has eleven. Helm's three-way merge preserves the live values only because they differ from the stored empty strings. If anyone ever renders the chart with those values set, the live admin key and database password are overwritten. |
+| `STARGATE_DRY_RUN` is dropped, silently enabling execution | rendered with `value: "true"`, identical to live |
+| images in stored values are `:latest` | stored values are `:latest`, but the render pins all four digests — they match the running pods once #250 is applied |
+| `ServiceAccount/stargate-frontend` is rendered twice, with an oauth annotation pointing at a non-existent Route | rendered once, no annotation (revision 7's stored manifest does contain the duplicate — the chart has since been fixed) |
+| `stargate-postgres-pvc`: chart asks 40Gi, live 80Gi | chart asks 80Gi, live **300Gi** — and the deciding field is `storageClassName`, not size |
 
-### Objects the chart does not manage at all
+The structural blocker the document named — `api.env` being a literal map with
+no way to express `valueFrom` — is also fixed: `api.extraEnv` exists and the
+live secret references are rendered from it.
 
-`stargate-demo` (Deployment, Service, Route, Secret), `stargate-beat` and
-`stargate-worker` (both at 0 replicas), the `credential-replication` CronJob, the
-`allow-from-*` and `allow-geolux-to-postgres` NetworkPolicies, and
-`Role/RoleBinding stargate-scanner-portforward`. A Helm upgrade will not touch
-these, which is fine, but it means the chart cannot be described as the source
-of truth for the namespace even after reconciliation.
+The document was also wrong about ordering, in the reassuring direction: it
+presented the upgrade as "the failure aborts everything". It does abort the
+deletes, and it does not abort the Deployments.
 
-## Structural blocker
+## 3. If it went through
 
-`api.env` in values is a literal map. There is no `extraEnv`, `extraEnvFrom`, or
-any way to express `valueFrom.secretKeyRef`. Eleven of the live env vars are
-secret references — the five migrated on 2026-11-25 plus the admin key, LiteLLM
-key, GitHub token, Jira token, Postgres password and AAP token. Faithful
-reconciliation therefore **requires a chart change**, not just a values change:
-either a raw env list (`toYaml` of arbitrary entries, so `valueFrom` can be
-expressed) or an `envFrom`-style secret map.
+After the ownership conflict and both PVCs are cleared (§5), and with #250
+applied so the image pins match production, a successful upgrade would do:
 
-## Three postures
+- **`api` rolls** (2 replicas): ten env entries appear, two refs become
+  optional. Same image either way, so the restart is cosmetic. **Without #250**
+  it is not cosmetic: `api` goes back to the previous digest and both scanner
+  deployments get older digests.
+- **`scheduler` rolls** (1 replica): same, one env entry and one optional ref.
+- **`postgres`, `frontend`, `babylon-worker` should not roll.** Their pod
+  templates are identical, so the three-way patch is empty and no restart
+  happens; the Postgres pod's age survives, which matters because a Postgres
+  restart is the one thing on this list that can turn into real downtime.
+- **`PrometheusRule/stargate-alerts` gets corrected**, and this is a live bug
+  independent of the upgrade:
 
-### (a) Make the chart faithful, then upgrade
+  ```diff
+  -      expr: count(count by (cluster) (stargate_cluster_health)) < 5
+  +      expr: count(count by (cluster) (stargate_cluster_health)) < 8
+  ```
 
-Add `extraEnv`, split the scheduler's `command`/`args`, add the missing env
-(`PGDATA`, `STARGATE_CLUSTERS`, probe vars, workshop vars), add
-`--skip-auth-regex`, encode per-Deployment `imagePullPolicy`, fix the duplicate
-ServiceAccount and its redirect annotation, set the PVC to 80Gi, and stop
-managing `stargate-secrets`. Then gate on a clean diff and upgrade.
+  The live rule still assumes the five-cluster fleet. With eight clusters of
+  which one is silent, the count is 7, the threshold is 5, and the alert stays
+  quiet. It is the alert for "a cluster is missing from the scan snapshot" and
+  it cannot fire until six clusters disappear at once. `helm template` renders
+  the corrected expression; the live object has the old one.
+- **`ServiceMonitor/stargate-api` is adopted** with no change.
+- **`Secret/stargate-secrets` is deleted** — unless it is annotated
+  `helm.sh/resource-policy: keep` first (§1.4). This is the only item in the
+  list whose damage is deferred, silent, and already evidenced once in this
+  namespace's past (§1.4).
 
-Honest cost: every one of the 28 live-only vars must be classified as
-intentional or incidental, which means reading the deployment history and
-asking about each. It also makes the chart a mirror of production rather than a
-design, and the next person to add an env var inherits the same two-place edit.
+## 4. Objects the release owns but no longer describes
 
-Blast radius: a rolling restart of api, scheduler, babylon-worker and frontend,
-plus a Postgres restart unless `PGDATA` is encoded exactly. No code changes —
-the digests stay the same.
+These carry `meta.helm.sh/release-name: stargate` and are in neither revision 6's
+nor revision 7's manifest. Helm will therefore neither update nor delete them;
+they will outlive the upgrade as orphans.
 
-### (b) Take Helm out of production
+| Object | State | Note |
+|---|---|---|
+| `Deployment/stargate-beat` | 0/0, celery beat | created with `kubectl apply`, adopted into the release, then scaled to zero. Dead. Its image is now the api digest; its last-applied config still says `:latest`. |
+| `Deployment/stargate-worker` | 0/0, celery worker | same, and also mounts `stargate-kubeconfigs`. Dead. |
+| `NetworkPolicy/allow-from-deepfield` | **live and effective** | empty `podSelector`, so it admits the whole `deepfield` namespace to every pod in `stargate`, on every port. NetworkPolicies are additive, so this widens `stargate-postgres-ingress` too: `deepfield` can still reach Postgres on 5432. `deepfield` was removed from the ecosystem in the README. |
+| `NetworkPolicy/allow-from-launchpad` | live and effective | same shape, for `partner-ai-launchpad`; presumably intentional. |
+| `NetworkPolicy/allow-geolux-to-postgres` | live and effective | **required functionality, not in the chart.** GeoLux reads the StarGate database. A greenfield install of this chart does not create this policy, so GeoLux is blocked on any fresh install and nothing in the chart says so. |
 
-Record that production is managed by `oc set` / `oc apply`, keep the chart for
-fresh installs, and stop pretending the release object describes the namespace.
-Cheapest and most truthful. The release secret stays as a failed relic, or is
-deleted once the history is exported.
+Not ours, and the chart is right not to touch them: `stargate-demo` (Deployment,
+Service, Route, Secret — a separate app in the same namespace, 20 days old),
+`NetworkPolicy/allow-from-platform-dashboard`, `NetworkPolicy/allow-from-router`
+(both hand-created, no release annotation).
 
-### (c) Fix the chart for installs only, never upgrade production
+## 5. The Friday sequence
 
-The same chart work as (a), with no upgrade attempted. New installs get a
-correct chart; production keeps drifting. This is (a) without the rollout.
+Nothing below has been executed. Steps 1–2 are read-only and already done; the
+rest is the decision list, and steps 3–4 are the two production-side writes that
+need approval.
 
-**Recommendation: (c).** The chart work in (a) is worth doing either way to make
-fresh installs correct, and nothing in the current drift is degrading. Then, if
-Helm ownership of production is wanted later, upgrade from a position where the
-chart is already faithful and the diff gate is empty — a separate decision, made
-on its own release day.
+1. **Back up the Secret before anything else.** It is the only object here whose
+   loss cannot be reconstructed from the chart.
 
-(a) should only be chosen deliberately, with the 28 vars adjudicated and a
-quiet window, and never as a side effect of "let's get Helm consistent again".
+   ```bash
+   oc get secret stargate-secrets -n stargate -o yaml \
+     > ~/stargate-secrets-$(date +%F).yaml   # contains credentials; keep it out of the repo
+   ```
 
-## The gate, if (a) is chosen
+2. **Re-check the four landmines**, because the chart moves:
 
-A raw `helm template` versus live comparison never converges: the API server
-defaults `protocol`, `weight`, `defaultMode`, probe thresholds and similar
-fields, and Helm adds its own labels. Compare server-side instead:
+   ```bash
+   helm template stargate deploy/helm/stargate -f deploy/helm/stargate/values-infra01.yaml > /tmp/render.yaml
+   helm --namespace stargate get manifest stargate > /tmp/rev7.yaml
+   # present in rev7, absent from render  -> helm deletes it
+   # present in render, absent from rev7  -> helm creates or adopts it
+   ```
 
-1. Render with the real deploy-time values. Never retype the cookie secret —
-   `--reuse-values` merges the stored release values (which hold
-   `oauth.cookieSecret`) and then overlays `-f values-infra01.yaml`, so the
-   digests win and the secret is carried forward unread.
-2. `kubectl diff -f <(helm template …)` against the live namespace. This is a
-   server-side dry run, so it shows the patch Kubernetes would actually compute.
-   Success condition: the diff contains only intended changes — ideally none,
-   which also means no unintended restarts.
-3. `helm upgrade --dry-run=server`. This is where the PVC shrink and the Secret
-   merge get rejected, before anything is written.
-4. Capture `oc get all,secret,configmap -o yaml` first, and keep the previous
-   ReplicaSets as rollback anchors.
+   Today that is `Secret/stargate-secrets` (delete) and
+   `ServiceMonitor/stargate-api`, `PrometheusRule/stargate-alerts` (adopt).
 
-Post-checks: only intended revisions bumped, `api` env count as expected,
-`/health` `ok` **from inside the pod** (the route serves the oauth login page
-for `/health`), `/mcp` returning 401 rather than a redirect, an oauth login
-round-trip, and the Postgres pod age unchanged.
+3. **Make the Secret un-deletable, first.** Before any upgrade is attempted:
 
-## Open decisions
+   ```bash
+   oc annotate secret stargate-secrets -n stargate helm.sh/resource-policy=keep --overwrite
+   ```
 
-- Which posture: (a), (b) or (c).
-- If (a): the 28 live-only env vars need an owner decision each. Several are
-  clearly intentional (`DRY_RUN`, `EXECUTION_TARGET`, the AAP/GeoLux endpoints);
-  the six `STARGATE_GATE_*` flags in the chart are off everywhere, so it is not
-  obvious they should be written into the Deployment at all.
-- Whether `stargate-secrets` should be a chart object at all, or a documented
-  prerequisite created before install.
-- Whether the failed v7 release object should be deleted once its values are
-  exported, so tooling stops treating it as a live release.
+   This is metadata only, changes no key, and takes effect for every future
+   upgrade and uninstall. It is also the step that makes the rest safe to
+   rehearse, so it should not wait for the upgrade decision.
+
+4. **Adopt the PVCs rather than resize them.** Add `postgres.existingClaim` and
+   `scanHistory.existingClaim` to the templates, default them empty (so
+   greenfield installs still get PVCs), and set both to the live claim names in
+   `values-infra01.yaml`. Setting `postgres.storage: 300Gi` alone does not work:
+   `storageClassName` is the field that cannot change.
+
+5. **Correct the live `PrometheusRule` in the meantime**, since it is a real
+   silent alert and a one-line change that needs no upgrade — but it *is* a
+   production write, so it belongs in the same approval window as step 3.
+   Confirm the live state first, then let either the reviewed `oc apply` or the
+   upgrade (step 6, where the diff makes it explicit) carry the corrected
+   expression:
+
+   ```bash
+   oc get prometheusrule stargate-alerts -n stargate \
+     -o jsonpath='{range .spec.groups[*].rules[*]}{.alert}{.record}{"\t"}{.expr}{"\n"}{end}'
+   ```
+
+   Expect `StarGateClusterMissing   count(count by (cluster) (stargate_cluster_health)) < 5`.
+
+6. **Only then, dry-run server-side.** Two prerequisites, not one: the PVCs are
+   adopted in the chart (step 4) *and* the ownership conflict of §1.1 is
+   resolved by `--take-ownership`. `--take-ownership` is available on the
+   installed helm (v3.17.3):
+
+   ```bash
+   helm upgrade stargate deploy/helm/stargate -n stargate \
+     -f deploy/helm/stargate/values-infra01.yaml \
+     --take-ownership --dry-run=server
+   ```
+
+   **Do not add `--reuse-values`.** Revision 7's stored values still contain
+   `oauth.cookieSecret`, and `values-infra01.yaml` sets
+   `oauth.cookieSecretExisting: true`. The chart refuses to render when both are
+   set (`oauth.yaml`: *"oauth.cookieSecret and oauth.cookieSecretExisting are
+   both set. Pick one"*), so `--reuse-values` fails the release at template time.
+   The stored values also pin `:latest`, which is the drift #250 closes.
+
+   The success condition is a diff containing only the `api`/`scheduler` env
+   additions and the `PrometheusRule` expression: no ownership-conflict abort, no
+   Secret delete, no PVC patch, no restart of `postgres`, no image change.
+
+7. **The upgrade itself is a separate decision**, on a day with a quiet window,
+   after #250 has landed. Nothing degrades by waiting: the drift is stable, and
+   the chart is already faithful enough that the eventual diff is eleven env
+   lines and an alert threshold.
+
+## 6. Open decisions
+
+- **Whether to upgrade production at all.** Posture (c) — chart correct for
+  installs, production managed by `oc` — is what has been executed so far and
+  remains the cheapest truthful position. The ownership conflict and the Secret
+  delete make (a) more expensive than the 21 November edition estimated.
+- **Whether `stargate-secrets` should be a release object at all.** With
+  `helm.sh/resource-policy: keep` on the live object, the release can keep
+  "owning" a Secret it never renders and the delete pass is inert. That is the
+  least invasive end state; the alternative is a one-time manifest cleanup.
+- **Whether the orphaned NetworkPolicies should be re-adopted or deleted.**
+  `allow-geolux-to-postgres` is load-bearing and missing from the chart;
+  `allow-from-deepfield` is a stale grant to a namespace that left the ecosystem.
+- **Whether `beat`/`worker` should be deleted.** They are 0-replica,
+  celery-era objects that no code path needs and the chart no longer describes.
+
+## Appendix — how this was measured
+
+Read-only against the cluster throughout; no `helm upgrade`, no `oc apply`, no
+`--dry-run=server` against the live namespace.
+
+```bash
+helm -n stargate history stargate                     # revision 7 failed, 2026-07-17
+helm -n stargate get manifest stargate    > /tmp/rev7.yaml
+helm template stargate deploy/helm/stargate -f deploy/helm/stargate/values-infra01.yaml > /tmp/render.yaml
+oc get deploy -n stargate -o json         > /tmp/live.json
+oc get pvc,secret,servicemonitor,prometheusrule,networkpolicy -n stargate -o json
+```
+
+The per-Deployment comparison is a structural diff of `image`, `env` (by name,
+comparing the whole entry including `valueFrom`), `command`, `args`,
+`imagePullPolicy`, `resources` and `replicas`, container by container. The
+manifest comparison is a set difference of `(kind, name)` between
+`/tmp/rev7.yaml` and `/tmp/render.yaml`.
+
+The pass ordering in §1 is not inferred from those diffs; it is read from the
+helm source at the tag matching the installed binary
+(`https://github.com/helm/helm/tree/v3.17.3`), files named per pass above. The
+cluster is OpenShift 4.18.16 / Kubernetes v1.31.8; nothing in those three
+functions is version-specific beyond helm 3.
+
+§2's image column comes from rendering the chart twice — once from `main`, once
+from `pr/release-2026-12-09-images` (#250) — and diffing both against
+`oc get deploy -o json`. The env comparisons are identical in both renders.
+
+The `stargate-secrets` creation timestamp is `metadata.creationTimestamp` from
+`oc get secret stargate-secrets -n stargate -o json`; the revision timestamps are
+`helm -n stargate history stargate -o json`; the `oauth.cookieSecret` trap in
+step 6 is `helm -n stargate get values stargate --revision 7 -o json`, where
+`oauth.cookieSecret` is set and every image is `:latest`.
