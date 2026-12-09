@@ -17,6 +17,19 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger("stargate.executor")
 
 
+def _gate_applies(gate_id: str, target: str) -> bool:
+    """Whether this remediation gate is consulted for `target`.
+
+    The bypass lives in api.action_gates so the preview and the executor cannot
+    disagree about which gates run; this only supplies the configured test
+    namespace.
+    """
+    from api.action_gates import applies
+    from api.routers._shared import TEST_NAMESPACE as test_namespace
+
+    return applies(gate_id, target, test_namespace)
+
+
 def _get_lab_execution_mode(db: Optional[Session], lab_code: Optional[str]) -> str:
     """Look up the per-lab execution mode. Returns 'recommend_only' by default."""
     if not db or not lab_code:
@@ -96,9 +109,11 @@ def execute_action(
         logger.warning(f"BLOCKED: {action_type} on {target_ns} — outside remediation namespace allowlist")
         return {"executed": False, "reason": "namespace_not_allowed", "namespace": target_ns, "audit_id": audit_id}
 
-    # Gate 0: lab execution mode (stargate-test always passes)
-    is_test_ns = target_ns == TEST_NAMESPACE
-    if not is_test_ns:
+    # Gates: lab execution mode, risk assessment and rate limiting. They are
+    # skipped together inside the test namespace — api.action_gates owns that
+    # list, and its test pins that the trio stays all-or-nothing, so asking this
+    # one gate is asking the group.
+    if _gate_applies("lab_execution_mode", target_ns):
         mode = _get_lab_execution_mode(db, lab_code)
         if mode == "recommend_only":
             _update_audit(db, audit_id, "skipped_recommend_only")
