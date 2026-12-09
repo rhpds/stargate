@@ -39,8 +39,8 @@ portable**:
 | OpenShift scanning, cleanup, scheduler | 3,500 | generic |
 | AAP, Babylon, Tekton, Sandbox API, Poolboy, Demolition, Labagator, Zerotouch, Showroom | 1,630 | RHDP-internal, one directory each |
 
-The large packages are mixed and **not yet line-audited** — this is a
-directory-level count, not a call graph:
+A line-audit of the mixed packages (regex over imports, env reads, and
+service-name literals, 9 Dec) puts a number on the stragglers:
 
 | package | LOC | assessment |
 |---|---|---|
@@ -49,6 +49,16 @@ directory-level count, not a call graph:
 | `cli/` | 5,069 | mixed — scheduler/worker generic |
 | `db/` | 4,546 | mostly generic; `lab_identity` (sandbox-* conventions) is the seam |
 | `events/` | 956 | generic |
+
+**Line-audit totals (M1 spike, 9 Dec):** 46 files across the mixed packages
+carry internal references — 21 in `api/`, 17 in `engine/`, 5 in `cli/`, 2 in
+`db/`, 1 in `events/`. Of those, ~26 are hard `import`/module references to
+the nine internal collectors (worst: `api/` at 17); the rest are env-var
+wiring (~13 files, `AGNOSTICV` the most common) and name literals that M1
+must triage into code, comment, or docstring. Degrade-to-off is verified for
+four of the nine collectors (AAP: empty controller inventory →
+`collection-unavailable`; zerotouch, labagator, demolition: empty-URL
+guards); the remaining five are the first M1 checklist item.
 
 What is already portable in principle: the rubric evaluation engine
 (YAML-driven), the failure-class taxonomy registry, the event bus and
@@ -117,13 +127,14 @@ OSS decision); the Jira/Confluence/Slack wiring to internal instances
 | D3 | what rhgaudi3r2 scans | itself first (self-scan proves the loop); Gaudi model endpoints second |
 | D4 | sync model | OSS repo is upstream core; rhpds/stargate consumes it and adds the internal overlay |
 | D5 | frontend in scope | yes — the dashboard is half the product's demonstrability |
-| D6 | public name | needs a check; "stargate" will collide (GitHub/PyPI) |
+| D6 | public name | **collision confirmed** — `stargate/stargate` (stargate.io) is an established Apache-2.0 Cassandra data gateway, 850+ stars, 1M+ Docker pulls. A rename or a distinct namespace is required; the internal name can stay |
 
 ## 6. Risks and honest limits
 
-- The coupling numbers are **directory-level, not call-graph-level**. M1
-  will find internal references inside `api/` and `engine/`; the count says
-  some, not how many.
+- The line-audit is regex-based, not a call graph: it counts files that
+  reference internal names, not whether the reference is load-bearing. The
+  46-file number is the ceiling of M1's triage work, and the ~26 import
+  sites are the floor.
 - M2 is the real lift. The Helm reconciliation gap is documented, dated, and
   still open; making the chart authoritative on infra01 is production work
   on a live system, scheduled like any release.
