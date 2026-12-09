@@ -178,6 +178,32 @@ matters.**
   that provision by other mechanisms bring their own logs to the same
   interface.
 
+**AAP specifically splits three ways.** The destroy-job half is already
+answered above (the `deletionTimestamp` watcher replaces it as lifecycle
+ground truth). The provision-failure half:
+
+- **The taxonomy is the portable part.** Of the 28 classes, the bulk are
+  workflow-generic failure shapes — playbook bugs, wait-condition
+  timeouts, SSH failures, JSON decode errors, operator/CSV convergence —
+  that match any Ansible-shaped automation output, not RHDP. Two or three
+  encode RHDP conventions (`ocp_config_missing`'s console domain,
+  `placement_pin_missing`'s selector rules) and stay in the overlay or
+  get generalized. Everything learned in the 9 Dec unclassified work —
+  the runner-event signal extraction, the measured patterns — ships with
+  the core.
+- **The API client is nearly portable.** AAP is a commercial product
+  other organizations run, and the collector speaks its standard v2 API
+  with a plain url+token inventory. It can ship in OSS as *the* Ansible
+  Automation Platform adapter; the RHDP-specific parts are the job-name
+  regex (`lb\d{4}|zt-…` lab-code extraction) and the mounted controller
+  inventory, both of which become configuration.
+- **Everyone without AAP** uses the source-events interface with the
+  cluster-native adapters (Tekton, k8s events) as defaults.
+
+On rhgaudi this lands as: no AAP, so runtime classification plus
+k8s-native lifecycle, with provisioning-time failures remaining the
+honest Layer-3 loss.
+
 **Layer 3 — what is honestly lost.** Authoritative teardown attribution
 (k8s says a namespace was deleted, not who asked or why); pre-namespace
 provisioning failures (a failed install leaves nothing to scan — only the
