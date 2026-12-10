@@ -3,14 +3,15 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones running at 2026-12-09 21:30 UTC:
-# api build 368 and scanner build 58, both built from merge commit 524557e
-# (`oc start-build --from-dir=.` on a clean tree). frontend was not rebuilt and
-# is pinned to the digest already running.
+# rendered. The digests below are the ones running at 2026-12-10 20:00 UTC:
+# api build 370 and frontend build 134, both built from merge commit bab8697
+# (`oc start-build --from-dir=.` on a clean `git archive` of that commit) —
+# the knowledge re-key (#274) and the reporting contract (#273). scanner is
+# unchanged at build 58 from 524557e, which is why its pin did not move.
 #
 # `beat` and `worker` render with api.image and are at 0 replicas. They were
 # left on api `7d3e51fc…` by the 2026-11 release and are now pointed at build
-# 368 as well, so a future scale-up runs current code instead of a pre-#181
+# 370 as well, so a future scale-up runs current code instead of a pre-#181
 # image. Nothing runs differently today: both are still at 0.
 #
 # This file's contract: rendering the chart with it produces exactly the live
@@ -24,7 +25,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:e0125394258e1bb04b07afaaefd30a4a8d2927a6933d4f181fb16c1f597395b6
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:323ee52098d25d91798bb1dc0cdc5c78e47fd533a21304a2d85d0e9627fb8812
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -200,7 +201,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:1eb636578963e31eb5cfe21adfd7eb43d1c0b27728fca8eb3e9596c3946cf8f6
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:57faa3504031bc73de27d0cad7d6d768f4c7ff1655135e03acdb1c5725800e00
   replicas: 1
 
 postgres:
