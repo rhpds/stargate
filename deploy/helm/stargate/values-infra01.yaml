@@ -67,8 +67,11 @@ api:
       value: claude-sonnet-4-6
     - name: STARGATE_AUTO_INVESTIGATE
       value: "true"
+    # 25 was set before the var was wired to any code; on 2026-12-10 it
+    # exhausted at 09:02Z and starved 538 distinct failing labs for the rest of
+    # the day. 200 still sits under the 400/day general cap above.
     - name: STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY
-      value: "25"
+      value: "200"
     - name: STARGATE_ADJUDICATION_ENABLED
       value: "true"
     - name: STARGATE_ADJUDICATION_JUDGE
