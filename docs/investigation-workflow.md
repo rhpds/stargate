@@ -128,6 +128,28 @@ Team members can review any diagnosis through the MCP `review_diagnosis` tool:
 - **Reject** → the rejection is recorded with the reviewer's identity
 - Future investigations cite confirmed knowledge entries in their evidence
 
+A knowledge entry is keyed `{catalog_item}:{failure_class}` — for example
+`ocp4-cluster:readiness_probe_failed` — not on the sandbox namespace that
+happened to fail. Sandbox names are ephemeral (`sandbox-66lf5-ocp4-cluster`),
+so a sandbox-keyed entry can never be matched again. Approving the same
+failure class from a different sandbox bumps the entry's version and retires
+the previous one instead of adding a near-duplicate; the specific `lab_code`
+stays in the entry's metadata and provenance.
+
+The failure-class half is normalized (lowercased, de-duplicated, sorted), so
+`namespace_missing, vmi_not_running` and `vmi_not_running,namespace_missing`
+are the same signature.
+
+### Review queue age
+
+`unreviewed` means "waiting for a decision", not "produced by the pipeline".
+Investigations older than 30 days that no one has reviewed are moved to
+`review_state='archived'` (`scripts/archive_stale_reviews.py`). Archiving
+changes no other field: the diagnosis, root cause, evidence and `status` stay
+as they were, and `reviewed_by` stays NULL because no one reviewed it. It only
+keeps the queue finite — the review backlog had reached 3,218 rows, most of
+them older than the retention window.
+
 ### Verification
 
 Subsequent evaluations of the same workload provide the ground truth:

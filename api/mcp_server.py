@@ -738,9 +738,10 @@ def list_investigations(review_state: str = "unreviewed", lab_code: str = "", li
     """The investigation queue: completed diagnoses awaiting triage. Each
     row carries id, lab/namespace, failure class, trigger, verdict and a
     diagnosis excerpt — enough to decide what to review. Filter by
-    review_state (unreviewed/approved/rejected), optionally by lab_code.
-    Follow up with get_causal_chain(investigation_id=...) for the full
-    evidence chain, or review_diagnosis(id, approved) to publish
+    review_state (unreviewed/reviewed/rejected/suppressed/archived), optionally
+    by lab_code. Archived rows are older than the review window and are not
+    pending decisions. Follow up with get_causal_chain(investigation_id=...)
+    for the full evidence chain, or review_diagnosis(id, approved) to publish
     knowledge / reject a false positive."""
     from db.repository import list_investigations
 

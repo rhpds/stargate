@@ -1974,6 +1974,80 @@ def list_investigations(
     return q.order_by(InvestigationRecord.created_at.desc()).limit(limit).all()
 
 
+ARCHIVED_REVIEW_STATE = "archived"
+
+
+def archive_stale_investigations(
+    db: Session,
+    older_than_days: int = 30,
+    now: Optional[datetime] = None,
+    apply: bool = False,
+) -> Dict[str, Any]:
+    """Move unreviewed investigations older than a cutoff out of the queue.
+
+    `unreviewed` accumulated every diagnosis ever produced — 3,218 rows by
+    2026-12, 2,351 of them older than 30 days — so the queue read as
+    "nobody has ever looked" rather than "needs a decision". Archiving is a
+    distinct state, not a verdict: the diagnosis, its evidence and its root
+    cause stay exactly as they were, so nothing is lost and nothing claims a
+    human judged it. Only the review queue shrinks.
+
+    A row is selected on `review_state == "unreviewed"` and `created_at <
+    cutoff` regardless of status: an 80-day-old errored investigation is not a
+    pending decision either. `status` is untouched, so operational reporting
+    still sees it.
+
+    Dry run (the default) reports what would move and rolls back; with
+    `apply=True` the same selection is written in one transaction. Selection
+    and mutation share one predicate, so a dry run cannot over-report.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=older_than_days)
+    candidates = db.query(InvestigationRecord).filter(
+        InvestigationRecord.review_state == "unreviewed",
+        InvestigationRecord.created_at < cutoff,
+    ).order_by(InvestigationRecord.id).all()
+
+    rows = [
+        {
+            "id": record.id,
+            "job_id": record.job_id,
+            "status": record.status,
+            "created_at": record.created_at.isoformat(),
+        }
+        for record in candidates
+    ]
+
+    if apply:
+        for record in candidates:
+            record.review_state = ARCHIVED_REVIEW_STATE
+        db.commit()
+    else:
+        db.rollback()
+
+    return {
+        "cutoff": cutoff.isoformat(),
+        "examined": len(rows),
+        "archived": len(rows) if apply else 0,
+        "rows": rows,
+    }
+
+
+def revert_archived_investigations(db: Session, ids: List[int]) -> int:
+    """Undo an archive for the given ids. Rows already moved on are untouched."""
+    if not ids:
+        return 0
+    updated = db.query(InvestigationRecord).filter(
+        InvestigationRecord.id.in_(ids),
+        InvestigationRecord.review_state == ARCHIVED_REVIEW_STATE,
+    ).update(
+        {InvestigationRecord.review_state: "unreviewed"},
+        synchronize_session=False,
+    )
+    db.commit()
+    return updated
+
+
 def link_investigation_to_resolution(
     db: Session, investigation_id: int, resolution_id: int,
 ) -> None:
