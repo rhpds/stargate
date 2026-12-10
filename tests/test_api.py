@@ -366,6 +366,64 @@ class TestEvaluateEndpoints:
         })
         assert resp.status_code == 404
 
+    def test_evaluate_persists_presence(self, client, db):
+        """The stored row must say whether the key was observed at all.
+
+        `passed` alone cannot: absent and present-but-falsy are both False, so
+        without `present` in criteria_results the corpus cannot be measured
+        for the P0.3 absent-key rate.
+        """
+        from db.models import EvaluationRecord
+
+        self._setup(client)
+        client.post("/runs/eval-test-run/stages/namespace-ready/evaluate", json={
+            "evidence": {"namespace_exists": None},
+        })
+        row = db.query(EvaluationRecord).filter_by(run_id="eval-test-run").one()
+        criterion = next(c for c in row.criteria_results
+                         if c["name"] == "namespace_exists")
+        assert criterion["present"] is True
+        assert criterion["passed"] is None
+
+    def test_evaluate_persists_absent_key_as_not_present(self, client, db):
+        from db.models import EvaluationRecord
+
+        self._setup(client)
+        client.post("/runs/eval-test-run/stages/namespace-ready/evaluate", json={
+            "evidence": {"unrelated": True},
+        })
+        row = db.query(EvaluationRecord).filter_by(run_id="eval-test-run").one()
+        criterion = next(c for c in row.criteria_results
+                         if c["name"] == "namespace_exists")
+        assert criterion["present"] is False
+        assert criterion["passed"] is False
+
+    def test_stored_rows_without_present_still_read(self, db):
+        """Rows written before the field existed have no `present` key.
+
+        The dashboard readers take criteria_results as opaque dicts and
+        json-dump them, so a missing key is simply "presence not recorded" and
+        must not raise.
+        """
+        from api.routers.dashboard.remediation import _build_evidence_context
+        from db import repository
+
+        repository.create_evaluation(
+            db, "legacy-run", "namespace-ready",
+            outcome="fail", failure_class="namespace_missing",
+            message="Entry criterion not met: namespace_exists",
+            criteria_results=[
+                {"name": "namespace_exists", "required": True, "passed": False},
+            ],
+            lab_code="legacy-lab", cluster_name="ocpv09",
+        )
+        context = _build_evidence_context(
+            "error", "", "", "", "namespace_missing", db,
+        )
+        stored = context["details"]["criteria_results"][0][0]
+        assert stored == {"name": "namespace_exists", "required": True,
+                          "passed": False}
+
 
 class TestReportEndpoints:
     def test_report(self, client):

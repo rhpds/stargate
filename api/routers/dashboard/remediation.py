@@ -1380,7 +1380,8 @@ def run_remediation_playbook(req: PlaybookRunRequest, db: Session = Depends(get_
     diagnose: Dict = {
         "failure_class": eval_result.failure_class if eval_result else failure_class,
         "outcome": eval_result.outcome.value if eval_result else "fail",
-        "criteria": [{"name": c.name, "required": c.required, "passed": c.passed}
+        "criteria": [{"name": c.name, "required": c.required, "passed": c.passed,
+                      "present": c.present}
                      for c in (eval_result.criteria_results if eval_result else [])],
         "evidence": evidence,
         "rubric_stage": rubric_stage,

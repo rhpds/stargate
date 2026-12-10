@@ -50,7 +50,8 @@ def absent(stage_id="namespace-ready", message="Required criteria failed: namesp
         failure_class=ABSENCE_CLASS,
         message=message,
         criteria_results=[
-            CriterionResult(name="namespace_exists", required=True, passed=False),
+            CriterionResult(name="namespace_exists", required=True, passed=False,
+                            present=True),
         ],
     )
 
