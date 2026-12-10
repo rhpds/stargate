@@ -221,6 +221,7 @@ def preview_remediation(request: Request, body: RemediationPreviewRequest, db: S
     import re
     from api.routers._shared import _dry_run_enabled, CONFIDENCE_THRESHOLD, TEST_NAMESPACE, EXECUTION_TARGET
     from api.action_executor import _get_lab_execution_mode, _check_rate_limit
+    from api.action_gates import EXECUTION_GATES
     from api.constants import is_ecosystem_ns as _is_ecosystem_ns
     from engine.catalog_loader import load_catalog, ACTION_TO_FAILURE_CLASSES
 
@@ -308,29 +309,28 @@ def preview_remediation(request: Request, body: RemediationPreviewRequest, db: S
 
     confidence = 1.0
 
-    gates = [
-        {
-            "gate": "Namespace Allowlist",
+    # The gate list is owned by api.action_gates; this maps each id to the
+    # detail this endpoint can compute. A gate added there without a detail here
+    # raises a KeyError rather than silently vanishing from the preview.
+    details = {
+        "namespace_allowlist": {
             "description": f"Is '{namespace}' in the remediation namespace allowlist?",
             "allowed_prefixes": [p.strip() for p in REMEDIATION_ALLOWED_PREFIXES if p.strip()],
             "passed": ns_allowed,
             "result": "PASS — namespace is in ecosystem" if ns_allowed else f"BLOCKED — '{namespace}' is not in the allowlist",
         },
-        {
-            "gate": "Ecosystem Check",
+        "ecosystem_check": {
             "description": f"Is '{namespace}' an ecosystem namespace?",
             "passed": _is_ecosystem_ns(namespace),
             "result": "PASS — ecosystem namespace" if _is_ecosystem_ns(namespace) else "INFO — not an ecosystem namespace (monitoring only)",
         },
-        {
-            "gate": "Lab Execution Mode",
+        "lab_execution_mode": {
             "description": f"What is the execution mode for lab '{lab_code}'?",
             "mode": mode,
             "passed": mode != "recommend_only" or is_test,
             "result": f"{'PASS' if mode != 'recommend_only' or is_test else 'BLOCKED'} — mode is '{mode}'",
         },
-        {
-            "gate": "Risk Assessment",
+        "risk_assessment": {
             "description": f"Are catalog commands available at risk level <= {allowed_risk}?",
             "allowed_risk": allowed_risk,
             "catalog_entries_total": len(catalog_entries),
@@ -338,32 +338,39 @@ def preview_remediation(request: Request, body: RemediationPreviewRequest, db: S
             "passed": risk_ok,
             "result": f"{'PASS' if risk_ok else 'BLOCKED'} — {len(executable_entries)} executable entries, {len(risk_filtered)} at risk <= {allowed_risk}",
         },
-        {
-            "gate": "Rate Limit",
+        "rate_limit": {
             "description": f"Has '{lab_code}' exceeded {max_per_hour} actions/hour?",
             "actions_this_hour": actions_this_hour,
             "max_per_hour": max_per_hour,
             "passed": not rate_limited,
             "result": f"{'PASS' if not rate_limited else 'BLOCKED'} — {actions_this_hour}/{max_per_hour} actions this hour",
         },
-        {
-            "gate": "Dry-Run Mode",
+        "dry_run": {
             "description": "Is the global dry-run flag enabled?",
             "passed": not dry_run,
             "result": f"{'PASS' if not dry_run else 'BLOCKED'} — dry-run is {'OFF' if not dry_run else 'ON'}",
         },
-        {
-            "gate": "Confidence Threshold",
+        "confidence": {
             "description": f"Is confidence ({confidence}) >= threshold ({CONFIDENCE_THRESHOLD})?",
             "confidence": confidence,
             "threshold": CONFIDENCE_THRESHOLD,
             "passed": confidence >= CONFIDENCE_THRESHOLD,
             "result": f"{'PASS' if confidence >= CONFIDENCE_THRESHOLD else 'QUEUED'} — confidence {confidence} vs threshold {CONFIDENCE_THRESHOLD}",
         },
+    }
+
+    gates = [
+        {"gate": gate.label, "id": gate.id, "enforced": gate.enforced, **details[gate.id]}
+        for gate in EXECUTION_GATES
     ]
 
-    all_passed = all(g["passed"] for g in gates)
-    first_block = next((g for g in gates if not g["passed"]), None)
+    # `would_execute` is a claim about the executor, so it may only consider the
+    # gates the executor enforces. Ecosystem Check is rendered for the operator
+    # and decides nothing; letting it block here would make the preview more
+    # pessimistic than the code it describes.
+    enforcing_gates = [g for g in gates if g["enforced"]]
+    all_passed = all(g["passed"] for g in enforcing_gates)
+    first_block = next((g for g in enforcing_gates if not g["passed"]), None)
 
     return {
         "namespace": namespace,

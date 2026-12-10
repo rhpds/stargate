@@ -75,7 +75,7 @@ should follow, not precede, team adoption of the current StarGate surface.
 | Governed suppression | ✓ (3 withdrawal paths, shadow 5%, GCL 1%) | ✗ | ✗ |
 | Durable signal memory | ✓ (federated) | ✓ (evaluations, source_events) | partial (7-day inferences) |
 | Investigation / RCA with citations | ✗ | ✓ (Sonnet agent, causal chains) | partial (RCA-gated incidents) |
-| Remediation governance | ✗ | ✓ (5 gates, GeoLux, HITL) | ✗ (advisory only) |
+| Remediation governance | ✗ | ✓ (6 enforced gates, GeoLux, HITL) | ✗ (advisory only) |
 | Validated incident methodology | ✗ | ✓ (incident-validation-2026-10) | ✗ |
 | Real-time watch (300s) | ✗ (poll-based) | ✗ (tiered scans 5m+) | ✓ |
 | Splunk integration | ✗ | ✗ | ✓ |
@@ -120,7 +120,7 @@ and absorbable.
 │  ├── investigation agent (15 tools, cited evidence, causal chains)       │
 │  ├── adjudication + knowledge base (compounding, human-reviewed)         │
 │  ├── saturation / change / incident correlation                          │
-│  └── remediation: 5 gates, GeoLux, human approval — never auto on        │
+│  └── remediation: 6 enforced gates, GeoLux, human approval — never auto on        │
 │     provisioning clusters                                                │
 └──────────────────────────────┬───────────────────────────────────────────┘
                                ▼
