@@ -24,7 +24,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:416f8fc053ef917ea05e25bb7ca236b17093ebd3b6187fb6cfc1fb6debee4fad
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:e0125394258e1bb04b07afaaefd30a4a8d2927a6933d4f181fb16c1f597395b6
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -201,7 +201,19 @@ frontend:
   replicas: 1
 
 postgres:
-  storage: 80Gi
+  # 300Gi, matching the bound claim (grown 2026-11-30). For weeks the chart
+  # said 80Gi, and that mismatch was load-bearing, not harmless: helm's update
+  # pass patches every object and collects the errors, returning before the
+  # deletion pass if it collected any (pkg/kube/client.go, v3.17.3 — the
+  # `original.Difference(target)` loop sits after the `len(updateErrors) != 0`
+  # return). The PVC's rejected shrink was the error that kept
+  # Secret/stargate-secrets from being deleted.
+  #
+  # Matching the claim removes that brake, and it is safe only because the
+  # Secret now carries helm.sh/resource-policy: keep (annotated 2026-12-10),
+  # which helm honours on its own, without needing an earlier failure. Order
+  # matters: the annotation had to exist before this value changed.
+  storage: 300Gi
 
 scanHistory:
   storage: 10Gi
