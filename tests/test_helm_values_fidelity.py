@@ -147,9 +147,12 @@ class TestInfra01StaysFaithfulToWhatRuns:
             assert "@sha256:" in image, f"{section}.image is not digest-pinned: {image}"
             assert not image.endswith(":latest"), section
 
-    def test_postgres_storage_matches_the_bound_volume(self, infra01):
-        # 80Gi was rendered against a bound 80Gi claim; a smaller request makes
-        # the upgrade fail on the shrink check rather than resize anything.
+    def test_postgres_storage_is_left_below_the_bound_volume(self, infra01):
+        # Deliberately 80Gi, not the live 300Gi. The claim was expanded on
+        # 2026-11-30; leaving the value below it keeps the PVC patch a rejected
+        # shrink, which is what stops the update pass from reaching zero errors.
+        # Raising it to 300Gi makes the patch a no-op and arms the delete pass
+        # for Secret/stargate-secrets. Land the keep annotation first.
         assert infra01["postgres"]["storage"] == "80Gi"
 
     def test_the_chart_never_renders_over_the_hand_managed_secret(self, infra01):
