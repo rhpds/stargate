@@ -18,6 +18,10 @@ dependencies = [
 dev = [
     "celery>=5.4",
     "httpx2>=2.0",
+    # httpx2 is what starlette's TestClient prefers, but the API tests drive the
+    # app through httpx.ASGITransport/AsyncClient directly. Both were present in
+    # developer venvs; only httpx2 was declared, so CI could not collect them.
+    "httpx>=0.28.0",
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "ruff>=0.5",

@@ -352,9 +352,15 @@ def get_failure_classes() -> str:
 
 
 def _readonly_caller() -> bool:
-    """True when the key on this request is scoped read-only."""
+    """True when the key on this request is scoped read-only.
+
+    The key comes from the request context (set by the /mcp middleware after
+    validating X-API-Key), never from a process global — under concurrency a
+    read-only caller used to be judged by whichever key arrived last (P0.2).
+    """
+    from api.caller_context import current_mcp_caller_key
     from api.routers._shared import _is_readonly_api_key
-    return _is_readonly_api_key(os.environ.get("_MCP_CALLER_KEY", ""))
+    return _is_readonly_api_key(current_mcp_caller_key())
 
 
 @mcp.tool()

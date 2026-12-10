@@ -99,55 +99,62 @@ try:
         actors — their access must be traceable)."""
         if request.url.path.startswith("/mcp"):
             import time as _time
+            from api.caller_context import reset_mcp_caller_key, set_mcp_caller_key
             from api.routers._shared import _is_valid_api_key
             provided = request.headers.get("X-API-Key", "")
             if not _is_valid_api_key(provided):
                 return JSONResponse({"detail": "Invalid or missing API key"}, status_code=401)
 
-            # Pass the caller's key for attribution in review tools
-            import os as _os
-            _os.environ["_MCP_CALLER_KEY"] = provided
-
-            # Per-key sliding-window rate limit (defense in depth; the key
-            # is already required, but a leaked key should not allow
-            # unbounded scraping).
-            now = _time.monotonic()
-            window = _mcp_rate_state.setdefault(provided, [])
-            while window and now - window[0] > 60:
-                window.pop(0)
-            # Per-key ceiling. MCP clients open a session and list tools before
-            # doing work, so 60/min was easy to hit with one agent. Configurable
-            # because the right number depends on the client's polling pattern.
-            limit = int(os.environ.get("STARGATE_MCP_RATE_LIMIT_PER_MINUTE", "240"))
-            if len(window) >= limit:
-                return JSONResponse(
-                    {"detail": f"MCP rate limit exceeded ({limit} requests/minute)"},
-                    status_code=429,
-                )
-            window.append(now)
-
-            # Audit: every agent request is traceable in the platform logs.
+            # Attribute this request's tool calls to this caller for the life
+            # of the request only. A ContextVar copies per request task; the
+            # process-wide os.environ did not, so concurrent callers used to
+            # overwrite each other and the value outlived the request (P0.2).
+            caller_token = set_mcp_caller_key(provided)
             try:
-                body = await request.body()
-                method = ""
-                tool = ""
+                # Per-key sliding-window rate limit (defense in depth; the key
+                # is already required, but a leaked key should not allow
+                # unbounded scraping).
+                now = _time.monotonic()
+                window = _mcp_rate_state.setdefault(provided, [])
+                while window and now - window[0] > 60:
+                    window.pop(0)
+                # Per-key ceiling. MCP clients open a session and list tools before
+                # doing work, so 60/min was easy to hit with one agent. Configurable
+                # because the right number depends on the client's polling pattern.
+                limit = int(os.environ.get("STARGATE_MCP_RATE_LIMIT_PER_MINUTE", "240"))
+                if len(window) >= limit:
+                    return JSONResponse(
+                        {"detail": f"MCP rate limit exceeded ({limit} requests/minute)"},
+                        status_code=429,
+                    )
+                window.append(now)
+
+                # Audit: every agent request is traceable in the platform logs.
                 try:
-                    payload = json.loads(body) if body else {}
-                    method = str(payload.get("method", ""))[:40]
-                    tool = str((payload.get("params") or {}).get("name", ""))[:60]
+                    body = await request.body()
+                    method = ""
+                    tool = ""
+                    try:
+                        payload = json.loads(body) if body else {}
+                        method = str(payload.get("method", ""))[:40]
+                        tool = str((payload.get("params") or {}).get("name", ""))[:60]
+                    except Exception:
+                        pass
+                    emit_mcp_audit(provided, method, tool, request.url.path)
                 except Exception:
-                    pass
-                emit_mcp_audit(provided, method, tool, request.url.path)
-            except Exception:
-                logging.getLogger("stargate.mcp").exception(
-                    "mcp audit logging failed"
-                )
+                    logging.getLogger("stargate.mcp").exception(
+                        "mcp audit logging failed"
+                    )
 
-            try:
-                await _ensure_mcp_running()
-            except Exception as _start_error:  # pragma: no cover
-                import logging as _logging
-                _logging.getLogger("stargate").warning("MCP start failed: %s", _start_error)
+                try:
+                    await _ensure_mcp_running()
+                except Exception as _start_error:  # pragma: no cover
+                    import logging as _logging
+                    _logging.getLogger("stargate").warning("MCP start failed: %s", _start_error)
+
+                return await call_next(request)
+            finally:
+                reset_mcp_caller_key(caller_token)
         return await call_next(request)
 except Exception as _mcp_error:  # pragma: no cover - mcp is optional at import
     import logging as _logging

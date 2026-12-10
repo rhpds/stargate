@@ -97,8 +97,14 @@ def perform_review(db, investigation_id: int, approved: bool,
 
 
 def reviewer_id_from_key(caller_key: Optional[str]) -> str:
-    """MCP attribution: hashed key id (never the raw key)."""
+    """MCP attribution: hashed key id (never the raw key).
+
+    Falls back to the key authenticated on this request (a ContextVar, not
+    os.environ) so concurrent callers cannot be signed with each other's id.
+    The final fallback, "unknown", is unchanged: a review with no caller
+    identity is still recorded rather than dropped.
+    """
     import hashlib
-    import os
-    key = caller_key or os.environ.get("_MCP_CALLER_KEY", "unknown")
+    from api.caller_context import current_mcp_caller_key
+    key = caller_key or current_mcp_caller_key() or "unknown"
     return "mcp:" + hashlib.sha256(key.encode()).hexdigest()[:8]
