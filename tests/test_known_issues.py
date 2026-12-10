@@ -482,6 +482,50 @@ def test_dashboard_known_issues_merges_persisted_status(db, client):
     assert resp.json()["issues"][0]["persisted_status"] == "mitigated"
 
 
+def test_retired_issues_are_not_counted_as_open(db, client):
+    """The count and the rows must agree.
+
+    Seen live on 2026-12-10: the Investigations page showed "12 open issues"
+    above a list that could show five. Two defects stacked — the list was
+    capped at five in the component, and the summary counted four retired
+    issues the endpoint had already filtered out. detect_known_issues counts
+    every group it finds; this endpoint recounts after its filters.
+    """
+    for ns in ["ns-o1", "ns-o2", "ns-o3"]:
+        make_inv(db, ns, "ocpv07", "showroom_not_ready", CHART_TEXTS[0])
+    for ns in ["ns-r1", "ns-r2", "ns-r3"]:
+        make_inv(db, ns, "ocpv08", "datavolume_not_ready", CHART_TEXTS[1])
+
+    report = detect_known_issues(db, window_hours=168)
+    upsert_known_issues(db, report)
+    assert report["summary"]["issues"] == 2
+
+    retired = db.query(KnownIssue).filter(
+        KnownIssue.signature.like("datavolume_not_ready%")).one()
+    retired.status = "retired"
+    db.commit()
+
+    body = client.get(
+        "/dashboard/known-issues", params={"window_hours": 168}, headers=AUTH).json()
+    assert len(body["issues"]) == 1
+    # the card reads summary["issues"]; it must count the list, not the detection
+    assert body["summary"]["issues"] == 1
+    assert body["summary"]["lab_family"] == 1
+    assert body["summary"]["investigations_covered"] == 3
+
+    retired_body = client.get(
+        "/dashboard/known-issues",
+        params={"window_hours": 168, "include_retired": True}, headers=AUTH).json()
+    assert retired_body["summary"]["issues"] == 2
+
+    # a bucket filter narrows the summary the same way it narrows the list
+    filtered = client.get(
+        "/dashboard/known-issues", params={"window_hours": 168, "bucket": "platform"},
+        headers=AUTH).json()
+    assert filtered["issues"] == []
+    assert filtered["summary"]["issues"] == 0
+
+
 def test_known_issues_loop_has_no_undefined_names():
     """The background loop must actually run — regression for the Nov 10 2026
     release, where _known_issues_loop referenced get_session_factory without

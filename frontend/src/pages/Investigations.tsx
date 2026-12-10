@@ -649,6 +649,11 @@ function Investigations() {
   const qc = useQueryClient();
   // The review queue's visible window: starts at 15, Load more adds 25.
   const [visibleCount, setVisibleCount] = React.useState(15);
+  // The known-issue list window. The metric above it counts every open issue
+  // (`s.issues`), so the list under it has to be able to show every one too.
+  // It used to stop at five with no affordance — "12 open issues" over a list
+  // of five, and the other seven unreachable.
+  const [issuesVisible, setIssuesVisible] = React.useState(5);
   // The lab drawer (click-in pattern): null = closed.
   const [drawerLab, setDrawerLab] = React.useState<string | null>(null);
   const [drawerIssue, setDrawerIssue] = React.useState<KnownIssue | null>(null);
@@ -859,7 +864,7 @@ function Investigations() {
             </div>
           )}
           <div className="mt-3 space-y-2">
-            {issues.slice(0, 5).map((ki) => (
+            {issues.slice(0, issuesVisible).map((ki) => (
               <button key={ki.signature} type="button"
                 onClick={() => setDrawerIssue(ki)}
                 className="w-full text-left bg-[#212121] border border-[#2e2e2e] rounded-lg p-3 hover:border-[#73BCF7]/50 hover:bg-[#252525] transition cursor-pointer">
@@ -882,6 +887,14 @@ function Investigations() {
                 )}
               </button>
             ))}
+            {issues.length > issuesVisible && (
+              <button
+                type="button"
+                onClick={() => setIssuesVisible(issues.length)}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-[#73BCF7]/10 text-[#73BCF7] border border-[#73BCF7]/30 hover:bg-[#73BCF7]/20 transition">
+                Show all {issues.length} open issues ({issues.length - issuesVisible} more)
+              </button>
+            )}
           </div>
         </section>
         );
