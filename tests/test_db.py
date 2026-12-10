@@ -110,6 +110,25 @@ class TestStagePersistence:
         assert updated.status == StageStatus.FAILED
         assert updated.result.failure_class == "pods_crashlooping"
 
+    def test_indeterminate_status_round_trips(self, db):
+        self._create_run(db)
+        stage = Stage(
+            run_id="test-run",
+            stage_id="smoke-test-ready",
+            status=StageStatus.RUNNING,
+            started_at=datetime.now(timezone.utc),
+        )
+        repository.create_stage(db, stage)
+        repository.update_stage(
+            db, "test-run", "smoke-test-ready",
+            status=StageStatus.INDETERMINATE,
+            result=StageResult(outcome=StageOutcome.INDETERMINATE),
+        )
+        updated = repository.get_stage(db, "test-run", "smoke-test-ready")
+        assert updated.status == StageStatus.INDETERMINATE
+        assert updated.status != StageStatus.PENDING
+        assert updated.result.outcome == StageOutcome.INDETERMINATE
+
 
 class TestEvidencePersistence:
     def _setup(self, db):
