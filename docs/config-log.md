@@ -1466,3 +1466,37 @@ So the honest summary: C1 is correct where it can see and blind on 70% of the
 fleet it evaluates. Closing that gap is a collector problem (observe placements
 on every provisioning cluster, not one control plane), not a classification
 problem.
+
+## 2026-12-10 ~14:50 — annotate the Secret, then correct the missing-cluster threshold
+
+Two production writes, approved on 10 December, both ahead of Friday's storage
+change. Neither is a release: no build, no image, no rollout. The first is a
+precondition for the change described in `docs/helm-reconciliation.md`: live
+`postgres` runs a **300Gi** PVC while the chart renders **80Gi**, so the
+"storage fix" is a *shrink* that removes the brake, and the Secret has to be
+protected before that can happen. The second is drift between the chart and the
+live rule, silent in the direction that hurts: a threshold of `< 5` against an
+eight-cluster fleet reports nothing when three clusters stop publishing.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~14:52 | `Secret/stargate-secrets`, namespace `stargate` | Added `helm.sh/resource-policy: keep`. Metadata only; no key changed, no pod restarted. | Helm skips deleting a resource carrying this annotation when it leaves the release. Without it, the `postgres.storage` change that removes the PVC brake would arm a Secret deletion on the next upgrade or uninstall — and the Secret is not recoverable from the chart. It must exist before that change, not after. | `oc annotate secret stargate-secrets -n stargate helm.sh/resource-policy-` |
+| ~14:53 | `PrometheusRule/stargate-alerts`, group `stargate.scanner`, rule `StarGateClusterMissing` | `count(count by (cluster) (stargate_cluster_health)) < 5` → `< 8` | The chart renders this threshold from `scanner.clusters`, which holds eight names, so the live `< 5` was stale drift from an earlier five-cluster fleet. At five, three clusters could vanish for 20 minutes with no alert; the review that found it also found the rule's own description claiming it compares against `scanner.clusters`. | `oc -n stargate patch prometheusrule stargate-alerts --type=json -p '[{"op":"replace","path":"/spec/groups/2/rules/1/expr","value":"count(count by (cluster) (stargate_cluster_health)) < 5"}]'` (indices as of generation 4; re-derive them if the object changes) |
+
+Verified after the writes, not inferred:
+
+- `oc get secret stargate-secrets -o jsonpath='{.metadata.annotations}'` returns
+  `{"helm.sh/resource-policy":"keep"}`.
+- The `PrometheusRule` went from generation 3 to 4. Group and rule counts are
+  unchanged (`stargate.availability` 2, `stargate.tier3` 2, `stargate.scanner` 4);
+  exactly one expression differs.
+- Thanos (`/api/v1/rules?type=alert`) serves the rule as
+  `count(count by (cluster) (stargate_cluster_health{namespace="stargate"})) < 8`,
+  `for` 1200s, state `inactive`, zero alerts. The injected `namespace` matcher is
+  the operator's; the stored expr does not contain it. `inactive` at ~14:56 means
+  all eight clusters are currently publishing.
+
+The chart already renders `< 8` from `values-infra01.yaml`, so Friday's upgrade
+should produce this same expression. A diff there means the values file and the
+live object have diverged again — check it at step 5 of
+`docs/helm-reconciliation.md` rather than assuming the upgrade fixed it.

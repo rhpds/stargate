@@ -403,7 +403,14 @@ need approval.
      -o jsonpath='{range .spec.groups[*].rules[*]}{.alert}{.record}{"\t"}{.expr}{"\n"}{end}'
    ```
 
-   Expect `StarGateClusterMissing   count(count by (cluster) (stargate_cluster_health)) < 5`.
+   Expect `StarGateClusterMissing   count(count by (cluster) (stargate_cluster_health)) < 8`.
+   The `< 5` this step originally expected was drift: the chart renders the
+   threshold from `scanner.clusters`, which is eight, so the stale value could
+   have hidden three missing clusters. The live rule was corrected to `< 8` on
+   10 December under the same approval, ahead of the upgrade; the upgrade should
+   produce the same expression, and a diff here means the values file and the
+   live object have diverged again. Recorded in
+   [the config log](config-log.md#2026-12-10-1450--annotate-the-secret-then-correct-the-missing-cluster-threshold).
 
 6. **Only then, dry-run server-side.** Two prerequisites, not one: the PVCs are
    adopted in the chart (step 4) *and* the ownership conflict of §1.1 is
