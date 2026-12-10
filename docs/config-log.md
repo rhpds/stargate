@@ -1645,3 +1645,38 @@ Two reporting gaps found while checking this, not fixed here:
   change stays invisible for the same reason.
 - `queue_depth` reports 0 while 25 investigations sit unreviewed — a different
   metric under a label that reads like the review queue.
+
+### Applied the same evening — revision 9, 19:19:54Z
+
+#271 merged as `ba09555` and upgraded with the rev 8 command shape
+(`--take-ownership`, no `--atomic`, no `--reuse-values`). Revision 9 `deployed`
+in six seconds.
+
+**Correction to the PR text:** it said the upgrade "restarts nothing". That was
+wrong. An env *value* is part of the container spec, so `stargate-api` rolled —
+two replacement pods, rollout finished 19:20:20Z, about 30 seconds, both `2/2`
+and ready. `stargate-postgres` did not restart: its pod template is unchanged,
+only `spec.strategy` moved.
+
+Verified after, not inferred:
+
+- live `api` env: `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY=200`,
+  `STARGATE_INVESTIGATE_MAX_PER_DAY=400`
+- `stargate-postgres .spec.strategy` = `Recreate` — #269's fix is now live,
+  seven hours after it merged; the postgres pod kept its 177-minute age
+- `Secret/stargate-secrets` still eleven keys; both PVCs `Bound` at
+  `300Gi` / `10Gi`
+
+**The gate was the cap.** At 19:24:55Z and 19:24:58Z — the first scheduled scan
+after the new pods started — two `auto_anomalous` investigations were created
+for ocpv06 and both reached `complete` with no error. Today's count went 25 → 27.
+`daily anomalous investigation budget: 25/25` no longer appears in the log; the
+skips that remain are legitimate (`attention=provisioning: namespace is 0m old`,
+`learned: … TRANSIENT in 4/5 past investigations`).
+
+**What this makes visible, and does not fix:** 94 investigations are unreviewed
+in the last 7 days, **0** reviewed, oldest unreviewed 2026-08-14. At 200/day the
+diagnosis side runs and the review side becomes the constraint — the queue now
+grows ~200/day with nobody draining it. Raising the cap did not create that; it
+stopped hiding it. The stats gaps above still apply, so the page will read
+"27 of 400".

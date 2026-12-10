@@ -26,6 +26,15 @@
 > `api` on `sha256:e0125394…` (build 369 of `2cdab42`); database serving
 > 8,488,183 evaluations and 1,178,609 runs, 110 GB, newest row 16:29:09Z.
 >
+> **Later the same day — revision 9, 19:19:54Z.** A values-only change (#271,
+> `ba09555`) raised `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` 25 → 200,
+> applied with the same `--take-ownership` command and again without `--atomic`.
+> It also carried #269's `strategy: Recreate`, which is now live on
+> `stargate-postgres` — rev 8 had left it at `RollingUpdate`. `api` rolled,
+> because an env *value* sits in the container spec; `postgres` did not, because
+> only `spec.strategy` moved. §2's structural-stall analysis is unchanged; it
+> now describes an applied fix rather than a pending one.
+>
 > **`--take-ownership` is still required on every future upgrade.** The two
 > adopted objects carry no `meta.helm.sh/*` annotations after rev 8 — checked
 > directly — which is exactly what §1.1 predicts from `performUpgrade`
