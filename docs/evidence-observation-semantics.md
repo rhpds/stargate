@@ -56,6 +56,40 @@ observed true and none containing an unobserved criterion — so the distinction
 is real, not theoretical. Calling these labs `unknown` was the same error as
 coercing an unobserved criterion to `false`, in the opposite direction.
 
+### Synthesized criteria are measurements nobody made
+
+Absence scored as a *failure* was P0.3. Absence scored as a *pass* is its
+mirror, and it is worse: a failure at least announces itself. Two criteria were
+`True` constants in the normalizers — no collector in the tree writes either
+key, and both were `required: false` — so the rubric certified a check that was
+never performed:
+
+| Removed criterion | Stage | Was | Why it was a lie |
+|---|---|---|---|
+| `clone_duration_acceptable` | `storage-clone-ready` | `True` constant | No collector reads a clone duration. `collectors/openshift/collect_resource_state.py` reads DataVolume phase and PVC binding only. |
+| `inference_latency_acceptable` | `model-endpoint-ready` | `True` constant | No collector reads a latency. The model lane records `inferenceservice_ready` and `model_loaded`, not a latency budget. `engine/action_simulator.py` writes the key only inside a *simulated* remediation, never in a scan. |
+
+Both were **deleted** from the rubric and the normalizer rather than made
+tri-state. `engine/rubric_evaluator.py` resolves any `passed = None` criterion —
+required or optional — to `INDETERMINATE`, so reusing the P0.3 fix here would
+have flipped every currently-passing evaluation of these stages to
+`INDETERMINATE`: roughly 290k `storage-clone-ready` passes and 8.4k
+`model-endpoint-ready` passes per 7 days. That is not a repair, it is a signal
+regression. Deleting a check nobody performs changes no real outcome: a lab
+that was `pass` on its observed keys is still `pass`, and a lab that warned only
+because a key was *absent* stopped warning when P0.3 landed, not here.
+
+A real producer (a clone-duration budget, a latency budget) is the only way
+back to grading them; until then the rubrics no longer claim to.
+
+What is deliberately **kept** as synthesized is
+`normalize_for_run_created` (`collectors/openshift/evidence_normalizer.py:222-228`):
+`run_id_present`, `demo_id_present`, `namespace_present` and
+`rubric_version_present` are `True` constants because they describe the run row
+being evaluated, not an observation of a lab. A run without them has nothing to
+evaluate, so they are definitionally true rather than a measurement asserted
+without evidence.
+
 ## Corrected evidence boundaries
 
 Route admission and ready endpoints do not prove an HTTP response. The route

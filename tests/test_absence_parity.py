@@ -6,6 +6,13 @@ runs the old implementations loaded from ``git show main:...`` and the working
 tree side by side, and asserts zero differences in outcome, failure class,
 message, criteria results and the normalized evidence dict.
 
+One deliberate present-only difference is pinned below rather than fuzzed:
+main's normalizer emitted ``clone_duration_acceptable`` and
+``inference_latency_acceptable`` as ``True`` constants for criteria no
+collector observes. Those keys are deleted (docs/evidence-observation-semantics.md,
+"Synthesized criteria"). The exclusion is asserted explicitly, so it cannot
+mask any other divergence.
+
 Present-but-``None`` is intentionally excluded from the normalizer half of the
 fuzz: the old normalizer collapsed it with ``bool(...)`` for the deployment
 warm-up decision, which is the very ambiguity this change removes. The
@@ -200,6 +207,23 @@ def _present_rows(stage_id, rng):
     return rows
 
 
+#: Criteria deleted from the rubric and the normalizer because no collector
+#: anywhere observes them. Main synthesized them as `True`; the working tree
+#: omits them, so they are excluded from the byte-identity comparison — and
+#: the delta itself is asserted, so the exclusion stays narrow.
+REMOVED_SYNTHESIZED_KEYS = {
+    "storage-clone-ready": "clone_duration_acceptable",
+    "model-endpoint-ready": "inference_latency_acceptable",
+}
+
+
+def _without_removed_syntheses(stage_id, evidence):
+    key = REMOVED_SYNTHESIZED_KEYS.get(stage_id)
+    if key is None:
+        return evidence
+    return {name: value for name, value in evidence.items() if name != key}
+
+
 def test_present_only_normalizer_is_byte_identical(legacy_normalizer):
     rng = random.Random(424242)
     compared = 0
@@ -208,6 +232,12 @@ def test_present_only_normalizer_is_byte_identical(legacy_normalizer):
             rows = _present_rows(stage_id, rng)
             old = legacy_normalizer.normalize_evidence(stage_id, rows)
             new = normalize_evidence(stage_id, rows)
-            assert old == new, (stage_id, rows, old, new)
+            assert _without_removed_syntheses(stage_id, old) == new, (
+                stage_id, rows, old, new
+            )
+            removed = REMOVED_SYNTHESIZED_KEYS.get(stage_id)
+            if removed is not None:
+                assert old[removed] is True
+                assert removed not in new
             compared += 1
     assert compared >= 2000

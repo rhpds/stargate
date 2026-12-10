@@ -12,8 +12,6 @@ exit_criteria:
     required: true
   - name: pvc_bound
     required: true
-  - name: clone_duration_acceptable
-    required: false
 outcomes:
   pass:
     when: all_required_exit_criteria_pass
