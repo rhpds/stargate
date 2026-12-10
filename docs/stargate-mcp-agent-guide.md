@@ -102,7 +102,7 @@ Cookbook](mcp-tool-cookbook.md)**. The tables below are the summary.
 | **get_cluster_saturation** | Which clusters show the capacity-saturation signature (rate spike + diverse symptoms + labs failing here while passing elsewhere), with severity and remediation guidance |
 | **get_known_issues** | Fleet-level rollup: which failure classes span many namespaces with one shared root cause — platform, platform-self (StarGate's own fault), or lab-family (chart/config) bugs; the "one fix kills N failures" view |
 | **get_recent_changes** | GitHub PRs (merged + in review) and Jira tickets, optionally correlated to a lab's failure onset — RHDP has no formal change management, so this IS the change record |
-| **get_capacity_forecast** | Advisory capacity forecast (capacity-forecast/v1): projected per-hour VM-slot/AI-core demand from the session schedule and catalog profiles vs the fleet's demonstrated supply (observed peak density). Honest coverage — demand is a lower bound while unprofiled labs exist; risk is at most amber until both sides are observed |
+| **get_capacity_forecast** | Advisory capacity forecast (capacity-forecast/v1): projected per-hour VM-slot/AI-core demand from the session schedule and catalog profiles vs the fleet's demonstrated supply (observed peak density). Honest coverage — demand is a lower bound while unprofiled labs exist; green requires fully-observed demand under observed supply with no fallback sessions, partial evidence is amber, and a projected deficit is red |
 | **get_event_forecast** | Event-grouped capacity demand (Summit/RH1-scale): per upcoming event, per day — session count, cohort bound, and distinct-room bound |
 | **list_investigations** | The review queue: unreviewed (by default) completed diagnoses with id, lab, failure class, trigger, verdict, and excerpt — the discovery half of the review workflow |
 | **list_pending_actions** | The human-approval queue for proposed remediation actions: type, target, confidence, proposer, age. Deepfield-sourced actions excluded (removed Nov 16 — scores non-predictive) |
@@ -112,7 +112,7 @@ Cookbook](mcp-tool-cookbook.md)**. The tables below are the summary.
 
 | Tool | What it does |
 |---|---|
-| **review_diagnosis** | Record your agreement or disagreement with an investigation's diagnosis. Approved diagnoses are published to the versioned knowledge base so future investigations benefit from what you've confirmed. |
+| **review_diagnosis** | Record your agreement or disagreement with an investigation's diagnosis. Approved diagnoses are published to the versioned knowledge base, keyed by catalog item and failure class; re-approval bumps the version. Retrieval is gated separately and off in production. |
 | **comment_action** | Add a comment to a pending remediation action for the approver to see. Does NOT approve, reject, or execute anything. |
 
 ## Reviewing diagnoses
@@ -132,9 +132,14 @@ review_diagnosis(
 **What happens when you approve:**
 - Your review is attributed to you (hashed key ID)
 - If the investigation has a root cause and remediation suggestion, it's
-  published to the **knowledge base** (versioned, attributed)
-- Future investigations for the same failure class will reference your
-  confirmed diagnosis as prior knowledge
+  published to the **knowledge base** (versioned, attributed), keyed
+  `{catalog_item}:{failure_class}` — not on the ephemeral sandbox name.
+  Approving the same failure class again bumps the version and retires the
+  previous entry.
+- Retrieval of published entries is gated separately
+  (`STARGATE_GATE_KNOWLEDGE_RETRIEVAL`, **off** in production). With the gate
+  off, later investigations do not look up your entry, and even with it on the
+  agent prompt does not yet consume the recorded match.
 
 **What happens when you reject:**
 - The diagnosis is marked for re-examination

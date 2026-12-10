@@ -126,7 +126,10 @@ Team members can review any diagnosis through the MCP `review_diagnosis` tool:
 
 - **Approve** → the diagnosis is published to the versioned knowledge base
 - **Reject** → the rejection is recorded with the reviewer's identity
-- Future investigations cite confirmed knowledge entries in their evidence
+- Retrieval is a separate, gated step: with `STARGATE_GATE_KNOWLEDGE_RETRIEVAL`
+  enabled, an investigation's claim step records matching entries on
+  `investigations.knowledge_match`. It is **off** in production today, and the
+  agent prompt does not consume `knowledge_match` even when it is populated.
 
 A knowledge entry is keyed `{catalog_item}:{failure_class}` — for example
 `ocp4-cluster:readiness_probe_failed` — not on the sandbox namespace that

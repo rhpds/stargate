@@ -23,7 +23,8 @@ Three signals, each answering a question the platform could not answer before
 ``stargate_investigation_review_backlog``
     Completed investigations nobody has reviewed, all-time. Review is the
     durable classification channel: an approval writes a ``KnowledgeEntry``
-    keyed ``lab_code:failure_class``, which future investigations match, and a
+    keyed ``catalog_item:failure_class``, which retrieval matches when
+    ``STARGATE_GATE_KNOWLEDGE_RETRIEVAL`` is on, and a
     TRANSIENT verdict also feeds learned suppression. Neither happens for a
     row sitting in the queue. A backlog is inherently a stock, so this one is
     not windowed.

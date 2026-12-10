@@ -536,6 +536,14 @@ pipeline stage is eligible to run. Increasing a budget does not enable a gate.
 | Description | Maximum total investigations per day                        |
 | When to change | Set an explicit deployment value for the approved operating budget; production may override the source default. |
 
+### STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY
+
+| Property    | Value                                                      |
+|-------------|-------------------------------------------------------------|
+| Default     | `0`                                                         |
+| Description | Daily sub-cap on investigations whose attention class is `anomalous` (the `auto_anomalous` trigger). `0` disables the sub-cap; the general `STARGATE_INVESTIGATE_MAX_PER_DAY` cap still applies |
+| When to change | Lower it to stop one fast-changing lab from spending the day's general budget; raise it when a normal day's anomaly volume exceeds the cap and the queue starves. Live value is `200` (raised from `25` on 2026-12-10, which exhausted at 09:02Z and left 538 distinct failing labs unexamined for the rest of the day). The budget resets at 00:00Z. |
+
 ### STARGATE_INVESTIGATE_MAX_PER_CATALOG_HOUR
 
 | Property    | Value                                                      |
@@ -637,6 +645,18 @@ retaining the ledger. This gate does not enable diagnosis claims, Slack, Jira,
 knowledge retrieval, trends, or automatic infrastructure remediation. An initial
 backfill can use a longer collection window before returning to the rolling
 24-hour schedule.
+
+#### STARGATE_GATE_KNOWLEDGE_RETRIEVAL
+
+| Property    | Value                                                      |
+|-------------|-------------------------------------------------------------|
+| Default     | `false`                                                     |
+| Description | When `true`, an investigation claims its row and then calls `find_knowledge` for the lab's catalog item and failure class; matching entries are stored on `investigations.knowledge_match` (JSON) and exposed by the dashboard. When `false`, the lookup is skipped and the column stays `NULL`. |
+| When to change | Set to `true` only after the knowledge corpus has entries worth retrieving. Retrieval is keyed `{catalog_item}:{failure_class}`; it does **not** depend on the ephemeral sandbox name. Live value is `false`, so no production investigation has a `knowledge_match` yet. |
+
+The match is currently a record, not an input: the investigation agent's
+prompt does not receive `knowledge_match`, so flipping this gate alone does not
+change what the agent concludes. Injecting it is a separate change.
 
 ### Advisory stateless recovery pilot
 
@@ -1095,6 +1115,8 @@ Example: `secrets/kubeconfig-executor`
 | `STARGATE_AUTO_INVESTIGATE`              | `false`                 | No          |
 | `STARGATE_AGENT_MODEL`                   | `STARGATE_LLM_MODEL`   | No          |
 | `STARGATE_INVESTIGATE_MAX_PER_DAY`       | `200`                   | No          |
+| `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` | `0` (live `200`)    | No          |
+| `STARGATE_GATE_KNOWLEDGE_RETRIEVAL`      | `false` (live `false`)  | No          |
 | `STARGATE_GEOLUX_URL`                    | in-cluster default      | No          |
 | `STARGATE_GEOLUX_API_KEY`               | `STARGATE_ADMIN_API_KEY`| No          |
 | `STARGATE_ZEROTOUCH_URL`                 | `""`                    | No          |

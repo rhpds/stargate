@@ -175,7 +175,7 @@ deploy/                 Helm charts, Tekton pipelines, OpenShift manifests
 engine/                 Core logic: rubric evaluation, policy, remediation, LLM,
                         known-issues rollup, capacity forecaster, review service
 events/                 Event bus and nano-agent pipeline
-failure-classes/        Failure taxonomy (115 classes, YAML — 19 sourced from the team's Confluence RCA record)
+failure-classes/        Failure taxonomy (117 classes, YAML — 19 sourced from the team's Confluence RCA record)
 frontend/               React 19 + Vite + Tailwind 4 dashboard (six-page IA, drawers)
 normalizers/            Data normalization across sources
 prompts/                LLM prompt templates (YAML)
@@ -271,7 +271,7 @@ for per-tool examples — what to ask, what each tool returns.
 - [x] **Cascade Phase 0 backtest** — 2×2 engine matrix (both corpora × proof/OSS): hard gate PASS six times, compression 46.8–84.7%, the pin question answered empirically (`docs/cascade-backtest-2026-11.md`).
 - [x] **Frontend redesign** — the question-first IA: six primary pages (Overview / Provisioning / Capacity / Investigations / Reclamation / Knowledge), a Platform dropdown for StarGate's own machinery, verdict banners and tri-state strips on every page, rich hover on the capacity strip, and drawers for all click-in detail. The link audit checked every link against every route.
 - [x] **Investigations workflow** — the review queue works end-to-end: full diagnoses render from the list response (the expansion was fetching a non-existent endpoint), counts and load-more, newest-first sort, the approval queue loads (was timing out on 10,871 unbounded rows), and known-issue cards open a drawer with the full root cause and the affected-namespace list.
-- [x] **The knowledge loop is turning** — the first-ever human reviews produced 9 knowledge entries; approved diagnoses publish to the versioned knowledge base, so every review makes the next investigation better.
+- [x] **The knowledge loop is turning** — the first-ever human reviews produced 9 knowledge entries; approved diagnoses publish to the versioned knowledge base keyed `{catalog_item}:{failure_class}`, so an ephemeral sandbox no longer strands the entry. Retrieval is wired behind `STARGATE_GATE_KNOWLEDGE_RETRIEVAL` (currently `false`), and the agent prompt does not yet consume the match.
 - [x] **Reclamation ground truth** — teardown outcomes with artifact enumeration, the stuck-teardown detector (44 found live on its first correct run), the leak detector pointed at the worker clusters (was querying infra01 — no PVs there), and concentration analysis.
 - [x] **Deepfield removed** — the internal product was 94% of the approval queue (10,195 pending actions, 130+ free-text action types) and the calibration study proved its scores don't predict outcomes. Ingestion endpoint, event forwarding, admin proxy, page, and namespace allowlist all removed; the 21,700 historical rows preserved for the adjudication backtest.
 - [x] **Scanner scope fixed** — provisioning clusters only (ocpv03, ocpv06–09); infrastructure clusters removed from the investigation path (they were noise, not signal). A cluster-naming mismatch that silently dropped half the fleet from scans was found and fixed.

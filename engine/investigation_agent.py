@@ -299,7 +299,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "search_knowledge",
-            "description": "Search the documented operational knowledge base: 111-class failure taxonomy (with remediation guidance), RHDP Confluence RCA record (post-mortems, troubleshooting guides, incident write-ups), and the incident-window validation study. Use this when an error message or symptom matches a possibly-known root cause — documented examples include OVN MTU mismatch, operator channel drift, OLM snapshot staleness, account bloat, SSO 5xx crashes.",
+            "description": "Search the documented operational knowledge base: 117-class failure taxonomy (with remediation guidance), RHDP Confluence RCA record (post-mortems, troubleshooting guides, incident write-ups), and the incident-window validation study. This is the documented corpus only; operator-reviewed diagnoses are a separate store and are not searched here. Use this when an error message or symptom matches a possibly-known root cause — documented examples include OVN MTU mismatch, operator channel drift, OLM snapshot staleness, account bloat, SSO 5xx crashes.",
             "parameters": {
                 "type": "object",
                 "properties": {

@@ -79,7 +79,7 @@ source_events / scans
       │
       ▼
 ┌─ deterministic classification ─────────────────────────────┐
-│  115-class taxonomy (failure-classes/*.yaml):              │
+│  117-class taxonomy (failure-classes/*.yaml):              │
 │  regex patterns, severity, team, remediation guidance      │
 │  19 classes sourced from the team's Confluence RCA record  │
 └──────────────┬─────────────────────────────────────────────┘
@@ -144,7 +144,7 @@ source_events / scans
 | `proposed_classifications` | quality-gated LLM class proposals | 650+ |
 | `pending_actions` | remediation queue (awaiting human) | 10.5k |
 | `resolution_records` | fail→pass transitions with cause | 1.3k+ |
-| `knowledge_entries` | reviewed diagnoses (versioned) | **0** — review workflow unexercised |
+| `knowledge_entries` | reviewed diagnoses (versioned, keyed `{catalog_item}:{failure_class}`) | **9** active — re-keyed 2026-12-10 |
 | `investigation_source_events` | claim links | — |
 | `adjudications` | blind-review verdicts | — |
 | `lab_mappings` | canonical lab identity (103k rows) | 103k |
@@ -154,7 +154,7 @@ source_events / scans
 
 **Knowledge corpus (filesystem)**: the indexed docs tree — workflows,
 architecture, configuration, runbook, the team Confluence RCA record, and
-the incident validation study — plus the 115-class taxonomy. Long docs are
+the incident validation study — plus the 117-class taxonomy. Long docs are
 split into sections per call. Serves the `ask` MCP tool (qwen3-14b
 synthesis, 3-tier retrieval).
 
@@ -238,7 +238,7 @@ currently reach nobody (the known operational gap).
 | Investigation quality | 83.5% root-cause rate |
 | Classification coverage | 3.8% unclassified (was 45% Oct 14 week) |
 | Incident validation | 4/4 documented incidents detected on correct dates |
-| Knowledge entries | 0 — the review workflow awaits first use |
+| Knowledge entries | 9 active, catalog-keyed; retrieval gate off (`STARGATE_GATE_KNOWLEDGE_RETRIEVAL`) |
 | MCP usage | 1 handshake, 0 tool calls |
 | Alerting | **nonexistent** — monitors emit to an unwired consumer |
 | Release cadence | Fridays (PRs merge any day; deploys Friday-only) |

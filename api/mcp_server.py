@@ -368,9 +368,15 @@ def review_diagnosis(investigation_id: int, approved: bool, notes: str = "") -> 
     """Review a diagnosis: record your agreement or disagreement. This is an
     opinion only — it does NOT execute anything, touch any cluster, or
     trigger remediation. Approved diagnoses with a root cause and
-    remediation suggestion are published to the knowledge base (versioned,
-    attributed to you) so future investigations benefit from what you've
-    confirmed. Rejected diagnoses are marked for re-examination.
+    remediation suggestion are published to the knowledge base, attributed
+    to you, keyed "{catalog_item}:{failure_class}" rather than on the
+    ephemeral sandbox name. Approving the same failure class again bumps the
+    entry's version and retires the previous one. Rejected diagnoses are
+    marked for re-examination.
+
+    Retrieval is gated separately (STARGATE_GATE_KNOWLEDGE_RETRIEVAL): while
+    the gate is off, future investigations do not look up these entries, so
+    publishing is a record for operators rather than prompt input.
 
     Provide the investigation_id (from query_evaluations, get_causal_chain,
     or ask), whether you approve (true/false), and optional notes explaining
@@ -883,8 +889,10 @@ def get_capacity_forecast(hours: int = 24) -> str:
     resource demand — VM slots and AI cores/GiB — from the upcoming session
     schedule and catalog resource profiles. Coverage is tri-state: labs
     without parsed resource profiles contribute unquantified demand, so
-    observed demand is a lower bound. Risk follows the contract rubric and
-    is at most amber while supply evidence is unwired."""
+    projected demand is a lower bound. Risk follows the contract rubric and
+    is green only for fully-observed demand under observed supply with no
+    fallback sessions; partial evidence is amber and a projected deficit is
+    red."""
     from api.routers import capacity as capacity_router
     from contracts.capacity_forecast import build_capacity_forecast
     from engine.capacity_projector import project_resource_demand
