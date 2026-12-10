@@ -98,12 +98,36 @@ def lifecycle_classification_enabled() -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
-def explains_absence(result: EvaluationResult) -> bool:
-    """Is this result the plain 'the namespace is not there' observation?"""
-    return (
-        result.outcome is StageOutcome.FAIL
-        and result.failure_class == ABSENCE_CLASS
+def _namespace_unobserved(result: EvaluationResult) -> bool:
+    """Was the absence of the namespace itself never observed?
+
+    After P0.3 an empty evidence set yields INDETERMINATE with
+    ``namespace_exists: None`` instead of a manufactured ``namespace_missing``
+    failure. The fact under test is the same — nothing says the namespace is
+    there — so a recorded reclaim still explains it.
+    """
+    return any(
+        criterion.name == "namespace_exists" and criterion.passed is None
+        for criterion in result.criteria_results
     )
+
+
+def explains_absence(result: EvaluationResult) -> bool:
+    """Is this result the plain 'the namespace is not there' observation?
+
+    Two shapes qualify. A FAIL carrying ``namespace_missing`` is an absence a
+    collector actually saw (``oc get ns`` said NotFound). An INDETERMINATE
+    whose ``namespace_exists`` was never observed is an absence nobody
+    measured — now that "not observed" is not "failed", that shape must still
+    reach the reclaim reclassification, or a reclaimed lab regresses from a
+    tagged pass to "unknown". Everything else — a WARN, a PASS, an unrelated
+    indeterminate — is left alone.
+    """
+    if result.outcome is StageOutcome.FAIL:
+        return result.failure_class == ABSENCE_CLASS
+    if result.outcome is StageOutcome.INDETERMINATE:
+        return _namespace_unobserved(result)
+    return False
 
 
 def reclassify(result: EvaluationResult, lifecycle_state: str) -> EvaluationResult:
@@ -118,15 +142,16 @@ def reclassify(result: EvaluationResult, lifecycle_state: str) -> EvaluationResu
     so nothing about what was observed is lost.
     """
     original = result.message or "namespace absent"
+    if result.outcome is StageOutcome.FAIL:
+        detail = f"(was {ABSENCE_CLASS}; the lab is gone, not broken)"
+    else:
+        detail = "(was an unobserved namespace; the lab is gone, not broken)"
     return EvaluationResult(
         stage_id=result.stage_id,
         outcome=StageOutcome.PASS,
         failure_class=None,
         sub_class=None,
-        message=(
-            f"{original} — reclassified: {lifecycle_state} "
-            f"(was {ABSENCE_CLASS}; the lab is gone, not broken)"
-        ),
+        message=f"{original} — reclassified: {lifecycle_state} {detail}",
         criteria_results=result.criteria_results,
         timeout_seconds=result.timeout_seconds,
     )

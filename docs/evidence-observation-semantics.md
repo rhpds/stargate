@@ -10,8 +10,12 @@ changes; they do not enable probes, deployment, or remediation.
 - An explicitly present `null` records an unobserved or ambiguous result. It
   remains `null` in evaluation criteria and does not match a false-valued
   failure-class condition.
-- Existing behavior for entirely absent criterion keys is unchanged. Producers
-  must explicitly emit `null` when they know a check was not observed.
+- An absent criterion key is unobserved too (P0.3, 2026-12-09): no row said
+  anything about it, so it evaluates to `null`, exactly like an explicit
+  `null`. It is never coerced to `false`. Measured: 96 of a 400-failure sample
+  (24.1%, ~1,925/day) had failed only on keys that appeared in no raw
+  observation, and the normalizer's `ev.observed.get(key, False)` had
+  manufactured every one of them.
 - Required observed failures still fail the stage. Otherwise an unobserved
   criterion, including an optional one, makes the evaluation `indeterminate`.
   It cannot silently certify the stage.

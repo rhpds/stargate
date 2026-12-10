@@ -9,7 +9,11 @@ from engine.models import StageOutcome
 from engine.rubric_evaluator import evaluate_rubric
 from engine.rubric_loader import load_rubric
 from collectors.babylon.collect_anarchy_state import collect_anarchysubject
-from collectors.openshift.collect_resource_state import collect_from_data, collect_from_file
+from collectors.openshift.collect_resource_state import (
+    CollectedEvidence,
+    collect_from_data,
+    collect_from_file,
+)
 from collectors.openshift.evidence_normalizer import normalize_evidence
 
 
@@ -101,7 +105,8 @@ class TestProvisionNormalizer:
 
     def test_normalize_empty(self):
         normalized = normalize_evidence("provision-complete", [])
-        assert normalized["anarchysubject_exists"] is False
+        # No AnarchySubject row observed anything: unobserved, not missing.
+        assert normalized["anarchysubject_exists"] is None
 
 
 class TestProvisionRubricPipeline:
@@ -123,9 +128,20 @@ class TestProvisionRubricPipeline:
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "provision_failed"
 
-    def test_missing_fails_with_anarchysubject_missing(self):
+    def test_missing_evidence_is_indeterminate_not_anarchysubject_missing(self):
         rubric = load_rubric(RUBRIC_DIR / "provision-complete.yaml")
         normalized = normalize_evidence("provision-complete", [])
+        result = evaluate_rubric(rubric, normalized)
+        assert result.outcome == StageOutcome.INDETERMINATE
+        assert result.failure_class is None
+
+    def test_observed_missing_subject_still_fails(self):
+        # An explicit False is an observation and must keep its class.
+        rubric = load_rubric(RUBRIC_DIR / "provision-complete.yaml")
+        observed_absent = CollectedEvidence(
+            "AnarchySubject", "example", "example", {"anarchysubject_exists": False}
+        )
+        normalized = normalize_evidence("provision-complete", [observed_absent])
         result = evaluate_rubric(rubric, normalized)
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "anarchysubject_missing"
