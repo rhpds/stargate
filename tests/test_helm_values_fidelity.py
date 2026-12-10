@@ -147,13 +147,21 @@ class TestInfra01StaysFaithfulToWhatRuns:
             assert "@sha256:" in image, f"{section}.image is not digest-pinned: {image}"
             assert not image.endswith(":latest"), section
 
-    def test_postgres_storage_is_left_below_the_bound_volume(self, infra01):
-        # Deliberately 80Gi, not the live 300Gi. The claim was expanded on
-        # 2026-11-30; leaving the value below it keeps the PVC patch a rejected
-        # shrink, which is what stops the update pass from reaching zero errors.
-        # Raising it to 300Gi makes the patch a no-op and arms the delete pass
-        # for Secret/stargate-secrets. Land the keep annotation first.
-        assert infra01["postgres"]["storage"] == "80Gi"
+    def test_postgres_storage_matches_the_bound_claim(self, infra01):
+        # 300Gi, matching the claim (grown 2026-11-30). The previous 80Gi was
+        # load-bearing, not harmless: helm's update pass patches every object
+        # and collects the errors, then returns *before* deleting the objects
+        # that left the manifest if it collected any (pkg/kube/client.go,
+        # v3.17.3). The rejected shrink was the error that kept
+        # Secret/stargate-secrets from being deleted.
+        #
+        # Matching the claim releases that brake, so the protection is now the
+        # Secret's own helm.sh/resource-policy: keep (annotated 2026-12-10,
+        # verified live before this value changed). A unit test cannot see the
+        # cluster: if that annotation is ever removed, this value must go back
+        # to 80Gi or the chart must stop leaving the Secret out of the render.
+        # See docs/helm-reconciliation.md §1.2.
+        assert infra01["postgres"]["storage"] == "300Gi"
 
     def test_the_chart_never_renders_over_the_hand_managed_secret(self, infra01):
         # infra01's stargate-secrets has eleven keys; the values-driven Secret
