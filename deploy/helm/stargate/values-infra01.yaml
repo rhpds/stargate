@@ -3,9 +3,15 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones running at 2026-12-09 (api build
-# 367, scanner from the 2026-11-30 out-of-band release). frontend and
-# babylonWorker were not rebuilt and are pinned to the digests already running.
+# rendered. The digests below are the ones running at 2026-12-09 21:30 UTC:
+# api build 368 and scanner build 58, both built from merge commit 524557e
+# (`oc start-build --from-dir=.` on a clean tree). frontend was not rebuilt and
+# is pinned to the digest already running.
+#
+# `beat` and `worker` render with api.image and are at 0 replicas. They were
+# left on api `7d3e51fc…` by the 2026-11 release and are now pointed at build
+# 368 as well, so a future scale-up runs current code instead of a pre-#181
+# image. Nothing runs differently today: both are still at 0.
 #
 # This file's contract: rendering the chart with it produces exactly the live
 # pod templates. `tests/test_helm_values_fidelity.py` pins the parts that can
@@ -18,7 +24,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:37ce1ea1ff762e0cf136c6038dc9e91cbd511c7e3b0b77d99aeea4bd8cca11b8
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:416f8fc053ef917ea05e25bb7ca236b17093ebd3b6187fb6cfc1fb6debee4fad
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -149,7 +155,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:14fea1f0d2a2d31cb79a344cb19847310fc9fb6beafb1baa4b5701a82869e4c1
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:653123da937ed23f892f9346d7637e17928df7509126d33b6fdd3caf4cca22be
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -174,7 +180,7 @@ scanner:
   batch: 25
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:945cc2f3bab73d1d563c4e52739d4f72d1f66a89e8ea9070613a495c72c1f895
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:653123da937ed23f892f9346d7637e17928df7509126d33b6fdd3caf4cca22be
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
