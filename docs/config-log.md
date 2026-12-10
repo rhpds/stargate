@@ -1500,3 +1500,113 @@ The chart already renders `< 8` from `values-infra01.yaml`, so Friday's upgrade
 should produce this same expression. A diff there means the values file and the
 live object have diverged again — check it at step 5 of
 `docs/helm-reconciliation.md` rather than assuming the upgrade fixed it.
+
+## 2026-12-10 ~16:22 — an out-of-band release: helm revision 8, the first that ever succeeded
+
+Explicitly approved out of band ("merge in order and commit to main and build
+and deploy"), on a Thursday. Unlike the 23 November entry, this one is a real
+release: a new image digest, a new chart revision, a rollout of four of the five
+Deployments. Revision 8 is the first successful revision in the release's
+history — revisions 1 through 7 all failed, 1 on 2026-06-12 and 7 on 2026-07-17.
+
+The upgrade command, complete:
+
+```bash
+helm upgrade stargate deploy/helm/stargate -n stargate \
+  -f deploy/helm/stargate/values-infra01.yaml \
+  --take-ownership
+```
+
+No `--reuse-values` (rev 7's stored `oauth.cookieSecret` collides with
+`oauth.cookieSecretExisting: true` and fails at template time) and **no
+`--atomic`**. Rev 7's stored `Secret/stargate-secrets` has **zero** data keys
+against eleven live, so a rollback would have blanked every credential on the
+next pod start. Fixing forward, with `~/stargate-secrets-2026-12-10.yaml`
+(mode 600, eleven keys) taken beforehand, was the only safe failure path.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 16:22:39 | `helm` release `stargate` | Rev 7 (`failed`) → rev 8 (`deployed`), `--take-ownership` | The chart now describes the pod templates, the image pins match production (#268), the Secret is protected and the PVC no longer asks for a shrink. See `docs/helm-reconciliation.md` §5.1 for the sequence as it ran. | **None.** A `helm rollback 8 7` would restore the zero-key Secret. Forward-fix only. |
+| 16:22 | `Deployment/stargate-api` | Image `416f8fc0…` → `e0125394…` (build 369 of `2cdab42`, 12 MB `git archive` context), 10 env entries added at code defaults, 2Gi limit | The chart pinned build 368, which predates #267's `cluster_name` validator. All ten additions are inert: `gate_enabled()` returns `False` when unset (`engine/functional_alignment.py:30`), snapshot retention/batch defaults are already 7/1000 (`api/app.py:1492`). | `oc set image deploy/stargate-api -n stargate api=…stargate-api@sha256:416f8fc053ef917ea05e25bb7ca236b17093ebd3b6187fb6cfc1fb6debee4fad` |
+| 16:22 | `Deployment/stargate-scheduler` | Memory limit 2Gi → 4Gi (#266) | Measured 7-day peak 1,864 MiB against the 2,048 MiB limit, four OOMKills on 10 December; the same process also runs Babylon collection, the scan-history writer and five cluster workers. | `oc -n stargate set resources deploy/stargate-scheduler --limits=memory=2Gi` |
+| 16:22 | `Deployment/stargate-postgres` | Memory limit 2Gi → 4Gi (#266) **and a stalled rollout** | Working set pinned at 2,047 MiB for a day — page cache for Ceph RBD reads, not heap (`shared_buffers` 128 MiB, database 110 GB). The rollout then deadlocked on `Multi-Attach`: the chart sets no `strategy`, so `RollingUpdate` on a `ReadWriteOnce` claim creates the new pod before the old one releases the volume, and removes the old pod only once the new one is Ready. | `oc -n stargate set resources deploy/stargate-postgres --limits=memory=2Gi` (and see the strategy fix, PR #269) |
+| 16:29 | `pod/stargate-postgres-789985659d-s749s` | Deleted with `--grace-period=60` to free `pvc-a99f0791-…` | The only way out of the deadlock, and it was taken deliberately: the intended restart happened, 30 seconds of database downtime, rather than a rollout that never completes. New pod `1/1 Running` in ~30 s. | n/a — the pod was the old ReplicaSet |
+| 16:22 | `PersistentVolumeClaim/stargate-postgres-pvc` | Chart value only: 80Gi → 300Gi. **The claim was not touched.** | The bound claim has been 300Gi since 2026-11-30. Matching it turns the PVC patch from a rejected shrink into a no-op. That rejection had been the error which stopped helm's delete pass from reaching `Secret/stargate-secrets`; releasing it is safe only because the Secret carries `helm.sh/resource-policy: keep` (annotated 14:52Z, before this change). | Restore 80Gi in `values-infra01.yaml` only if the Secret's `keep` annotation is removed — never on its own |
+| 16:22 | `PrometheusRule/stargate-alerts`, `ServiceMonitor/stargate-api` | Listed in the render, adopted for this run only. No annotation written. | `--take-ownership` appends the target objects to the "current" list, so the patch is `{}` and nothing is stamped. Verified after the upgrade: neither object has `meta.helm.sh/*`. **`--take-ownership` remains mandatory on every future upgrade** until they are adopted for real. | n/a |
+
+Verified after the rollout, not inferred:
+
+- `Secret/stargate-secrets`: eleven keys, `{'helm.sh/resource-policy': 'keep'}`
+  intact. Helm's delete loop did run (pass 2 collected no errors, since the PVC
+  patch became a no-op), so this is the annotation being tested for real.
+- Both PVCs `Bound` at `300Gi` / `10Gi`, requests equal to capacity.
+- All five Deployments at desired replicas; `api` 2 pods on
+  `sha256:e0125394…`, `scheduler` and `postgres` 0 restarts, `babylon-worker`
+  restarted on an env-list reordering only.
+- Inside the running `api` pod: `sanitize_cluster_name("{{ x }}")` → `None`
+  (with the warning log), `sanitize_cluster_name("ocpv06")` → `ocpv06`. The
+  validator is in the image that is actually running.
+- Live `StarGateClusterMissing` renders `count(count by (cluster)
+  (stargate_cluster_health)) < 8`. The `last-applied-configuration` annotation
+  still shows `< 5` — that is a stale record of the 24 November `kubectl apply`,
+  not state.
+- Database: 8,488,183 evaluations, 1,178,609 runs, 110 GB, newest row
+  16:29:09Z — writers live after the restart.
+- `/health`: `degraded`, `scanner_age_minutes: 1.0`, every component `ok` except
+  `tier3: stale` on ocpv04/06/07/08. Pre-existing: those sweep ages are 7.9–13.2
+  hours against a scheduler that had been up seven minutes, and ocpv01/02 at
+  0.1–0.4 h show the tier-3 thread is working.
+
+Not part of the release, and unchanged by it: `stargate-beat` and
+`stargate-worker` still exist at 0 replicas on the old api digest — in neither
+rev 7 nor the rev 8 render, so helm did not touch them.
+
+Still open after the release: the `postgres` strategy fix (PR #269, in review),
+and the 385 `evaluations` rows whose `cluster_name` is an unrendered template
+(`cluster_name like '%{{%'`) — the validator stops new ones; the backfill needs
+its own approval.
+
+## 2026-12-10 ~16:40 — backfill: 385 template-valued `cluster_name`s to NULL
+
+Approved after the release, as a data repair rather than a schema or config
+change. `#267`'s `sanitize_cluster_name` stops *new* template values from being
+stored; this fixes the rows written before it landed.
+
+All 385 rows held one value:
+
+```
+{{ virt_bastion_ansible_host | default(base_bastion_ansible_host) }}
+```
+
+from `source-aap-*` runs, evaluated between 2026-11-10 10:10Z and
+2026-12-10 05:26Z. An unrendered Jinja expression is not a cluster: it would
+appear as its own series anywhere `cluster_name` is grouped, and it is exactly
+what the validator now converts to `NULL` with a warning.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~16:40 | `evaluations.cluster_name` | `NULL` for the 385 rows matching `cluster_name LIKE '%{{%'`; everything else untouched | The value is an unrendered AAP template, not a cluster identity. New ones are rejected at write time by `db/cluster_identity.py`; these predate it. | Load `~/stargate-cluster-name-backfill-2026-12-10.csv` (mode 600, `id,run_id,cluster_name,evaluated_at`) into a temp table and `update evaluations e set cluster_name = b.cluster_name from b where e.id = b.id` |
+
+Run as one transaction with an assertion, so a wrong row count rolls back
+instead of committing:
+
+```sql
+DO $$
+DECLARE n integer;
+BEGIN
+  UPDATE evaluations SET cluster_name = NULL WHERE cluster_name LIKE '%{{%';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 385 THEN
+    RAISE EXCEPTION 'expected 385 rows, got % — rolling back', n;
+  END IF;
+END $$;
+```
+
+Verified after the commit, not inferred: `NOTICE: updated 385 rows`;
+`count(*) where cluster_name like '%{{%'` = **0** (was 385); total `NULL`
+`cluster_name` 29 → **414** (+385, nothing else); the newest row kept advancing
+(16:38:59Z), so writers were unaffected.
+
+Not touched, and worth its own look later: **101,999 rows** carry an empty-string
+`cluster_name` rather than `NULL`. That is a different pre-existing shape, and
+grouping code may or may not distinguish the two; it was out of scope here.

@@ -1,8 +1,48 @@
 # Helm reconciliation: what an upgrade would do, and why it is not Friday's job
 
-Production in the `stargate` namespace is still not described by the Helm release
-that claims to own it. The release has not been applied since 2026-07-17; the
-Deployments have been changed out of band ever since.
+> **Status 2026-12-10 — executed.** Revision 8, status `deployed`, at
+> 16:22:39Z. The first successful revision in the release's history: revisions
+> 1–7 all failed, 1 on 2026-06-12 and 7 on 2026-07-17.
+> Command: `helm upgrade stargate deploy/helm/stargate -n stargate -f
+> deploy/helm/stargate/values-infra01.yaml --take-ownership`. No
+> `--reuse-values` (§5 step 6), and **no `--atomic`**: revision 7's stored
+> Secret has **zero** data keys against eleven live, so a rollback would have
+> blanked every credential on the next pod start. The only safe failure path
+> was to fix forward with `~/stargate-secrets-2026-12-10.yaml` in hand.
+>
+> The doc's model of the upgrade held, in every part that was tested:
+>
+> | Prediction | Observed |
+> |---|---|
+> | ownership conflict unless `--take-ownership` | flag used on every run, so not re-triggered on the day; §1.1's source reading stands |
+> | the delete pass runs **only** with zero collected errors | the upgrade succeeded, so zero — and the loop at `client.go:441` therefore executed |
+> | `Secret/stargate-secrets` is in the delete set, and `keep` alone saves it | ran, skipped by the annotation, eleven keys intact |
+> | a PVC request equal to the bound claim is a no-op | no patch, no rejection (§1.2) |
+> | ten `api` env entries are all code defaults | verified in the running pod: `gate_enabled` returns `False` unset, retention/batch are 7/1000 |
+>
+> Verified after, not inferred: `Secret/stargate-secrets` intact with all
+> eleven keys and `helm.sh/resource-policy: keep`; both PVCs `Bound` at `300Gi`
+> / `10Gi`, matching their requests; all five Deployments at desired replicas,
+> `api` on `sha256:e0125394…` (build 369 of `2cdab42`); database serving
+> 8,488,183 evaluations and 1,178,609 runs, 110 GB, newest row 16:29:09Z.
+>
+> **`--take-ownership` is still required on every future upgrade.** The two
+> adopted objects carry no `meta.helm.sh/*` annotations after rev 8 — checked
+> directly — which is exactly what §1.1 predicts from `performUpgrade`
+> appending the target object to the "current" list. Adoption is bookkeeping
+> for one run; it is not a one-time fix.
+>
+> One thing this release exposed that the document did not predict: the
+> `postgres` Deployment had no `strategy`, so it inherited `RollingUpdate` on a
+> `ReadWriteOnce` claim and deadlocked on `Multi-Attach` the moment its pod
+> template changed. The volume was freed by deleting the old pod by hand; the
+> structural fix (`strategy: Recreate`, PR #269) is separate. §5 has the
+> sequence as it ran.
+
+Production in the `stargate` namespace was, until this release, not described by
+the Helm release that claims to own it. That is now closed for the pod templates
+and open for the rest: see §4 for the objects the release owns but no longer
+renders, and §6 for what is still decided by hand.
 
 > **Status 2026-12-09 — re-measured against the live namespace.** Posture (c)
 > (fix the chart for installs, never upgrade production) has been executed for
@@ -30,6 +70,8 @@ Deployments have been changed out of band ever since.
 > Secret), land #250 (the image pins) so the chart matches production, land the
 > monitoring-threshold correction, and give the upgrade its own day with a clean
 > `--dry-run=server` first. Sequence in [§5](#5-the-friday-sequence).
+> **Overtaken on 2026-12-10:** the preparatory writes were done and the upgrade
+> ran, out of band (§5, `docs/config-log.md`).
 
 ## 1. What an upgrade does, in the order helm does it
 
@@ -109,6 +151,23 @@ nor stamped with this release's ownership. The flag has to be repeated on every
 future upgrade until they are adopted for real, and it silently skips the
 `PrometheusRule` correction the upgrade was supposed to carry.
 
+**Confirmed on rev 8 (2026-12-10).** After a successful upgrade that used the
+flag, both objects still carry no `meta.helm.sh/release-name`,
+`meta.helm.sh/release-namespace` or `app.kubernetes.io/managed-by`:
+
+```
+oc -n stargate get servicemonitor stargate-api  -o jsonpath='{.metadata.annotations}'
+oc -n stargate get prometheusrule  stargate-alerts -o jsonpath='{.metadata.annotations}'
+# both: only kubectl.kubernetes.io/last-applied-configuration
+```
+
+The `PrometheusRule`'s `last-applied` blob is a stale record of the 24 November
+`kubectl apply` and still shows the old `< 5` threshold; the live `.spec` is
+`< 8`, corrected by hand on 10 December (see `docs/config-log.md`). Do not read
+that annotation as current state. The practical consequence stands: the next
+upgrade without `--take-ownership` aborts on these two objects, and with it they
+are still neither corrected nor owned.
+
 ### 1.2 The postgres PVC (a shrink, and a weak brake)
 
 Both PVCs predate the chart, which renders them unconditionally from
@@ -142,6 +201,21 @@ the right number — makes this object a no-op and removes the brake entirely.
 That is a one-line, obviously-correct-looking change, and it is the change that
 arms the delete pass. So the `keep` annotation (§5 step 3) has to land **before**
 anyone corrects that value, not in the same window.
+
+**Done in that order, and the order is what saved the Secret.** The annotation
+was applied at 14:52Z on 10 December; the value changed to `300Gi` in #268
+(`631c81f`); the upgrade ran at 16:22:39Z. Because the PVC patch became a no-op,
+pass 2 collected **zero** errors and the upgrade returned success — which means
+the delete loop at `client.go:441` actually executed, rather than being skipped
+by the early return. `Secret/stargate-secrets` is in that set, and it survived
+only because of `keep` (`client.go:452–455`). Verified after: eleven keys,
+annotation intact.
+
+That is the real test of §1.4, not a rehearsal. It also means the protection is
+now the annotation alone; if it is ever removed, `postgres.storage` must go back
+below the bound claim or the chart must stop leaving the Secret out of the
+render. `tests/test_helm_values_fidelity.py` states that precondition next to the
+assertion.
 
 Adopting the claims is still the right chart change, but for a different reason:
 `postgres.existingClaim` / `scanHistory.existingClaim`, rendered only when unset,
@@ -245,6 +319,12 @@ gap. Measured from `main`, an upgrade would roll `api` **backwards** to the
 previous api digest and swap both scanner images for older digests — which is the
 single strongest argument for landing #250 before attempting anything:
 
+> **Superseded 2026-12-10.** `main` now pins build 369 of `2cdab42`
+> (`sha256:e0125394…`), which is what is running. The table below is kept as the
+> measurement that motivated the pin, not as current state. `scheduler`'s
+> template has also gained the 4Gi limit (#266); the "one env entry differs" line
+> is no longer the whole diff.
+
 | Deployment | Image on `main` | With #250 = live | Pod template |
 |---|---|---|---|
 | `stargate-api` | `stargate-api@sha256:37ce1ea1…` (previous build) | `…@sha256:416f8fc0…` | 63 env vs 53 live; nothing else differs |
@@ -294,39 +374,46 @@ The document was also wrong about ordering, in the reassuring direction: it
 presented the upgrade as "the failure aborts everything". It does abort the
 deletes, and it does not abort the Deployments.
 
-## 3. If it went through
+## 3. What the upgrade did
 
-After the ownership conflict is cleared and the one PVC that differs is dealt
-with (§5), and with #250 applied so the image pins match production, a
-successful upgrade would do:
+Measured on rev 8 (2026-12-10). The pre-release prediction in the 9 December
+edition of this section said `postgres`, `frontend` and `babylon-worker` would
+not roll "because their pod templates are identical". That held for `frontend`
+and failed for the other two: #266 had added memory limits, and a limit is part
+of the pod template, so `postgres` rolled; `babylon-worker` rolled on an env
+reordering alone. `postgres` then deadlocked (§5.1).
 
-- **`api` rolls** (2 replicas): ten env entries appear, two refs become
-  optional. Same image either way, so the restart is cosmetic. **Without #250**
-  it is not cosmetic: `api` goes back to the previous digest and both scanner
-  deployments get older digests.
-- **`scheduler` rolls** (1 replica): same, one env entry and one optional ref.
-- **`postgres`, `frontend`, `babylon-worker` should not roll.** Their pod
-  templates are identical, so the three-way patch is empty and no restart
-  happens; the Postgres pod's age survives, which matters because a Postgres
-  restart is the one thing on this list that can turn into real downtime.
-- **`PrometheusRule/stargate-alerts` gets corrected**, and this is a live bug
-  independent of the upgrade:
+| Object | Predicted | Actual |
+|---|---|---|
+| `Deployment/stargate-api` (2) | rolls: 10 env entries | rolled, 2 pods on `sha256:e0125394…`, 0 restarts |
+| `Deployment/stargate-scheduler` (1) | rolls: 1 env entry, 1 optional ref | rolled; 4Gi limit, 0 restarts, scanning all 8 clusters |
+| `Deployment/stargate-postgres` (1) | **no roll** | rolled; deadlocked on `Multi-Attach`, old pod deleted by hand |
+| `Deployment/stargate-babylon-worker` (1) | no roll | **rolled**, and the template diff was only the *order* of four env entries |
+| `Deployment/stargate-frontend` (1) | no roll | did not roll; no new ReplicaSet |
+| `PrometheusRule/stargate-alerts` | corrected to `< 8` | render is `< 8`; live is `< 8` from the 10 December hand correction; object **not** adopted (§1.1), so the upgrade neither patched nor stamped it |
+| `ServiceMonitor/stargate-api` | adopted, no change | no change, not adopted (§1.1) |
+| `Secret/stargate-secrets` | **deleted** unless annotated `keep` | annotated; delete pass ran; 11 keys intact |
 
-  ```diff
-  -      expr: count(count by (cluster) (stargate_cluster_health)) < 5
-  +      expr: count(count by (cluster) (stargate_cluster_health)) < 8
-  ```
+The `babylon-worker` restart is worth its own line, because no value changed.
+The two ReplicaSet templates differ only in where `STARGATE_API_URL`,
+`STARGATE_ADMIN_API_KEY`, `STARGATE_DATABASE_URL` and `STARGATE_CLUSTERS` sit in
+the list — the chart's render order against the order an earlier `oc set env` had
+left in the live object. Kubernetes hashes the whole pod template, so a
+semantically null reordering restarts the pod. The earlier "identical templates"
+measurement compared env as a map, which is the right way to ask "did the
+behaviour change" and the wrong way to ask "will the pod restart". Both questions
+matter: the first decides whether it is safe, the second decides whether there is
+an outage.
 
-  The live rule still assumes the five-cluster fleet. With eight clusters of
-  which one is silent, the count is 7, the threshold is 5, and the alert stays
-  quiet. It is the alert for "a cluster is missing from the scan snapshot" and
-  it cannot fire until six clusters disappear at once. `helm template` renders
-  the corrected expression; the live object has the old one.
-- **`ServiceMonitor/stargate-api` is adopted** with no change.
-- **`Secret/stargate-secrets` is deleted** — unless it is annotated
-  `helm.sh/resource-policy: keep` first (§1.4). This is the only item in the
-  list whose damage is deferred, silent, and already evidenced once in this
-  namespace's past (§1.4).
+The two things worth carrying forward from the list the prediction got right:
+
+- **`api` rolled even on a failure.** The image was correct here because #268
+  pinned build 369 first; had the chart still pinned build 368, the same patch
+  would have rolled two pods onto the previous code with no error to notice.
+- **The `PrometheusRule` diff is invisible.** Because the object is adopted, not
+  owned, a render that says `< 8` is not evidence the live rule says `< 8`. It
+  happened to be right, from the hand correction. Read the live `.spec`, not the
+  render, and not the stale `last-applied-configuration`.
 
 ## 4. Objects the release owns but no longer describes
 
@@ -347,11 +434,18 @@ Service, Route, Secret — a separate app in the same namespace, 20 days old),
 `NetworkPolicy/allow-from-platform-dashboard`, `NetworkPolicy/allow-from-router`
 (both hand-created, no release annotation).
 
+Rev 8 confirmed all of it: `stargate-beat` and `stargate-worker` are still at 0
+replicas on the old api digest, and neither is in the render, so the upgrade did
+not touch them. They remain the easiest deletion in the namespace — nothing in
+the chart or the code path needs either.
+
 ## 5. The Friday sequence
 
-Nothing below has been executed. Steps 1–2 are read-only and already done; the
-rest is the decision list, and steps 3–4 are the two production-side writes that
-need approval.
+**Executed on 2026-12-10.** This section is kept in the tense it was written in —
+as the sequence someone would follow — and the actual run is recorded at the end,
+including the two places it departed from the plan. Steps 1–2 are read-only.
+Steps 3 and 5 were the production-side writes, approved and done ahead of the
+upgrade; step 7 is what ran.
 
 1. **Back up the Secret before anything else.** It is the only object here whose
    loss cannot be reconstructed from the chart.
@@ -439,12 +533,58 @@ need approval.
    the chart is already faithful enough that the eventual diff is eleven env
    lines and an alert threshold.
 
+### 5.1 What actually ran, and where it departed
+
+| Step | Plan | What happened |
+|---|---|---|
+| 1 | back up the Secret | `~/stargate-secrets-2026-12-10.yaml`, mode 600, 11 keys, taken before the upgrade |
+| 2 | re-check the landmines | render 23 objects; `Secret/stargate-secrets` absent from the render, both PVCs at their bound sizes, `StarGateClusterMissing` `< 8` |
+| 3 | annotate the Secret | `helm.sh/resource-policy: keep` at 14:52Z, before anything else changed |
+| 4 | adopt the PVCs in the chart | **not done.** `postgres.storage: 300Gi` was used instead, which the plan itself allows *after* step 3 |
+| 5 | correct the live `PrometheusRule` | done by hand the same day, `< 5` → `< 8` |
+| 6 | `--dry-run=server` | exit 0, twice; api env 10 added, 0 removed, 0 changed |
+| 7 | upgrade | `helm upgrade … --take-ownership`, 16:22:39Z, revision 8, `deployed` |
+
+**Departure 1 — step 4 skipped.** The plan preferred adopting the claims through
+`postgres.existingClaim` / `scanHistory.existingClaim` so production's size and
+StorageClass stay out of the chart. It was not done, and the value was matched to
+the bound claim instead. The plan permits that ordering explicitly ("`300Gi`
+alone *would* work … and that is exactly why it must not be done before step 3"),
+and step 3 was done. The consequence is the one recorded in §1.2: the brake is
+released and the annotation is now the only protection. Adoption is still the
+better end state, because it removes that coupling rather than documenting it.
+
+**Departure 2 — `postgres` rolled, and deadlocked.** The plan's success condition
+said "no restart of `postgres`". It restarted, and not cleanly:
+
+```
+Multi-Attach error for volume "pvc-a99f0791-5118-42f2-970e-d2a01912cf64"
+Volume is already used by pod(s) stargate-postgres-789985659d-s749s
+```
+
+The pod template changed (the 4Gi memory limit from #266), and the Deployment
+had no `strategy`, so it rolled with `RollingUpdate`: new pod first, `RWO` claim
+still attached to the old pod, and the old pod removed only once the new one was
+`Ready`. Each side waited for the other. The old pod was deleted by hand
+(`--grace-period=60`) to free the volume, and the new pod reached `1/1 Running`
+in about 30 seconds; database integrity was then checked directly (8,488,183
+evaluations, 1,178,609 runs, 110 GB, newest row 16:29:09Z). `strategy: Recreate`
+is the structural fix (PR #269); the scheduler keeps `RollingUpdate` because its
+claim is `ReadWriteMany`.
+
+The success condition was wrong for a reason worth naming: §2 measured the pod
+templates on 9 December, when the limits really were identical, and #266 landed
+the day after. A release-time diff has to compare the render against live at
+release time; reusing a day-old comparison is how "identical" survived a change
+that altered two pod templates.
+
 ## 6. Open decisions
 
-- **Whether to upgrade production at all.** Posture (c) — chart correct for
-  installs, production managed by `oc` — is what has been executed so far and
-  remains the cheapest truthful position. The ownership conflict and the Secret
-  delete make (a) more expensive than the 21 November edition estimated.
+- ~~**Whether to upgrade production at all.**~~ **Answered on 2026-12-10:** yes,
+  under the out-of-band instruction, after the two preparatory writes. Posture
+  (a) is now the position, with the caveats above: the release owns the pod
+  templates and the monitoring objects, it does not own the Secret by
+  annotation alone, and `--take-ownership` is needed each time.
 - **Whether `stargate-secrets` should be a release object at all.** With
   `helm.sh/resource-policy: keep` on the live object, the release can keep
   "owning" a Secret it never renders and the delete pass is inert. That is the
