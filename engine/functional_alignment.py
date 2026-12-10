@@ -21,6 +21,7 @@ from db.models import (
     EvaluationRecord, ExternalTicket, InvestigationRecord, InvestigationSourceEvent,
     KnowledgeEntry, NotificationDelivery, PendingAction, SourceEvent, TrendSignal,
 )
+from engine.knowledge_signature import knowledge_signature, match_score
 
 MAX_RAW_BYTES = 64 * 1024
 SECRET_KEY = re.compile(r"(?i)(password|passwd|token|secret|api[_-]?key|authorization|credential|private[_-]?key)")
@@ -386,23 +387,46 @@ def finish_source_event_claims(db: Session, investigation: InvestigationRecord, 
 
 
 def find_knowledge(db: Session, catalog_item: str, failure_class: str, limit: int = 3) -> List[Dict]:
-    signature = f"{catalog_item}:{failure_class}".lower()
-    rows = db.query(KnowledgeEntry).filter(KnowledgeEntry.active.is_(True)).order_by(KnowledgeEntry.reviewed_at.desc()).all()
-    matches = []
+    """Return the active knowledge entries that cover this failure.
+
+    `catalog_item` is the investigation's lab_code; it is reduced to its
+    catalog item before matching. Entries are ranked by score first and
+    recency second, so a newer partial match can no longer crowd an exact
+    match out of the `limit` window.
+    """
+    rows = db.query(KnowledgeEntry).filter(
+        KnowledgeEntry.active.is_(True)
+    ).order_by(KnowledgeEntry.reviewed_at.desc()).all()
+    scored = []
     for row in rows:
-        score = 1.0 if row.signature == signature else 0.7 if failure_class.lower() in row.signature else 0.0
+        score = match_score(row.signature, catalog_item, failure_class)
         if score:
-            matches.append({"id": row.id, "signature": row.signature, "version": row.version, "score": score,
-                            "root_cause": row.root_cause, "remediation": row.remediation,
-                            "provenance": row.provenance})
-    return matches[:limit]
+            scored.append((score, row))
+    # Highest score first; within a score, most recently reviewed first.
+    # Python's sort is stable, so the recency pass survives the score pass.
+    scored.sort(key=lambda pair: pair[1].reviewed_at, reverse=True)
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [
+        {"id": row.id, "signature": row.signature, "version": row.version, "score": score,
+         "root_cause": row.root_cause, "remediation": row.remediation,
+         "provenance": row.provenance}
+        for score, row in scored[:limit]
+    ]
 
 
-def publish_reviewed_knowledge(db: Session, investigation_id: int, reviewer: str) -> KnowledgeEntry:
+def publish_reviewed_knowledge(db: Session, investigation_id: int, reviewer: str,
+                               notes: Optional[str] = None) -> KnowledgeEntry:
+    """Publish one reviewed diagnosis under its failure-class signature.
+
+    One signature per failure class, not per sandbox: republishing the same
+    class from another sandbox bumps the version and retires the prior entry
+    instead of adding a near-duplicate. `lab_code` stays in provenance so a
+    specific diagnosis remains traceable.
+    """
     inv = db.query(InvestigationRecord).filter_by(id=investigation_id).one()
     if inv.review_state != "reviewed" or not inv.root_cause or not inv.remediation_suggestion:
         raise ValueError("Only reviewed diagnoses with root cause and remediation may be published")
-    signature = f"{inv.lab_code}:{inv.failure_class}".lower()
+    signature = knowledge_signature(inv.lab_code, inv.failure_class)
     prior = db.query(KnowledgeEntry).filter_by(signature=signature, active=True).order_by(KnowledgeEntry.version.desc()).first()
     version = (prior.version + 1) if prior else 1
     now = _utcnow()
@@ -410,7 +434,10 @@ def publish_reviewed_knowledge(db: Session, investigation_id: int, reviewer: str
         prior.active, prior.retired_at = False, now
     entry = KnowledgeEntry(
         signature=signature, version=version, active=True, root_cause=inv.root_cause,
-        remediation=inv.remediation_suggestion, metadata_json={"lab_code": inv.lab_code, "failure_class": inv.failure_class},
+        remediation=inv.remediation_suggestion,
+        metadata_json={"lab_code": inv.lab_code, "failure_class": inv.failure_class,
+                       "catalog_item": signature.partition(":")[0],
+                       "review_notes": notes[:500] if notes else None},
         provenance={"investigation_id": inv.id, "job_id": inv.job_id, "evidence_hash": inv.evidence_hash},
         confidence=(inv.trust_dimensions or {}).get("confidence"), investigation_id=inv.id,
         reviewed_by=reviewer, reviewed_at=now,

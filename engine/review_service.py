@@ -13,7 +13,6 @@ from typing import List, Optional
 def perform_review(db, investigation_id: int, approved: bool,
                    notes: str, reviewer_id: str) -> List[str]:
     """Execute one review. Returns result parts (joined by the caller)."""
-    import hashlib
     from db.models import InvestigationRecord, KnowledgeEntry
 
     inv = db.query(InvestigationRecord).filter(
@@ -43,31 +42,14 @@ def perform_review(db, investigation_id: int, approved: bool,
     ]
 
     if approved and inv.root_cause and inv.remediation_suggestion:
-        signature = f"{inv.lab_code}:{inv.failure_class}".lower()
-        prior = db.query(KnowledgeEntry).filter_by(
-            signature=signature, active=True
-        ).order_by(KnowledgeEntry.version.desc()).first()
-        version = (prior.version + 1) if prior else 1
-        now = datetime.now(timezone.utc)
-        if prior:
-            prior.active = False
-            prior.retired_at = now
-        entry = KnowledgeEntry(
-            signature=signature, version=version, active=True,
-            root_cause=inv.root_cause,
-            remediation=inv.remediation_suggestion,
-            metadata_json={"lab_code": inv.lab_code,
-                           "failure_class": inv.failure_class,
-                           "review_notes": notes[:500] if notes else None},
-            provenance={"investigation_id": inv.id, "job_id": inv.job_id,
-                        "evidence_hash": inv.evidence_hash},
-            confidence=(inv.trust_dimensions or {}).get("confidence"),
-            investigation_id=inv.id,
-            reviewed_by=reviewer_id, reviewed_at=now,
-        )
-        db.add(entry)
+        # One publish definition site: the MCP tool, the UI endpoint and this
+        # service all land in publish_reviewed_knowledge, so the signature and
+        # the version-bump rule cannot drift between them.
+        from engine.functional_alignment import publish_reviewed_knowledge
+        entry = publish_reviewed_knowledge(
+            db, investigation_id, reviewer_id, notes=notes)
         result_parts.append(
-            f"Published to knowledge base as {signature} v{version}. "
+            f"Published to knowledge base as {entry.signature} v{entry.version}. "
             f"Future investigations for this failure class will reference this diagnosis."
         )
     elif approved:
