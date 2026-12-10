@@ -37,6 +37,23 @@ interface InvestigationsResponse {
   total?: number;
 }
 
+/**
+ * /dashboard/investigations/stats — names must match the handler's payload.
+ * This page previously read `auto_investigate`, `investigations_today` and
+ * `daily_limit`, none of which the API ever returned, so the header rendered
+ * "ON · 0 of 200" through its `??` fallbacks no matter what the pipeline was
+ * doing. tests/test_investigation_stats_contract.py fails if that drifts again.
+ */
+interface InvestigationStats {
+  enabled?: boolean;
+  today?: number;
+  max_per_day?: number;
+  anomalous_today?: number;
+  anomalous_max?: number;
+  unreviewed?: number;
+  queue_depth?: number;
+}
+
 interface KnownIssue {
   signature: string;
   bucket: string;
@@ -655,8 +672,7 @@ function Investigations() {
 
   const stats = useQuery({
     queryKey: ['investigation-stats'],
-    queryFn: () => request<{ investigations_today?: number; daily_limit?: number; queue_depth?: number; auto_investigate?: boolean }>(
-      '/dashboard/investigations/stats'),
+    queryFn: () => request<InvestigationStats>('/dashboard/investigations/stats'),
     refetchInterval: 120_000,
   });
 
@@ -743,10 +759,14 @@ function Investigations() {
         </p>
         {stats.data && (
           <p className="text-xs text-[#8a8a8a] mt-1">
-            auto-investigate {stats.data.auto_investigate === false ? 'OFF' : 'ON'} ·{' '}
-            {stats.data.investigations_today ?? 0} of {stats.data.daily_limit ?? 200} daily budget ·{' '}
-            queue {stats.data.queue_depth ?? 0}
-            {stats.data.auto_investigate === false && (
+            auto-investigate {stats.data.enabled ? 'ON' : 'OFF'} ·{' '}
+            {stats.data.today ?? 0} of {stats.data.max_per_day ?? 200} today ·{' '}
+            anomalous {stats.data.anomalous_today ?? 0}
+            {stats.data.anomalous_max
+              ? ` of ${stats.data.anomalous_max} (the binding cap)`
+              : ' (no sub-cap)'} ·{' '}
+            unreviewed {stats.data.unreviewed ?? 0}
+            {stats.data.enabled === false && (
               <span className="text-[#F0AB00] ml-2">⚠ auto-investigate is OFF</span>
             )}
           </p>

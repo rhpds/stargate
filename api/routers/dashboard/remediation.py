@@ -696,6 +696,9 @@ def dashboard_investigations_stats(db: Session = Depends(get_db)):
 
     today_count = count_investigations_today(db)
     queue_depth = db.query(InvestigationRecord).filter(InvestigationRecord.status.in_(("queued", "dispatched"))).count()
+    unreviewed = db.query(InvestigationRecord).filter(
+        InvestigationRecord.review_state == "unreviewed",
+    ).count()
 
     stuck_today = db.query(InvestigationRecord).filter(
         InvestigationRecord.created_at >= today_start,
@@ -737,14 +740,19 @@ def dashboard_investigations_stats(db: Session = Depends(get_db)):
 
     enabled = os.environ.get("STARGATE_AUTO_INVESTIGATE", "false").lower() == "true"
     max_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_PER_DAY", "200"))
+    # The sub-cap engine.attention_classifier enforces at step 7b. Reporting
+    # max_per_day here made the binding ceiling invisible: on 2026-12-10 the
+    # anomalous cap closed at 25/25 while the dashboard read "25 of 400".
+    max_anomalous_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY", "0"))
 
     return {
         "today": today_count,
         "queue_depth": queue_depth,
+        "unreviewed": unreviewed,
         "stuck_today": stuck_today,
         "stuck_max": max_per_day,
         "anomalous_today": anomalous_today,
-        "anomalous_max": max_per_day,
+        "anomalous_max": max_anomalous_per_day,
         "max_per_day": max_per_day,
         "by_trigger_type": {t: c for t, c in by_trigger},
         "avg_cost_today": round(avg_cost, 4) if avg_cost else None,
