@@ -83,7 +83,7 @@ is in the overlay set — so the M4 move is a move, not a hunt.
 
 | Case | Difference | Disposition |
 |---|---|---|
-| 6 × `STARGATE_GATE_*` | chart renders `false`; live leaves five unset and sets `source_ingestion=true` | **changed**: `values-infra01.yaml` now sets `SOURCE_INGESTION: "true"`. The other five equal the code default (`False`), so they are identical in effect and stay as the chart's explicit safe default. |
+| 6 × `STARGATE_GATE_*` | chart renders `false`; live sets `source_ingestion=true` and `knowledge_retrieval=true` | **changed**: `values-infra01.yaml` sets both. The other four equal the code default (`False`), so they are identical in effect and stay as the chart's explicit safe default. |
 | `STARGATE_JIRA_PROJECT` / `STARGATE_JIRA_ISSUE_TYPE` | chart `""` / `Task`; live unset | identical to code defaults; kept |
 | `STARGATE_INVESTIGATE_MAX_PER_DAY` | chart `200`, live `400` | **changed** to 400 |
 | `STARGATE_LITELLM_URL` | chart `https://litellm.example.com/...`, live the maas gateway | **changed** |

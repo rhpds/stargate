@@ -50,7 +50,7 @@ def perform_review(db, investigation_id: int, approved: bool,
             db, investigation_id, reviewer_id, notes=notes)
         result_parts.append(
             f"Published to knowledge base as {entry.signature} v{entry.version}. "
-            f"Retrieval is gated by STARGATE_GATE_KNOWLEDGE_RETRIEVAL (off by default)."
+            f"Retrieval is gated by STARGATE_GATE_KNOWLEDGE_RETRIEVAL."
         )
     elif approved:
         result_parts.append(

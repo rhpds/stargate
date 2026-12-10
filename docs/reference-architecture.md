@@ -238,7 +238,7 @@ currently reach nobody (the known operational gap).
 | Investigation quality | 83.5% root-cause rate |
 | Classification coverage | 3.8% unclassified (was 45% Oct 14 week) |
 | Incident validation | 4/4 documented incidents detected on correct dates |
-| Knowledge entries | 9 active, catalog-keyed; retrieval gate off (`STARGATE_GATE_KNOWLEDGE_RETRIEVAL`) |
+| Knowledge entries | 9 active, catalog-keyed; retrieval gate on (`STARGATE_GATE_KNOWLEDGE_RETRIEVAL`), prompt not yet consuming it |
 | MCP usage | 1 handshake, 0 tool calls |
 | Alerting | **nonexistent** — monitors emit to an unwired consumer |
 | Release cadence | Fridays (PRs merge any day; deploys Friday-only) |

@@ -374,9 +374,10 @@ def review_diagnosis(investigation_id: int, approved: bool, notes: str = "") -> 
     entry's version and retires the previous one. Rejected diagnoses are
     marked for re-examination.
 
-    Retrieval is gated separately (STARGATE_GATE_KNOWLEDGE_RETRIEVAL): while
-    the gate is off, future investigations do not look up these entries, so
-    publishing is a record for operators rather than prompt input.
+    Retrieval is gated separately (STARGATE_GATE_KNOWLEDGE_RETRIEVAL): in
+    production the gate is on, so later investigations record matching
+    entries on knowledge_match; the agent prompt does not read that yet, so
+    publishing is a record for operators as well as a future input.
 
     Provide the investigation_id (from query_evaluations, get_causal_chain,
     or ask), whether you approve (true/false), and optional notes explaining
