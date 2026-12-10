@@ -14,6 +14,20 @@ metadata:
   name: stargate-postgres
 spec:
   replicas: 1
+  # The pod mounts a ReadWriteOnce claim (stargate-postgres-pvc). The default
+  # RollingUpdate creates the replacement pod before terminating the old one,
+  # so the new pod cannot attach the volume: "Multi-Attach error ... Volume is
+  # already used by pod(s) ...", and the rollout deadlocks because the old pod
+  # is only removed once the new one is Ready. Observed on the 2026-12-10
+  # upgrade, where the memory-limit change stalled and the volume had to be
+  # freed by deleting the old pod by hand.
+  #
+  # Recreate terminates first, then starts. That is a short database outage per
+  # pod-template change, which is the honest cost — the alternative is not a
+  # faster rollout, it is a rollout that never completes. The scheduler mounts a
+  # ReadWriteMany claim and keeps the default, because there a surge is free.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: stargate-postgres

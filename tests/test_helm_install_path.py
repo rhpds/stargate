@@ -373,3 +373,57 @@ class TestInfra01KeepsItsHandManagedSecret:
             for secret, _ in _mounted_secrets(deployment)
         }
         assert "stargate-oauth-cookie" in mounted
+
+
+class TestSingleWriterVolumesAreNotRolled:
+    """A ReadWriteOnce volume and a default RollingUpdate deadlock.
+
+    Observed on the 2026-12-10 upgrade: changing the postgres memory limit
+    created the replacement pod before terminating the old one, and the new pod
+    could never attach the claim —
+
+        Multi-Attach error for volume "pvc-a99f0791-..."
+        Volume is already used by pod(s) stargate-postgres-789985659d-s749s
+
+    — while the old pod was only removed once the new one was Ready, so the
+    rollout could not complete on its own. The volume had to be freed by hand.
+
+    The rule is per-volume: whatever mounts a `ReadWriteOnce` claim must
+    terminate before it starts. Anything on a shared claim keeps the default,
+    because there a surge costs nothing.
+    """
+
+    def test_postgres_is_recreated_not_rolled(self):
+        docs = _documents(_render("-f", str(INFRA01_VALUES)))
+        postgres = _deployments(docs)["stargate-postgres"]
+
+        strategy = postgres["spec"].get("strategy", {})
+        assert strategy.get("type") == "Recreate", (
+            "stargate-postgres mounts a ReadWriteOnce claim; with RollingUpdate "
+            "its replacement pod stalls on Multi-Attach and the rollout never "
+            "completes"
+        )
+
+    def test_the_read_write_once_claims_are_the_ones_that_recreate(self):
+        """Every workload on an RWO claim is Recreate; none is left to chance."""
+        docs = _documents(_render("-f", str(INFRA01_VALUES)))
+        rwo = {
+            d["metadata"]["name"]
+            for d in docs
+            if d.get("kind") == "PersistentVolumeClaim"
+            and "ReadWriteOnce" in d["spec"].get("accessModes", [])
+        }
+        assert rwo == {"stargate-postgres-pvc"}, rwo
+
+        for name, deployment in _deployments(docs).items():
+            claims = {
+                v["persistentVolumeClaim"]["claimName"]
+                for v in deployment["spec"]["template"]["spec"].get("volumes", [])
+                if "persistentVolumeClaim" in v
+            }
+            if not claims & rwo:
+                continue
+            assert deployment["spec"].get("strategy", {}).get("type") == "Recreate", (
+                f"{name} mounts {sorted(claims & rwo)}, a ReadWriteOnce claim, "
+                "but would roll pods"
+            )
