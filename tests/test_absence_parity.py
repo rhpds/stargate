@@ -1,13 +1,23 @@
-"""Differential safety: present-only evidence must behave exactly as on main.
+"""Differential safety: present-only evidence must behave exactly as it did
+before P0.3.
 
 P0.3 changes what an *absent* key means. It must change nothing else. This
 fuzzes evidence where every criterion key is present (``True`` / ``False``),
-runs the old implementations loaded from ``git show main:...`` and the working
-tree side by side, and asserts zero differences in outcome, failure class,
-message, criteria results and the normalized evidence dict.
+runs the pre-change implementations and the working tree side by side, and
+asserts zero differences in outcome, failure class, message, criteria results
+and the normalized evidence dict.
+
+The pre-change implementations are pinned copies in ``tests/fixtures/legacy/``,
+taken from ``1cfa733^`` — the commit before P0.3 stopped synthesizing criteria
+no collector measures. They are pinned rather than read from ``git show
+main:...`` for two reasons. A moving ``main`` turned the comparison into a
+tautology the moment the change merged, and the pinned assertion below then
+contradicted it. Worse, a checkout without a local ``main`` ref skipped every
+test in this file, which is how it went green on pull requests while ``main``
+was red.
 
 One deliberate present-only difference is pinned below rather than fuzzed:
-main's normalizer emitted ``clone_duration_acceptable`` and
+the old normalizer emitted ``clone_duration_acceptable`` and
 ``inference_latency_acceptable`` as ``True`` constants for criteria no
 collector observes. Those keys are deleted (docs/intelligence/evidence-observation-semantics.md,
 "Synthesized criteria"). The exclusion is asserted explicitly, so it cannot
@@ -20,8 +30,8 @@ evaluator half includes ``None`` because main already mapped a present ``None``
 to ``passed = None``.
 """
 
+import hashlib
 import random
-import subprocess
 import sys
 import types
 from pathlib import Path
@@ -35,54 +45,51 @@ from engine.rubric_loader import load_rubric
 
 REPO = Path(__file__).resolve().parents[1]
 RUBRICS = REPO / "rubrics" / "platform"
-
-# Read the pre-change sources at import time: tests/conftest.py denies
-# subprocess calls made *during* a test, deliberately. A shallow clone with no
-# `main` ref yields an empty mapping and the tests skip.
-_OLD_PATHS = (
-    "engine/rubric_evaluator.py",
-    "collectors/openshift/evidence_normalizer.py",
-)
+LEGACY = Path(__file__).resolve().parent / "fixtures" / "legacy"
 
 
-def _read_old_sources():
-    sources = {}
-    for path in _OLD_PATHS:
-        try:
-            result = subprocess.run(
-                ["git", "show", f"main:{path}"],
-                cwd=REPO, capture_output=True, text=True,
-            )
-        except Exception:
-            return {}
-        if result.returncode != 0:
-            return {}
-        sources[path] = result.stdout
-    return sources
-
-
-_OLD_SOURCES = _read_old_sources()
-
-
-def _load_legacy(name: str, path: str):
-    if path not in _OLD_SOURCES:
-        pytest.skip(f"cannot read main:{path} (no git ref at collection time)")
+def _load_legacy(name: str, filename: str):
+    """Execute a pinned pre-P0.3 module. Executed rather than imported because
+    it shadows a live module of the same name."""
+    path = LEGACY / filename
     module = types.ModuleType(name)
-    module.__file__ = str(REPO / path)
+    module.__file__ = str(path)
     sys.modules[name] = module
-    exec(compile(_OLD_SOURCES[path], path, "exec"), module.__dict__)
+    exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
     return module
 
 
 @pytest.fixture(scope="module")
 def legacy_evaluator():
-    return _load_legacy("_legacy_rubric_evaluator", "engine/rubric_evaluator.py")
+    return _load_legacy("_legacy_rubric_evaluator", "rubric_evaluator.py")
 
 
 @pytest.fixture(scope="module")
 def legacy_normalizer():
-    return _load_legacy("_legacy_evidence_normalizer",
-                        "collectors/openshift/evidence_normalizer.py")
+    return _load_legacy("_legacy_evidence_normalizer", "evidence_normalizer.py")
+
+
+#: sha256 of each pinned fixture, as committed. The baseline is only a
+#: baseline if it stays put: a stray reformat or an "align with main" edit
+#: silently narrows the comparison, and the suite would still pass. The
+#: digest turns that into a failure with an explanation.
+PINNED_DIGESTS = {
+    "evidence_normalizer.py":
+        "6763fd4ae23bca87b6bd227a0befa1ffcbfc366a01ba0c4e537b762b922bec96",
+    "rubric_evaluator.py":
+        "088e7396212e2dbc994860bda66b1b4445f56e819a6ef1669b5c459d1c1274bc",
+}
+
+
+def test_pinned_fixtures_are_unmodified():
+    for filename, expected in PINNED_DIGESTS.items():
+        actual = hashlib.sha256((LEGACY / filename).read_bytes()).hexdigest()
+        assert actual == expected, (
+            f"tests/fixtures/legacy/{filename} differs from the pinned "
+            "`1cfa733^` source. Restore it (see the README in that directory) "
+            "or re-pin deliberately in the same commit that changes the "
+            "comparison."
+        )
 
 
 def _rubrics():
