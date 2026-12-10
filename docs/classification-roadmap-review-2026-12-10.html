@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StarGate classification roadmap, reviewed — 10 December 2026</title>
+<meta name="description" content="A second look at the classification roadmap's top five priorities: what is code, what is live, and why two of the fixes now move the same number.">
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@400;500;600;700&family=Red+Hat+Text:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --rh-red:#ee0000;--rh-red-dark:#a30000;--rh-red-tint:#fdf2f2;
+  --ink:#151515;--ink-2:#3c3f42;--muted:#6a6e73;
+  --bg:#f0f0f0;--card:#ffffff;--card-2:#fafafa;
+  --border:#d2d2d2;--border-2:#e7e7e7;
+  --blue:#0066cc;--green:#3e8635;--orange:#c58c00;--purple:#6753ac;
+  --code-bg:#f5f5f5;--code-ink:#b80000;
+  --shadow:0 1px 2px rgba(3,3,3,.07),0 6px 18px rgba(3,3,3,.05);
+  --mono:"Red Hat Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --display:"Red Hat Display","Red Hat Text",system-ui,sans-serif;
+  --text:"Red Hat Text",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --radius:12px;--sidebar:286px;
+}
+html[data-theme="dark"]{
+  --rh-red:#f56b6b;--rh-red-dark:#ff8f8f;--rh-red-tint:#2a1618;
+  --ink:#ececec;--ink-2:#c7c7c7;--muted:#9a9d9f;
+  --bg:#0f0f0f;--card:#1b1b1b;--card-2:#222222;
+  --border:#3a3a3a;--border-2:#2c2c2c;
+  --blue:#5ba7ff;--green:#6bc46a;--orange:#e0b44a;--purple:#a893f0;
+  --code-bg:#262626;--code-ink:#ff9a9a;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 18px rgba(0,0,0,.35);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:96px;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--text);
+  font-size:16.5px;line-height:1.62;-webkit-font-smoothing:antialiased}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;background:var(--rh-red);z-index:120}
+.topbar{position:sticky;top:0;z-index:110;display:flex;align-items:center;gap:18px;
+  height:64px;padding:0 22px;background:color-mix(in srgb,var(--card) 88%,transparent);
+  backdrop-filter:saturate(180%) blur(10px);border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;flex:0 0 auto}
+.brand .name{font-family:var(--display);font-weight:700;font-size:1.02rem}
+.brand .sub{color:var(--muted);font-size:.86rem}
+.topbar .grow{flex:1}
+.btn{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--ink);
+  font:inherit;font-size:.83rem;font-weight:500;padding:.34rem .66rem;border-radius:999px;
+  cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;line-height:1.2;
+  transition:background .12s,border-color .12s,color .12s}
+.btn:hover{background:var(--rh-red-tint);border-color:var(--rh-red);color:var(--rh-red-dark)}
+.btn:focus-visible{outline:2px solid var(--rh-red);outline-offset:2px}
+.shell{display:grid;grid-template-columns:var(--sidebar) minmax(0,1fr);gap:0;align-items:start}
+aside{position:sticky;top:64px;height:calc(100vh - 64px);overflow-y:auto;
+  border-right:1px solid var(--border);background:var(--card);padding:20px 14px 40px}
+.nav-label{font-family:var(--display);font-size:.7rem;font-weight:700;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);margin:18px 10px 8px}
+#filter{width:100%;font:inherit;font-size:.85rem;padding:.5rem .7rem;border-radius:8px;
+  border:1px solid var(--border);background:var(--card-2);color:var(--ink);margin-bottom:6px}
+#filter:focus{outline:2px solid var(--rh-red);outline-offset:1px;border-color:var(--rh-red)}
+nav a{display:flex;gap:10px;align-items:baseline;padding:.38rem .6rem;border-radius:7px;
+  color:var(--ink-2);text-decoration:none;font-size:.875rem;line-height:1.35;
+  border-left:2px solid transparent}
+nav a:hover{background:var(--rh-red-tint);color:var(--rh-red-dark)}
+nav a.hide{display:none}
+main{padding:38px 46px 80px;max-width:1060px;min-width:0}
+h1{font-family:var(--display);font-size:2.3rem;line-height:1.12;letter-spacing:-.015em;
+  margin:.2rem 0 .6rem}
+h2{font-family:var(--display);font-size:1.42rem;margin:2.6rem 0 .5rem;letter-spacing:-.01em}
+h2 .n{color:var(--rh-red);font-weight:700;margin-right:.4rem}
+h3{font-family:var(--display);font-size:1.02rem;margin:1.6rem 0 .3rem}
+.meta{color:var(--muted);font-size:.9rem;margin:0}
+.meta strong{color:var(--ink-2);font-weight:600}
+p{max-width:74ch}
+code{font-family:var(--mono);font-size:.84em;background:var(--code-bg);color:var(--code-ink);
+  padding:.08em .35em;border-radius:5px;border:1px solid var(--border-2)}
+pre{background:var(--card);border:1px solid var(--border);border-radius:10px;
+  padding:1rem 1.1rem;overflow:auto;box-shadow:var(--shadow)}
+pre code{background:none;border:none;color:var(--ink-2);font-size:.8rem;line-height:1.6}
+hr{border:none;border-top:1px solid var(--border);margin:2.4rem 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:1.4rem 0}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:.8rem .9rem;
+  box-shadow:var(--shadow)}
+.stat .v{font-family:var(--display);font-weight:700;font-size:1.5rem;line-height:1.1;letter-spacing:-.02em}
+.stat .k{font-size:.73rem;color:var(--muted);margin-top:.28rem;line-height:1.35}
+.stat.red .v{color:var(--rh-red)}
+.stat.green .v{color:var(--green)}
+.stat.orange .v{color:var(--orange)}
+.callout{border:1px solid var(--border);border-left:4px solid var(--orange);border-radius:10px;
+  background:var(--card);padding:.9rem 1.1rem;margin:1.4rem 0;box-shadow:var(--shadow)}
+.callout.danger{border-left-color:var(--rh-red)}
+.callout .ct{font-family:var(--display);font-weight:700;margin:0 0 .3rem;font-size:1.02rem}
+.callout p{margin:.2rem 0;font-size:.95rem}
+.tw{overflow-x:auto;margin:1.1rem 0;border:1px solid var(--border);border-radius:10px;
+  background:var(--card);box-shadow:var(--shadow)}
+table{border-collapse:collapse;width:100%;font-size:.85rem;min-width:520px}
+th,td{text-align:left;padding:.55rem .75rem;border-bottom:1px solid var(--border-2);vertical-align:top}
+thead th{background:var(--card-2);font-family:var(--display);font-size:.72rem;font-weight:700;
+  letter-spacing:.07em;text-transform:uppercase;color:var(--muted);white-space:nowrap;
+  position:sticky;top:0;border-bottom:1px solid var(--border)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:color-mix(in srgb,var(--rh-red-tint) 55%,transparent)}
+td.r,th.r{text-align:right}
+td code{font-size:.78rem}
+figure{margin:1.5rem 0;border:1px solid var(--border);border-radius:var(--radius);
+  background:#fff;overflow:hidden;box-shadow:var(--shadow)}
+.fig-bar{display:flex;align-items:center;gap:8px;padding:.5rem .7rem;border-bottom:1px solid #e7e7e7;
+  background:#fafafa;color:#6a6e73;font-size:.74rem;font-family:var(--text)}
+.fig-bar .dot{width:8px;height:8px;border-radius:50%;background:#ee0000;flex:0 0 auto}
+.fig-bar .grow{flex:1}
+.fig-bar button{appearance:none;border:1px solid #d2d2d2;background:#fff;color:#3c3f42;font:inherit;
+  font-size:.72rem;padding:.16rem .5rem;border-radius:6px;cursor:pointer}
+.fig-bar button:hover{border-color:#ee0000;color:#a30000}
+.fig-scroll{padding:10px;overflow:auto;cursor:zoom-in;background:#fff;max-height:880px}
+.fig-scroll svg{display:block;margin:0 auto;max-width:100%;height:auto}
+figcaption{padding:.55rem .9rem .7rem;font-size:.78rem;color:#6a6e73;border-top:1px solid #eee;background:#fff}
+html[data-theme="dark"] figure{background:#fff}
+.grid{display:grid;gap:12px;margin:1.2rem 0}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;
+  padding:.85rem 1rem;box-shadow:var(--shadow)}
+.card h4{margin:0 0 .3rem;font-size:.95rem;font-family:var(--display)}
+.card .cs{font-size:.74rem;color:var(--muted);margin:0 0 .5rem;font-family:var(--mono)}
+.card p{font-size:.88rem;margin:0;color:var(--ink-2);max-width:none}
+.card .goal{margin-top:.55rem;font-weight:600;color:var(--ink)}
+ol.ask{list-style:none;counter-reset:ask;padding:0;margin:1.2rem 0;display:grid;gap:10px}
+ol.ask li{counter-increment:ask;background:var(--card);border:1px solid var(--border);
+  border-radius:10px;padding:.85rem 1rem .85rem 3.4rem;position:relative;box-shadow:var(--shadow)}
+ol.ask li::before{content:counter(ask);position:absolute;left:.9rem;top:.8rem;
+  width:1.7rem;height:1.7rem;border-radius:50%;background:var(--rh-red);color:#fff;
+  font-family:var(--display);font-weight:700;font-size:.85rem;display:flex;
+  align-items:center;justify-content:center}
+ol.ask li strong{display:block;margin-bottom:.15rem;font-family:var(--display);font-size:.98rem}
+ol.ask li p{margin:0;font-size:.9rem;max-width:none}
+#overlay{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:200;display:none;
+  align-items:center;justify-content:center;padding:3vh 3vw;cursor:zoom-out}
+#overlay.on{display:flex}
+#overlay svg{max-width:94vw;max-height:92vh;width:auto;height:auto;background:#fff;
+  border-radius:8px;padding:8px}
+footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color:var(--muted);
+  font-size:.8rem}
+@media (max-width:960px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  aside{display:none}
+  main{padding:26px 18px 60px}
+  h1{font-size:1.8rem}
+}
+@media print{
+  aside,.topbar,#progress,#overlay{display:none}
+  body{background:#fff}
+  .shell{grid-template-columns:minmax(0,1fr)}
+  main{padding:0;max-width:none}
+  figure,.card,.tw,.stat,pre{box-shadow:none}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<header class="topbar">
+  <a class="brand" href="#"><span class="name">StarGate</span>
+  <span class="sub">· classification roadmap, reviewed</span></a>
+  <span class="grow"></span>
+  <button type="button" class="btn" id="themeBtn" aria-label="Toggle light or dark theme">◐ theme</button>
+</header>
+<div class="shell">
+<aside>
+  <div class="nav-label">Sections</div>
+  <input id="filter" type="search" placeholder="Filter…" aria-label="Filter sections">
+  <nav><a href="#verdict">The verdict</a><a href="#shipped">What shipped</a><a href="#state">Code, per priority</a><a href="#c1">C1 · lifecycle</a><a href="#c2">C2 · Showroom</a><a href="#c3">C3 · unobserved</a><a href="#c4">C4 · AAP</a><a href="#c5">C5 · identity</a><a href="#confound">The confound</a><a href="#reorder">What to change</a><a href="#limits">Limits</a><a href="#repro">Reproduce</a></nav>
+</aside>
+<main>
+  <p class="meta"><strong>Reviewed:</strong> 10 December 2026 ·
+  <strong>Against:</strong> <code>docs/classification-roadmap.md</code> at <code>5a8909d</code> ·
+  <strong>Production:</strong> image built 09 Dec 21:12Z, pods started 21:20Z ·
+  read-only queries against the evidence store</p>
+  <h1>The classification roadmap, reviewed</h1>
+
+  <section id="verdict">
+    <div class="callout danger"><p class="ct">Only one of the five priorities has code that does what it asks — and two of them now move the same number</p><p>The roadmap was written on 9 December as a plan. One day later the top five read very differently: <strong>C1 is live and firing</strong> (359 lifecycle-tagged passes in the last 24 hours), <strong>C2, C4 and C5 have no code at all</strong>, and <strong>C3 has its prerequisites but not its feature</strong>. The larger problem is arithmetic. The merge that treats unobserved evidence as unknown (<code>#257</code>) turns about <strong>1,925 failing evaluations a day</strong> into <code>indeterminate</code>. C1 already moves that same population in the other direction — fail rows on reclaimed labs become tagged passes. The metric the roadmap gives C1, &ldquo;failing labs per week should fall&rdquo;, can no longer distinguish a lifecycle reclassification from an absence that stopped being scored. That has to be restated before Friday&rsquo;s release, or the improvement will be credited to the wrong fix.</p></div>
+    <div class="stats">
+      <div class="stat green"><div class="v">1 of 5</div><div class="k">top priorities with code running in production</div></div>
+      <div class="stat "><div class="v">359</div><div class="k">rows tagged <code>lifecycle_state=reclaimed</code> in the last 24 h</div></div>
+      <div class="stat red"><div class="v">92.8%</div><div class="k">of 41,344 indeterminate rows are one stage: <code>nested-cluster-api-ready</code></div></div>
+      <div class="stat orange"><div class="v">~1,925/day</div><div class="k">failures that become indeterminate when <code>#257</code> deploys</div></div>
+      <div class="stat "><div class="v">30% / 22%</div><div class="k">placements cover this share of namespaces / resolution records</div></div>
+      <div class="stat "><div class="v">0</div><div class="k">human-labelled classifications in 90 days, 4.64M evaluations</div></div>
+    </div>
+  </section>
+
+  <section id="shipped">
+    <h2>What actually shipped, and where it runs</h2>
+    <p>The roadmap still opens with &ldquo;Nothing in this document has been implemented.&rdquo;
+    That sentence was already stale when this review started. The useful question is not
+    what merged but what is <em>running</em>: production is pinned to a build from
+    9 December 21:12Z, so nothing merged after that has executed once.</p>
+    <div class="tw"><table>
+      <thead><tr><th>Change</th><th>Priority</th><th>State</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>#247</code> + <code>#248</code></td><td>C1</td><td><strong>live</strong></td><td>Reclassifies a reclaim-backed absence as a tagged pass; <code>lab_placements</code> bridges namespace to reclaim key</td></tr>
+        <tr><td><code>#254</code></td><td>C3 (status)</td><td>main only</td><td>Adds <code>StageStatus.INDETERMINATE</code>; a measured-but-undecided stage was being stored as <code>pending</code>, i.e. &ldquo;not yet run&rdquo;</td></tr>
+        <tr><td><code>#255</code></td><td>C3 (input)</td><td>main only</td><td>Persists whether a criterion&rsquo;s evidence key was present at all</td></tr>
+        <tr><td><code>#257</code></td><td>C3 / E6</td><td>main only</td><td>An unobserved criterion is <code>None</code>, not <code>False</code>; the stage resolves <code>indeterminate</code></td></tr>
+        <tr><td><code>#258</code></td><td>C3 (cleanup)</td><td>main only</td><td>Deletes two rubric criteria no collector measures, instead of synthesizing <code>True</code></td></tr>
+        <tr><td><code>#261</code></td><td>C7 (precondition)</td><td>main only</td><td>One gate list instead of four disagreeing numbers</td></tr>
+        <tr><td><code>#263</code></td><td>—</td><td>docs</td><td>Helm reconciliation; unrelated to classification, listed so the count is honest</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout"><p class="ct">Production is the control group</p><p>Because the image predates every classification change merged on 10 December, the roadmap&rsquo;s measured numbers are still the <em>pre-fix</em> baseline. They are not stale evidence; they are what the next release will be compared against. The comparison is only valid if it holds coverage constant — see <a href="#confound">the confound</a>.</p></div>
+  </section>
+
+  <section id="state">
+    <h2>Code, per priority</h2>
+    <div class="tw"><table>
+      <thead><tr><th>Priority</th><th>Code in main</th><th>Live</th><th>Reviewer&rsquo;s verdict</th></tr></thead>
+      <tbody>
+        <tr><td><strong>C1</strong> lifecycle</td><td>yes, firing</td><td>yes</td><td>Keep first. Its success metric is now confounded and must be replaced, not just reported alongside coverage.</td></tr>
+        <tr><td><strong>C2</strong> Showroom</td><td><strong>none</strong></td><td>no</td><td>Should be written next. It is the only priority where one line labels 100% of the largest class wrongly.</td></tr>
+        <tr><td><strong>C3</strong> unobserved</td><td>inputs only</td><td>no</td><td>Prerequisites landed; the reason code does not exist. One rubric decision must come first.</td></tr>
+        <tr><td><strong>C4</strong> AAP depth</td><td><strong>none</strong></td><td>no</td><td>Correctly last among the five: the only item blocked on someone else&rsquo;s data access.</td></tr>
+        <tr><td><strong>C5</strong> identity</td><td><strong>none</strong></td><td>no</td><td>Mispriced as 3–5 days. Its cheapest half is a null and a reason, and it needs no access.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="c1">
+    <h2><span class="n">1</span>C1 — lifecycle, live and working, measured by the wrong number</h2>
+    <p><strong>Claim in the roadmap.</strong> A reclaim-backed absence is a lifecycle event, not a
+    failure; once the placement bridge covers a reclaim, that lab&rsquo;s fail rows should stop
+    appearing, and &ldquo;failing labs/week should fall&rdquo;.</p>
+    <p><strong>What the evidence supports.</strong> The mechanism works. In the last 24 hours
+    <strong>359</strong> evaluations were stored as <code>pass</code> with
+    <code>lifecycle_state=reclaimed</code>, out of 259,690 total. Coverage is real but partial:
+    placements reach <strong>682 of 2,291</strong> evaluated namespaces (30%) and
+    <strong>9,302 of 41,785</strong> resolution records (22%). The 36%
+    &ldquo;joinable reclaims&rdquo; figure is a ceiling from the AnarchySubject pull, not a rate.</p>
+    <p><strong>What is still true, and the roadmap understates.</strong></p>
+    <ul>
+      <li><code>engine/lifecycle.py</code> still recognises exactly <em>one</em> absence shape:
+      an <code>INDETERMINATE</code> whose <code>namespace_exists</code> criterion is <code>None</code>.
+      The measurement that motivated C1 found the same teardown signal leaking through
+      <code>vm-runtime-ready</code> (48.3% of its failures are absent-derived),
+      <code>storage-clone-ready</code> (57.1%) and <code>deployment-ready</code> (22.5%).
+      Those stages have no lifecycle path at all.</li>
+      <li>Four rubrics gate on <code>namespace_exists</code>:
+      <code>namespace-ready</code>, <code>deployment-ready</code>, <code>storage-clone-ready</code>
+      and <code>model-endpoint-ready</code>. The last one is a <em>non-lab</em> domain under C5 and
+      D3 (&ldquo;0 model rows in lab rankings&rdquo;). C1 therefore tags absences on a stage that C5
+      wants out of the lab corpus. The two items disagree about what a lab is.</li>
+      <li>56% of reclaims (<code>agd-v2.*</code>, 13,875 rows) remain unmappable, and the bridge is
+      forward-only. The historical 1,251 labs cannot be repaired by this design at all.</li>
+    </ul>
+    <div class="callout danger"><p class="ct">The metric is the defect now</p><p>After <code>#257</code> deploys, a lab whose collection was truncated stops being a failing lab without any reclaim record existing. C1 and <code>#257</code> both reduce &ldquo;failing labs&rdquo; while fixing different things. Report C1 at row level instead: <em>fail rows on a lab with a reachable reclaim, count zero</em>, and state placement coverage next to it. A falling lab count is not evidence that C1 worked.</p></div>
+  </section>
+
+  <section id="c2">
+    <h2><span class="n">2</span>C2 — the largest class is still mislabelled by one line</h2>
+    <p><strong>Claim in the roadmap.</strong> Transport failure and application failure are
+    conflated; a 503 is stored as <code>showroom_not_reachable</code> although the route answered.</p>
+    <p><strong>What the evidence supports.</strong> Nothing has changed. The probe is
+    <code>cli/worker.py:890</code>:</p>
+<pre><code>showroom_reachable = resp.status == 200</code></pre>
+    <p>A 503 raises <code>HTTPError</code>; the handler records <code>readyz_status=503</code> and
+    <code>error="HTTP 503"</code>, but <code>route_reachable</code> stays <code>False</code>. The
+    rubric&rsquo;s entry gate is <code>showroom_route_reachable</code>, and
+    <code>ENTRY_FAILURE_MAP</code> (<code>engine/rubric_evaluator.py:208</code>) turns that one
+    boolean into the class name. The exit criterion that would say
+    <code>showroom_not_ready</code> already exists in
+    <code>rubrics/platform/showroom-healthy.yaml</code>; it is never reached, because entry
+    criteria short-circuit. There is one request with a 5 s timeout and no retry — no
+    <code>attempts</code>, no <code>first_status</code>.</p>
+    <p><strong>Why it is still unwritten.</strong> The coupling is real and the roadmap is right
+    about it: <code>showroom_not_ready</code> is bound to <code>auto_execute restart_showroom</code>.
+    Reclassify before retrying and a single flaky 503 on a healthy demo becomes an automatic
+    restart. The retry is the precondition, so the two ship together or not at all.</p>
+    <p><strong>Verdict.</strong> This is the cheapest true fix on the list and the only one where a
+    single expression explains 100% of the largest class. It should be written before C3, whose
+    input has landed but whose output is a taxonomy nobody has asked for yet.</p>
+  </section>
+
+  <section id="c3">
+    <h2><span class="n">3</span>C3 — the inputs landed, the feature did not</h2>
+    <p><strong>Claim in the roadmap.</strong> Give every <code>indeterminate</code> row a reason
+    code (<code>collector_unavailable</code>, <code>criterion_not_applicable</code>,
+    <code>insufficient_evidence</code>), derived from <code>criteria_results</code> at write time,
+    with no schema change.</p>
+    <p><strong>What the evidence supports.</strong> No reason code exists anywhere in the codebase;
+    the only <code>insufficient_evidence</code> string belongs to the adjudication engine and is
+    unrelated. But the input the plan depends on is now stored: <code>#255</code> records whether
+    the key was present (<code>present</code>) and <code>#257</code> records that an absent key is
+    <code>None</code> rather than <code>False</code>. The derivation the roadmap describes is
+    possible without a schema change <em>because</em> of those two merges.</p>
+    <p><strong>The rubric decision comes first.</strong> <code>nested-cluster-api-ready</code> is
+    already honest at the rubric level: the control-plane Service criterion is
+    <code>required: false</code> and the exit criterion is tri-state, so a namespace without a
+    control plane no longer fails. It becomes indeterminate — and stays the single largest
+    population: <strong>38,350 of 41,344</strong> indeterminate rows in the last seven days
+    (92.8%). If the reason code given to those rows is <code>insufficient_evidence</code>, the
+    system will be asserting a collection gap where the truth is &ldquo;this lab has no nested
+    cluster API&rdquo;. That is the same category error C3 exists to remove, one level up. Implement
+    the <code>criterion_not_applicable</code> branch before the counter that consumes it.</p>
+    <div class="callout"><p class="ct">The E6 baseline moved without the defect changing</p><p>The roadmap ranks C3 third on 34,565 indeterminate rows. The last seven days show 41,344. That is a different window, not a regression: production still runs the pre-<code>#257</code> scorer, so no absence has been reclassified yet. After Friday the same query will grow by roughly 1,925 rows a day for a reason C3 did not address, and the &ldquo;100% of indeterminate rows carry a reason&rdquo; target will be measured against a denominator that changed underneath it. State the target as a share of <em>the rows written after the change</em>, or it will never converge.</p></div>
+  </section>
+
+  <section id="c4">
+    <h2><span class="n">4</span>C4 — blocked on someone else&rsquo;s payload, and partly already true</h2>
+    <p><strong>Claim in the roadmap.</strong> Capture the failing task, module and
+    stderr/<code>result</code> payload from the AAP event, not only the job summary; then classify
+    from task + module + message; keep <code>unclassified</code> as a metric with a threshold.</p>
+    <p><strong>What the evidence supports.</strong> There is no new code, but the collection half is
+    further along than the roadmap implies. <code>collectors/aap/collect_aap.py:459–461</code>
+    already keeps <code>msg</code>, <code>stderr</code> or <code>exception</code> up to 64 KB, and
+    <code>result_traceback</code> is in the fetched field list. The <em>module</em> is not captured;
+    the classifier (<code>engine/aap_ingestion.py:151</code>) reads <code>task</code>,
+    <code>error_msg</code> and <code>role</code> as one concatenated string, and ingestion stores
+    <code>error_msg</code> truncated to 500 characters. So the payload is collected, then flattened
+    for classification and shortened for storage.</p>
+    <p><strong>Verdict.</strong> The plan&rsquo;s step 1 is half-done and the document does not say
+    so. The remaining work is a field, not a source; the 80% replay gate is the real cost, and
+    nothing in main measures it. This is the only one of the five that depends on an access
+    decision that has not been made, which is why it should not outrank C5.</p>
+  </section>
+
+  <section id="c5">
+    <h2><span class="n">5</span>C5 — the cheapest half is a null and a reason</h2>
+    <p><strong>Claim in the roadmap.</strong> Resolve AAP and model-health records to a namespace
+    key; where the guid cannot be resolved, write <code>lab_code = NULL</code> with an
+    <code>identity_unresolved</code> reason rather than a job title. Estimate: 3–5 days.</p>
+    <p><strong>What the evidence supports.</strong> The anti-pattern the plan names is still the
+    code: <code>engine/aap_ingestion.py:213</code> writes
+    <code>lab_code=parsed["job_title"]</code>. <code>db/lab_identity.py:53</code> defines
+    <code>is_lab_namespace</code>, but its callers use it to <em>select</em> namespaces for
+    scanning and cleanup, not to validate what gets written into <code>lab_code</code>. Guid
+    coverage is 40%, as quoted.</p>
+    <p><strong>Verdict.</strong> The 3–5 day estimate is for guid resolution with a Babylon lookup.
+    Step 2 is the part that stops the ranking lying: a few lines at the write site and a constant.
+    It also makes the 40% ceiling visible instead of disguised as lab codes that look plausible.
+    This should be in the top five ahead of C4 on cost alone — and, like C3, it has to settle
+    whether <code>model-endpoint-ready</code> is a lab domain, because C1 is currently tagging
+    lifecycle events on it.</p>
+  </section>
+
+  <section id="confound">
+    <h2><span class="n">6</span>The confound, drawn</h2>
+    <p>A stored fail row now has three possible fates after Friday. The roadmap measures all three
+    as one number.</p>
+    <figure data-diagram="where-a-fail-row-goes">
+  <div class="fig-bar"><span class="dot"></span><span>where-a-fail-row-goes</span>
+    <span class="grow"></span><button type="button" class="zoom">Zoom</button></div>
+  <div class="fig-scroll"><svg viewBox="0 0 960 330" width="100%" role="img" aria-label="A stored fail row can become a lifecycle-tagged pass, an indeterminate row, or stay a failure" font-family="Red Hat Text,system-ui,sans-serif">
+    <rect x="16" y="105" width="212" height="110" rx="10" fill="#ffffff" stroke="#d2d2d2"/>
+    <text x="122" y="134" text-anchor="middle" font-size="12.5" fill="#6a6e73">today, 24 h</text>
+    <text x="122" y="161" text-anchor="middle" font-size="15" font-family="Red Hat Display,sans-serif" fill="#151515" font-weight="700">stored fail row</text>
+    <text x="122" y="186" text-anchor="middle" font-size="12.5" fill="#3c3f42">8,001 / 24 h · 3.2% of evaluations</text>
+
+    <line x1="228" y1="140" x2="540" y2="62" stroke="#3e8635" stroke-width="1.6"/>
+    <polygon points="540,62 528,63 533,71" fill="#3e8635"/>
+    <text x="262" y="88" font-size="11.5" fill="#3e8635">C1: reclaim + placement · live</text>
+
+    <line x1="228" y1="160" x2="540" y2="160" stroke="#c58c00" stroke-width="1.6"/>
+    <polygon points="540,160 528,156 528,164" fill="#c58c00"/>
+    <text x="262" y="150" font-size="11.5" fill="#a97a00">P0.3: every required failure absent-derived · merged, not deployed</text>
+
+    <line x1="228" y1="180" x2="540" y2="262" stroke="#ee0000" stroke-width="1.6"/>
+    <polygon points="540,262 533,253 528,261" fill="#ee0000"/>
+    <text x="262" y="236" font-size="11.5" fill="#a30000">neither: observed and false</text>
+
+    <rect x="544" y="30" width="392" height="64" rx="10" fill="#f3f8f2" stroke="#3e8635"/>
+    <text x="560" y="55" font-size="13" font-family="Red Hat Display,sans-serif" fill="#151515" font-weight="700">pass · lifecycle_state=reclaimed</text>
+    <text x="560" y="78" font-size="12" fill="#3c3f42">359 rows in the last 24 h · 165 in the first 6 h, across 53 namespaces</text>
+
+    <rect x="544" y="128" width="392" height="64" rx="10" fill="#fdf8ec" stroke="#c58c00"/>
+    <text x="560" y="153" font-size="13" font-family="Red Hat Display,sans-serif" fill="#151515" font-weight="700">indeterminate · passed = None</text>
+    <text x="560" y="176" font-size="12" fill="#3c3f42">~1,925 / day (1,589–2,261), 24.1% of failures</text>
+
+    <rect x="544" y="230" width="392" height="64" rx="10" fill="#fdf2f2" stroke="#ee0000"/>
+    <text x="560" y="255" font-size="13" font-family="Red Hat Display,sans-serif" fill="#151515" font-weight="700">fail · unchanged</text>
+    <text x="560" y="278" font-size="12" fill="#3c3f42">the part both changes leave alone</text>
+
+    <text x="16" y="312" font-size="11.5" fill="#6a6e73">The green and amber arrows overlap by an unknown amount: a reclaimed lab whose namespace was never read is both.</text>
+  </svg></div>
+  <figcaption>The three exits from a stored failure. Sizes: the 24 h census (8,001 failures), the
+  lifecycle tag count observed today, and the absent-evidence estimate from
+  <code>docs/absent-evidence-measurement.md</code> (96 of 399, 95% interval 19.9–28.3%). Click to zoom.</figcaption>
+</figure>
+
+    <figure data-diagram="manufactured-by-stage">
+  <div class="fig-bar"><span class="dot"></span><span>manufactured-by-stage</span>
+    <span class="grow"></span><button type="button" class="zoom">Zoom</button></div>
+  <div class="fig-scroll"><svg viewBox="0 0 960 330" width="100%" role="img" aria-label="Share of failures that are absent-derived, by stage" font-family="Red Hat Text,system-ui,sans-serif">
+    <text x="250" y="24" font-size="11.5" fill="#3c3f42">share of that stage&#8217;s sampled failures that fail only on evidence nobody collected</text>
+
+    <line x1="250" y1="40" x2="250" y2="292" stroke="#d2d2d2"/>
+    <line x1="440" y1="40" x2="440" y2="292" stroke="#e7e7e7"/>
+    <line x1="630" y1="40" x2="630" y2="292" stroke="#e7e7e7"/>
+    <line x1="820" y1="40" x2="820" y2="292" stroke="#e7e7e7"/>
+
+    <text x="240" y="66" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">namespace-ready</text>
+    <rect x="250" y="54" width="600" height="14" rx="2" fill="#ee0000"/>
+    <text x="860" y="66" font-size="11.5" fill="#151515">63.2% · 396/d</text>
+
+    <text x="240" y="102" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">storage-clone-ready</text>
+    <rect x="250" y="90" width="542" height="14" rx="2" fill="#ee0000"/>
+    <text x="802" y="102" font-size="11.5" fill="#151515">57.1% · 926/d</text>
+
+    <text x="240" y="138" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">vm-runtime-ready</text>
+    <rect x="250" y="126" width="458" height="14" rx="2" fill="#ee0000"/>
+    <text x="718" y="138" font-size="11.5" fill="#151515">48.3% · 1,618/d</text>
+
+    <text x="240" y="174" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">deployment-ready</text>
+    <rect x="250" y="162" width="214" height="14" rx="2" fill="#c58c00"/>
+    <text x="474" y="174" font-size="11.5" fill="#151515">22.5% · 1,269/d</text>
+
+    <text x="240" y="210" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">route-ready</text>
+    <rect x="250" y="198" width="123" height="14" rx="2" fill="#c58c00"/>
+    <text x="383" y="210" font-size="11.5" fill="#151515">13.0% · 1,842/d</text>
+
+    <text x="240" y="246" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">showroom-healthy</text>
+    <rect x="250" y="234" width="2" height="14" rx="1" fill="#3e8635"/>
+    <text x="262" y="246" font-size="11.5" fill="#151515">0% · 1,835/d — genuinely observed</text>
+
+    <text x="240" y="282" font-size="11.5" text-anchor="end" fill="#151515" font-family="Red Hat Mono,monospace">nested-cluster-api</text>
+    <rect x="250" y="270" width="2" height="14" rx="1" fill="#3e8635"/>
+    <text x="262" y="282" font-size="11.5" fill="#151515">0% · 94/d — genuinely observed</text>
+
+    <text x="250" y="312" font-size="11" text-anchor="middle" fill="#6a6e73">0%</text>
+    <text x="440" y="312" font-size="11" text-anchor="middle" fill="#6a6e73">20%</text>
+    <text x="630" y="312" font-size="11" text-anchor="middle" fill="#6a6e73">40%</text>
+    <text x="820" y="312" font-size="11" text-anchor="middle" fill="#6a6e73">60%</text>
+  </svg></div>
+  <figcaption>Absent-derived share of sampled failures by stage, 24 h to 2026-12-09 22:46 UTC, with the
+  stage&rsquo;s failing evaluations per day. The defect is concentrated exactly in the stages C1 does
+  <em>not</em> tag today — which is why the two fixes overlap and why neither one&rsquo;s metric is
+  clean on its own. Source: <code>docs/absent-evidence-measurement.md</code>.</figcaption>
+</figure>
+  </section>
+
+  <section id="reorder">
+    <h2><span class="n">7</span>What this review would change</h2>
+    <ol class="ask">
+      <li><strong>Restate C1&rsquo;s success metric before Friday.</strong><p>&ldquo;Failing labs/week falls&rdquo;
+      cannot be attributed to C1 once <code>#257</code> is live. Replace it with a row-level target
+      (fail rows on reachable reclaims = 0) plus placement coverage, and publish both or neither.</p></li>
+      <li><strong>Write C2 next, with the retry first.</strong><p>It is 100% of the largest class, it is
+      one expression, and the rubric already contains the class it should produce. The coupling to
+      <code>auto_execute restart_showroom</code> is the reason it has not shipped; that is an ordering
+      problem, not a design problem.</p></li>
+      <li><strong>Decide <code>nested-cluster-api-ready</code> as <code>not_applicable</code> before
+      the reason counter.</strong><p>92.8% of indeterminate rows would otherwise receive a reason that
+      says &ldquo;we failed to collect&rdquo; when the namespace has no control plane to collect from.
+      The plan already names this decision; take it, then build the counter.</p></li>
+      <li><strong>Move C5 above C4.</strong><p>C5&rsquo;s honest minimum — null the unresolvable
+      <code>lab_code</code> and say why — needs no access and stops the ranking counting job titles as
+      labs. C4 is the only item waiting on a payload decision nobody has made.</p></li>
+      <li><strong>Start C6 now, whatever else slips.</strong><p>It is the only item that can falsify
+      the other four, and it needs calendar time, not engineering days. Zero human labels across
+      4.64M evaluations is the reason every number in this review, including the ones I measured,
+      is an internal-consistency argument rather than an accuracy claim.</p></li>
+      <li><strong>Do not pilot C7 this quarter without C2.</strong><p>The gate list is now one list
+      (<code>#261</code>), which is a real precondition. But <code>STARGATE_DRY_RUN</code> still
+      defaults to <code>false</code> in code (<code>api/routers/_shared.py:40</code>); it is true in
+      production only because the infra01 values file says so. The two-key contract does not exist.</p></li>
+    </ol>
+  </section>
+
+  <section id="limits">
+    <h2>What this review does not claim</h2>
+    <ul>
+      <li><strong>No ground truth.</strong> There are still zero human-labelled rows. Every
+      &ldquo;wrong&rdquo; in this document is an internal-consistency argument: the label contradicts
+      the evidence the system stored next to it.</li>
+      <li><strong>The numbers come from different windows.</strong> E1–E5 are the roadmap&rsquo;s
+      2–9 December pull. The 41,344 indeterminate count and the 359 lifecycle tags were measured
+      today, over the last seven days and 24 hours respectively. They are not a time series.</li>
+      <li><strong>One production read was cut short.</strong> The session token expired after the
+      first two queries; a planned re-count of failing labs and per-class totals did not run. Nothing
+      here re-measures E1–E5 as of today.</li>
+      <li><strong>Code state is not runtime state.</strong> Everything in the <a href="#shipped">shipped</a>
+      table was read from <code>main</code>, not observed running. Production is a 9 December build;
+      the first honest observation of any of it is after Friday&rsquo;s release.</li>
+      <li><strong>This is a self-review.</strong> The same agent that wrote <code>#247</code>,
+      <code>#248</code>, <code>#255</code>, <code>#257</code> and <code>#258</code> wrote this page.
+      It is a re-reading of its own work against evidence, which is useful but not independent. The
+      human read is the review that counts.</li>
+    </ul>
+  </section>
+
+  <section id="repro">
+    <h2>Reproducing</h2>
+<pre><code># the document under review, and what changed since it was written
+git log --oneline -- docs/classification-roadmap.md
+git show --stat 5a8909d
+
+# C2: the one line that names 100% of the largest class
+sed -n '886,900p' cli/worker.py
+grep -n 'showroom_route_reachable' engine/rubric_evaluator.py
+
+# C4/C5: what the classifier sees and what it writes as the lab key
+sed -n '151,175p' engine/aap_ingestion.py
+grep -n 'lab_code=' engine/aap_ingestion.py
+
+# lifecycle coverage against the live store (read-only)
+oc exec deploy/stargate-postgres -- psql -U stargate -d stargate -c \
+  "select lifecycle_state, count(*) from evaluations
+    where evaluated_at > now() - interval '24 hours' group by 1;"
+oc exec deploy/stargate-postgres -- psql -U stargate -d stargate -c \
+  "select stage_id, count(*) from evaluations
+    where outcome='indeterminate' and evaluated_at > now() - interval '7 days'
+    group by 1 order by 2 desc;"</code></pre>
+    <p>The absent-evidence figures are reproduced by
+    <code>python3 -m scripts.measure_absent_evidence --sample 400</code>, which is SELECT-only and
+    refuses to scan <code>evidence</code>.</p>
+  </section>
+
+  <footer>
+    Source: <code>docs/classification-roadmap.md</code>, <code>docs/absent-evidence-measurement.md</code>,
+    <code>evaluations</code> (read-only, 10 December 2026) ·
+    the markdown roadmap remains the source of truth; this page is a review of it, not a replacement ·
+    production at <code>stargate-api-368-build</code> (09 Dec 21:12Z) ·
+    generated 2026-12-10
+  </footer>
+</main>
+</div>
+<div id="overlay" aria-hidden="true"><div id="overlaySvg"></div></div>
+
+<script>
+(function(){
+  var html=document.documentElement;
+  var stored=null;try{stored=localStorage.getItem('cr-theme')}catch(e){}
+  var prefers=false;
+  try{prefers=window.matchMedia('(prefers-color-scheme: dark)').matches}catch(e){}
+  html.setAttribute('data-theme',stored||(prefers?'dark':'light'));
+  document.getElementById('themeBtn').addEventListener('click',function(){
+    var next=html.getAttribute('data-theme')==='dark'?'light':'dark';
+    html.setAttribute('data-theme',next);
+    try{localStorage.setItem('cr-theme',next)}catch(e){}
+  });
+  var bar=document.getElementById('progress');
+  window.addEventListener('scroll',function(){
+    var h=document.documentElement.scrollHeight-window.innerHeight;
+    bar.style.width=(h>0?(window.scrollY/h*100):0)+'%';
+  },{passive:true});
+  var filter=document.getElementById('filter');
+  if(filter){filter.addEventListener('input',function(){
+    var q=filter.value.toLowerCase();
+    document.querySelectorAll('nav a').forEach(function(a){
+      a.classList.toggle('hide',q&&a.textContent.toLowerCase().indexOf(q)<0);
+    });
+  });}
+  var ov=document.getElementById('overlay');
+  document.querySelectorAll('figure .zoom, figure .fig-scroll').forEach(function(el){
+    el.addEventListener('click',function(e){
+      if(e.target.closest('button')&&!e.target.classList.contains('zoom'))return;
+      var fig=e.target.closest('figure');
+      if(!fig)return;
+      var src=fig.querySelector('.fig-scroll svg');
+      var dst=document.getElementById('overlaySvg');
+      dst.innerHTML='';
+      if(src)dst.appendChild(src.cloneNode(true));
+      ov.classList.add('on');
+    });
+  });
+  ov.addEventListener('click',function(){ov.classList.remove('on')});
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape')ov.classList.remove('on');
+  });
+})();
+</script>
+</body>
+</html>
