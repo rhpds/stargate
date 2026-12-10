@@ -8,13 +8,15 @@ credential for a cluster the scheduler was still told to scan. Nothing failed:
 the scanner logs one "kubeconfig missing" line per cluster and then never
 lists that cluster's namespaces, which looks exactly like a quiet fleet.
 
-These tests run the real script against a stub `oc`, because the properties
-worth pinning are in the shell: that a cluster with no credential anywhere
-stops the run before the secret is written, and that the secret is merged
-rather than deleted.
+These tests run the real script against a stub `oc` and a stub `helm`, because
+the properties worth pinning are in the shell: that a cluster with no credential
+anywhere stops the run before the secret is written, that the secret is merged
+rather than deleted, and that the helm invocation matches what the values file
+says about the OAuth cookie secret.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -104,6 +106,15 @@ exit 0
 """
 
 
+# Records the argv instead of executing. The deploy script builds a single
+# `eval`ed command line, so the only place to see whether it chose `--set
+# oauth.cookieSecret` (and which values file it read) is what helm received.
+HELM_STUB = r"""#!/bin/bash
+printf '%s\n' "$*" >> "$HELM_LOG"
+exit 0
+"""
+
+
 def _stub(tmp_path: Path, name: str, body: str) -> Path:
     path = tmp_path / "bin" / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,9 +125,14 @@ def _stub(tmp_path: Path, name: str, body: str) -> Path:
 
 def _run(tmp_path, secrets=(), values=VALUES, args=(), live_keys=None, secret_exists=True,
          oc_body=OC_STUB):
-    """Run the deploy script with stub `oc`/`helm` and a fake secrets dir."""
+    """Run the deploy script with stub `oc`/`helm` and a fake secrets dir.
+
+    Both stubs record their argv rather than calling anything; the helm log is
+    read back by `_helm_argv` so a test can assert on the exact flags the script
+    would have passed to a cluster.
+    """
     bin_dir = _stub(tmp_path, "oc", oc_body).parent
-    _stub(tmp_path, "helm", "#!/bin/bash\nexit 0\n")
+    _stub(tmp_path, "helm", HELM_STUB)
 
     secrets_dir = tmp_path / "secrets"
     secrets_dir.mkdir(exist_ok=True)
@@ -125,10 +141,13 @@ def _run(tmp_path, secrets=(), values=VALUES, args=(), live_keys=None, secret_ex
 
     log = tmp_path / "oc.log"
     log.write_text("")
+    helm_log = tmp_path / "helm.log"
+    helm_log.write_text("")
     env = {
         **os.environ,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "OC_LOG": str(log),
+        "HELM_LOG": str(helm_log),
         "OC_SECRET_KEYS": "".join(f"{k}\n" for k in (live_keys or [])),
         "OC_SECRET_EXISTS": "1" if secret_exists else "0",
         "STARGATE_SECRETS_DIR": str(secrets_dir),
@@ -142,6 +161,14 @@ def _run(tmp_path, secrets=(), values=VALUES, args=(), live_keys=None, secret_ex
         timeout=120,
     )
     return result, log.read_text()
+
+
+def _helm_argv(tmp_path) -> list[str]:
+    """The lines of helm argv the stub recorded, one line per invocation."""
+    path = tmp_path / "helm.log"
+    if not path.exists():
+        return []
+    return [line for line in path.read_text().splitlines() if line]
 
 
 def _fleet_files(clusters=FLEET):
@@ -263,6 +290,148 @@ class TestSecretIsMerged:
         # The client-side render is piped into apply; the secret is never
         # replaced wholesale.
         assert "apply -f -" in oc_log
+
+
+class TestOAuthCookieSecret:
+    """Which cookie-secret mode the deploy chooses, and which file it read.
+
+    `helm template` with values-infra01.yaml renders, but the script always
+    added `--set oauth.cookieSecret`, and `templates/oauth.yaml` fails when that
+    and `oauth.cookieSecretExisting: true` are both set. So the script could not
+    deploy with the values file it defaults to — the OAuth branch is now
+    decided by the file, and the same file is the one helm is given.
+    """
+
+    def _oauth_values(self, tmp_path, body: str) -> Path:
+        values = tmp_path / "values.yaml"
+        values.write_text(
+            'scanner:\n'
+            '  clusters: "ocpv03"\n'
+            'oauth:\n'
+            '  enabled: true\n'
+            f'{body}'
+        )
+        return values
+
+    def test_an_existing_cookie_secret_is_neither_generated_nor_set(self, tmp_path):
+        result, _ = _run(tmp_path, secrets=_fleet_files(), args=["--dry-run"])
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        argv = _helm_argv(tmp_path)
+        assert len(argv) == 1, argv
+        assert "--set oauth.cookieSecret" not in argv[0]
+        assert f"-f {VALUES}" in argv[0]
+        assert "reusing the existing Secret" in result.stdout
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "  cookieSecretExisting: true\n",
+            '  cookieSecretExisting: "true"\n',
+            "  cookieSecretExisting: true  # hand-made on 2026-07-17\n",
+        ],
+    )
+    def test_the_existing_secret_line_is_recognised_in_its_spellings(self, tmp_path, line):
+        values = self._oauth_values(tmp_path, line)
+
+        result, _ = _run(
+            tmp_path,
+            secrets=["kubeconfig-ocpv03", "kubeconfig-executor"],
+            values=values,
+            args=["--dry-run"],
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        argv = _helm_argv(tmp_path)
+        assert len(argv) == 1, argv
+        assert "--set oauth.cookieSecret" not in argv[0]
+
+    def test_without_the_flag_a_cookie_secret_is_generated_and_set(self, tmp_path):
+        values = self._oauth_values(tmp_path, "  cookieSecretName: stargate-oauth-cookie\n")
+
+        result, _ = _run(
+            tmp_path,
+            secrets=["kubeconfig-ocpv03", "kubeconfig-executor"],
+            values=values,
+            args=["--dry-run"],
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        argv = _helm_argv(tmp_path)
+        assert len(argv) == 1, argv
+        # cookieSecretName sits in the same block and starts with the same
+        # word; only a --set of the value itself counts.
+        assert re.search(r"--set oauth\.cookieSecret=[0-9a-f]{32}(?:\s|$)", argv[0]), argv[0]
+        assert "does not set oauth.cookieSecretExisting: true" in result.stdout
+
+    def test_an_explicit_false_keeps_todays_behaviour(self, tmp_path):
+        """false means "the chart renders it", so keep generating and setting it."""
+        values = self._oauth_values(tmp_path, "  cookieSecretExisting: false\n")
+
+        result, _ = _run(
+            tmp_path,
+            secrets=["kubeconfig-ocpv03", "kubeconfig-executor"],
+            values=values,
+            args=["--dry-run"],
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        argv = _helm_argv(tmp_path)
+        assert len(argv) == 1, argv
+        assert "--set oauth.cookieSecret=" in argv[0]
+
+    def test_a_flag_outside_the_oauth_block_is_not_read(self, tmp_path):
+        """Scoped like scanner.clusters: the name means nothing outside oauth:.
+
+        An unscoped grep would match this section, skip the --set, and then make
+        helm fail with "oauth.enabled is true but there is no cookie signing key"
+        — the exact class of cross-section read that once glued babylonWorker's
+        clusters onto the fleet.
+        """
+        values = tmp_path / "values.yaml"
+        values.write_text(
+            'scanner:\n'
+            '  clusters: "ocpv03"\n'
+            'somethingElse:\n'
+            '  cookieSecretExisting: true\n'
+        )
+
+        result, _ = _run(
+            tmp_path,
+            secrets=["kubeconfig-ocpv03", "kubeconfig-executor"],
+            values=values,
+            args=["--dry-run"],
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        argv = _helm_argv(tmp_path)
+        assert len(argv) == 1, argv
+        assert "--set oauth.cookieSecret=" in argv[0]
+
+    def test_the_override_values_file_is_the_one_helm_reads(self, tmp_path):
+        """STARGATE_VALUES_FILE moved the fleet check but not the deploy.
+
+        The script's own coverage check read $VALUES_FILE while helm read
+        values-infra01.yaml, so a caller could verify one file and deploy
+        another. Here the override does not claim an existing Secret, which is
+        the opposite of the default: both the path and the OAuth branch must
+        follow the override.
+        """
+        values = self._oauth_values(tmp_path, "  cookieSecretName: stargate-oauth-cookie\n")
+
+        result, _ = _run(
+            tmp_path,
+            secrets=["kubeconfig-ocpv03", "kubeconfig-executor"],
+            values=values,
+            args=["--dry-run"],
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        argv = _helm_argv(tmp_path)
+        assert len(argv) == 1, argv
+        assert f"-f {values}" in argv[0]
+        assert "values-infra01.yaml" not in argv[0]
+        assert "--set oauth.cookieSecret=" in argv[0]
 
 
 class TestVerifyMode:
