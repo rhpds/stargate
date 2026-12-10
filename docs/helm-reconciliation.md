@@ -35,6 +35,13 @@
 > only `spec.strategy` moved. §2's structural-stall analysis is unchanged; it
 > now describes an applied fix rather than a pending one.
 >
+> **Revision 10, 19:53:41Z — the first image change under the reconciled
+> chart.** #273/#274 merged as `bab8697`; api build 370 and frontend build 134
+> were pinned by digest (#275) and applied with the same command shape. This is
+> the first run that exercised §1.1's delete pass with images that differ from
+> the pods' inherited ones: `api` and `frontend` rolled, `postgres` did not, and
+> the eleven-key Secret survived a second time. Six seconds end to end.
+>
 > **`--take-ownership` is still required on every future upgrade.** The two
 > adopted objects carry no `meta.helm.sh/*` annotations after rev 8 — checked
 > directly — which is exactly what §1.1 predicts from `performUpgrade`

@@ -1646,6 +1646,8 @@ Two reporting gaps found while checking this, not fixed here:
 - `queue_depth` reports 0 while 25 investigations sit unreviewed — a different
   metric under a label that reads like the review queue.
 
+Both gaps are fixed in revision 10, below.
+
 ### Applied the same evening — revision 9, 19:19:54Z
 
 #271 merged as `ba09555` and upgraded with the rev 8 command shape
@@ -1680,3 +1682,94 @@ diagnosis side runs and the review side becomes the constraint — the queue now
 grows ~200/day with nobody draining it. Raising the cap did not create that; it
 stopped hiding it. The stats gaps above still apply, so the page will read
 "27 of 400".
+
+## 2026-12-10 ~19:55 — revision 10: the page tells the truth, and the queue stops being an archive
+
+Three problems from the same conversation, shipped together because they are
+one story: the Investigations page reported numbers that were not the numbers
+that bound it, knowledge was keyed on names that never come back, and the
+review queue held every diagnosis ever produced rather than anything anyone
+could decide.
+
+- **#273** (`b5f27c4`) — `/dashboard/investigations/stats` reports the real
+  `anomalous_max` and a real `unreviewed`; the queue's `total` is a count, not
+  the length of the page.
+- **#274** (`bab8697`) — knowledge signatures are
+  `{catalog_item}:{failure_class}`; `scripts/rekey_knowledge_entries.py` and
+  `scripts/archive_stale_reviews.py` ship in the api image.
+- **#275** — the digest pins below.
+
+Measured before anything was written:
+
+- 3,227 investigations: **3,218 unreviewed**, 9 reviewed ever, **0** in 7 days.
+- 2,017 distinct `lab_code`s among the unreviewed; **1,725 used exactly once**.
+  A knowledge signature was `{lab_code}:{failure_class}`, and an unrepeatable
+  key means `find_knowledge`'s exact branch never fired and
+  `publish_reviewed_knowledge`'s version bump never ran — so approving added a
+  near-duplicate rather than knowledge. 9 entries existed, all sandbox-keyed.
+- 2,432 unreviewed rows older than 30 days (2,351 `complete`, 81 `error`).
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 19:50:21 | `stargate-api-370` | Image from `git archive bab8697` via `oc start-build --from-dir=.`; digest `sha256:323ee52098d2…` (was 369, `sha256:e0125394258e…`) | `engine/`, `db/`, `scripts/` all changed | Re-pin the previous digest from this file's history and re-upgrade |
+| 19:52:14 | `stargate-frontend-134` | `sha256:57faa3504031…` (was 133, `sha256:1eb636578963…`) | `frontend/src/pages/Investigations.tsx` reads the new fields | Same |
+| 19:53:41 | `helm` release `stargate` | Rev 9 → rev 10, `--take-ownership`, `--dry-run` first | The pins above | **No rollback.** Rev 7's stored Secret still has zero keys, so a rollback blanks credentials. Forward-fix only. |
+| 19:55:35 | `knowledge_entries` | 9 entries re-keyed; 8 changed, **0 retired** | A sandbox key cannot recur; the catalog item can | `python -m scripts.rekey_knowledge_entries --revert <csv>` |
+| 19:55:59 | `investigations` | 2,432 rows `unreviewed` → `archived` (cutoff `2026-11-10T19:55:26Z`) | 30-day-old rows are history, not pending decisions | `python -m scripts.archive_stale_reviews --revert <csv>` |
+
+The upgrade took six seconds and rolled `stargate-api` (an image *change* is a
+pod-template change): replacement ReplicaSet `58849c96cf`, pods at 19:53:46Z
+and 19:54:10Z, both `2/2`, 0 restarts. `stargate-frontend` rolled to
+`79b954c47b`. `stargate-postgres` was not touched — its pod kept its
+3h31m age and 0 restarts, and `spec.strategy=Recreate` from rev 9 is intact.
+
+Verified after, by asking the running services rather than reading the diff:
+
+- `GET /dashboard/investigations/stats` →
+  `{"today":29,"unreviewed":3219,"anomalous_max":200,"max_per_day":400,"enabled":true,"reviewed":9}`
+  — the cap reads 200, not `max_per_day`.
+- `GET /dashboard/investigations?include_total=true&review_state=unreviewed`
+  → `total: 3219` with two rows returned. The count is a count.
+- Re-key dry run *inside the new pod* printed the same plan as the local dry
+  run, which is how the image was shown to carry the new code before it wrote
+  anything.
+- After the re-key: **9 entries, 9 distinct signatures, 9 active**, and every
+  row carries `provenance.rekeyed_from` except the one entry
+  (`showroom-soundcheck-dev:showroom_not_ready`) whose key genuinely did not
+  change.
+- `find_knowledge` on a sandbox that has never existed —
+  `sandbox-newguid-ocp4-cluster` / `readiness_probe_failed` → **1.0** on
+  `ocp4-cluster:readiness_probe_failed`; and
+  `vmi_not_running, namespace_missing` → 1.0 on
+  `ocp4-cluster:namespace_missing,vmi_not_running` plus 0.7 on
+  `ocp4-cluster:namespace_missing`. That first line is the thing the old key
+  made impossible.
+- After the archive: `unreviewed` 3,219 → **787**, queue `total` **787**,
+  `review_state=archived` **2,432**. Of the archived rows, **2,058 of 2,432
+  keep a root cause**, `reviewed_by` is NULL on **all** of them, and the
+  status split is unchanged (2,351 `complete`, 81 `error`). Nothing was
+  rejected and nothing was deleted.
+- `stargate_investigation_review_backlog` went 3,133 → **782** on the next
+  60-second refresh. The gauge counts `status='complete'` only, which is why
+  it is 782 and the queue is 787: five unreviewed rows are `error`, have no
+  diagnosis to review, and stay in the queue because the archive selects on
+  age, not status.
+
+Rollback files, both written before the change and copied off the pod:
+
+```
+~/stargate-backups/knowledge-rekey-2026-12-10.csv      (9 rows)
+~/stargate-backups/archived-reviews-2026-12-10.csv   (2,432 rows)
+```
+
+Operational detail worth keeping: the scripts write their CSV to the path you
+give them, so `--backup /tmp/...` inside a pod is one restart away from gone.
+Copy it out in the same breath (`oc cp -n stargate -c api <pod>:/tmp/… .`), or
+run the script locally against a port-forward.
+
+**What this does not fix.** The queue is 787, not empty: 136 distinct failure
+classes still await a first human decision, and the review rate is still 0/day.
+The archive made the backlog finite and the re-key made approving it pay off —
+neither makes anyone review. The 429s in the api log (`GeoLux delivery failed
+after 3 attempts`) are evaluation-event delivery, predate this release, and are
+not caused by it.
