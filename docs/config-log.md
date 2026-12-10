@@ -1610,3 +1610,38 @@ Verified after the commit, not inferred: `NOTICE: updated 385 rows`;
 Not touched, and worth its own look later: **101,999 rows** carry an empty-string
 `cluster_name` rather than `NULL`. That is a different pre-existing shape, and
 grouping code may or may not distinguish the two; it was out of scope here.
+
+## 2026-12-10 ~19:40 — the anomalous cap was the only cap, and 25 was starving it
+
+A question about the Investigations page ("everything says 19h ago") led to the
+budget, not the page. The queue was frozen because `auto_anomalous` is
+effectively the only trigger left and its sub-cap is small.
+
+Measured before the change:
+
+- The 25 rows today are **24 distinct labs, one each**, created 00:00:42Z →
+  09:02:50Z — a 9-hour burn, then a hard stop. Not one lab looping.
+- Since that last row: **538 distinct failing labs** and **3,324 failing
+  evaluations**, of which **0** were investigated.
+- Attention across the 103 tracked namespaces: **85 anomalous, 18
+  provisioning, 0 stuck**. 80 carry a `daily … budget` skip reason. The stuck
+  path and its 400/day ceiling are idle — 7-day trigger mix is 90
+  `auto_anomalous` to 2 `auto_stuck`.
+- The page's "oldest waiting 19h ago" chip is
+  `relativeTime(unreviewed[unreviewed.length-1].created_at)`, i.e. the oldest of
+  a 25-row page that can no longer grow. It reads 19h because the page's oldest
+  row is 00:00:41Z, not because anything is 19h stale per se.
+- Unrelated to rev 8: the last investigation predates the release by 7 hours.
+
+| When | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| next helm upgrade | `deploy/helm/stargate/values-infra01.yaml` | `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` **25 → 200** | 25/day cannot cover a fleet whose normal day produces ~27 `auto_anomalous` rows (the 2026-11-30 entry predicted exactly this tail refusal). At the measured $0.205/investigation, 200/day is ~$41 worst case, still under `STARGATE_INVESTIGATE_MAX_PER_DAY: "400"`. | Set the value back to `"25"` and re-upgrade; the budget resets at 00:00Z either way. `"0"` disables the sub-cap entirely. |
+
+Two reporting gaps found while checking this, not fixed here:
+
+- `/dashboard/investigations/stats` returns `anomalous_max: max_per_day`
+  (`api/routers/dashboard/remediation.py:747`), so the page's header reads
+  "25 of 400 daily budget" while the binding ceiling was 25. Any future cap
+  change stays invisible for the same reason.
+- `queue_depth` reports 0 while 25 investigations sit unreviewed — a different
+  metric under a label that reads like the review queue.
