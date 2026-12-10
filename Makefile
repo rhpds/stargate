@@ -1,5 +1,5 @@
 .PHONY: install test test-cov test-schemas test-rubrics test-api test-db \
-       validate-rubrics build-report \
+       validate-rubrics \
        podman-build podman-up podman-down podman-logs \
        api-dev clean
 
@@ -23,7 +23,7 @@ test-integration:
 	pytest -v -m integration
 
 test-cov:
-	pytest -v --cov=api --cov=cli --cov=reports --cov-report=term-missing
+	pytest -v --cov=api --cov=cli --cov-report=term-missing
 
 test-schemas:
 	pytest -v tests/test_schemas.py
@@ -40,10 +40,7 @@ test-db:
 # --- Validation ---
 
 validate-rubrics:
-	python -m api.app.rubric_loader rubrics/platform/
-
-build-report:
-	python -m reports.build_report
+	python -m engine.rubric_loader rubrics/platform/
 
 # --- Database ---
 
