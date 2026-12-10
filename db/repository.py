@@ -1962,6 +1962,24 @@ def list_investigations(
     review_state: Optional[str] = None,
     limit: int = 50,
 ) -> List[InvestigationRecord]:
+    return _investigations_query(
+        db, lab_code=lab_code, cluster=cluster, status=status,
+        review_state=review_state,
+    ).order_by(InvestigationRecord.created_at.desc()).limit(limit).all()
+
+
+def _investigations_query(
+    db: Session,
+    lab_code: Optional[str] = None,
+    cluster: Optional[str] = None,
+    status: Optional[str] = None,
+    review_state: Optional[str] = None,
+):
+    """The filtered query both the page and its `total` are built from.
+
+    Kept in one place: a list and a count that drift apart is how the review
+    queue came to report "Showing 25 of 25" against 3,218 waiting rows.
+    """
     q = db.query(InvestigationRecord)
     if lab_code:
         q = q.filter(InvestigationRecord.lab_code == lab_code)
@@ -1971,7 +1989,20 @@ def list_investigations(
         q = q.filter(InvestigationRecord.status == status)
     if review_state:
         q = q.filter(InvestigationRecord.review_state == review_state)
-    return q.order_by(InvestigationRecord.created_at.desc()).limit(limit).all()
+    return q
+
+
+def count_investigations(
+    db: Session,
+    lab_code: Optional[str] = None,
+    cluster: Optional[str] = None,
+    status: Optional[str] = None,
+    review_state: Optional[str] = None,
+) -> int:
+    return _investigations_query(
+        db, lab_code=lab_code, cluster=cluster, status=status,
+        review_state=review_state,
+    ).count()
 
 
 def link_investigation_to_resolution(

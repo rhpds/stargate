@@ -1,6 +1,6 @@
-"""The Investigations header must report the caps that are actually enforced.
+"""The Investigations page must report what is actually happening.
 
-Two failures motivated this file, both found on 2026-12-10 against the live
+Four failures motivated this file, all found on 2026-12-10 against the live
 cluster:
 
 1. `/dashboard/investigations/stats` returned `anomalous_max: max_per_day`
@@ -11,10 +11,14 @@ cluster:
 2. `frontend/src/pages/Investigations.tsx` read `auto_investigate`,
    `investigations_today` and `daily_limit` — three names the handler has never
    returned — so `??` fallbacks rendered "ON · 0 of 200" regardless of reality.
+3. `unreviewed` did not exist; `queue_depth` (queued/dispatched) was labelled
+   "queue" and read 0 while 25 investigations waited for review.
+4. `/dashboard/investigations?include_total=true` returned `total: len(page)`,
+   so a page of 25 rendered "Showing 25 of 25" against a 3,218-row backlog.
 
-The second is a class of defect, not one instance: a hand-written payload type
-can drift from the handler and the build stays green. The field-contract test
-below reads the page source and asserts every field it reads is in the payload.
+The field-contract test below reads the page source and asserts every stats
+field it reads is in the payload, so a handler rename fails the build instead
+of degrading into a silent fallback.
 """
 
 import os
@@ -32,13 +36,19 @@ STATS_ENV = {
 
 
 def _seed(rows):
-    """Insert investigations straight into the test DB."""
+    """Insert investigations straight into the test DB.
+
+    `rows` items are (status, review_state) or (status, review_state, minutes_ago).
+    """
     from tests.conftest import TestSession
     from db.models import InvestigationRecord
 
     db = TestSession()
     try:
-        for i, (status, review_state) in enumerate(rows):
+        from datetime import timedelta
+        for i, row in enumerate(rows):
+            status, review_state = row[0], row[1]
+            minutes_ago = row[2] if len(row) > 2 else 0
             db.add(InvestigationRecord(
                 job_id=f"stats-contract-{status}-{i}",
                 lab_code=f"lab-{i}",
@@ -48,7 +58,7 @@ def _seed(rows):
                 review_state=review_state,
                 fallback=False,
                 diagnosis_version=1,
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
             ))
         db.commit()
     finally:
@@ -120,3 +130,42 @@ def test_every_field_the_page_reads_exists_in_the_payload(client, stats_env):
         f"Investigations.tsx reads fields the stats payload does not return: "
         f"{missing}. Payload has: {sorted(payload)}"
     )
+
+
+def test_total_is_a_count_not_the_page_length(client):
+    """The page renders `Showing {visible} of {total}`. When total was the page
+    length it said "25 of 25" against 3,218 unreviewed rows."""
+    _seed([("complete", "unreviewed", i) for i in range(30)])
+
+    payload = client.get(
+        "/dashboard/investigations?limit=5&include_total=true&review_state=unreviewed"
+    ).json()
+
+    assert len(payload["investigations"]) == 5
+    assert payload["total"] == 30, "total must count the filtered rows, not the page"
+
+
+def test_review_state_filter_narrows_the_page(client):
+    """Server-side filtering is what makes `total` and the visible rows agree."""
+    _seed([
+        ("complete", "unreviewed", 1),
+        ("complete", "unreviewed", 2),
+        ("complete", "reviewed", 3),
+    ])
+
+    payload = client.get(
+        "/dashboard/investigations?include_total=true&review_state=unreviewed"
+    ).json()
+
+    assert payload["total"] == 2
+    assert {r["review_state"] for r in payload["investigations"]} == {"unreviewed"}
+
+
+def test_an_empty_queue_still_reports_zero(client):
+    """`if not records: return []` leaked past `include_total`, so an empty
+    queue returned a bare list and the page fell back to its `?? 0` path."""
+    payload = client.get(
+        "/dashboard/investigations?include_total=true&review_state=unreviewed"
+    ).json()
+
+    assert payload == {"investigations": [], "total": 0}

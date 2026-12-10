@@ -563,17 +563,21 @@ def dashboard_investigations_list(
     lab_code: Optional[str] = None,
     cluster: Optional[str] = None,
     status: Optional[str] = None,
+    review_state: Optional[str] = None,
     limit: int = 50,
     db: Session = Depends(get_db),
 ):
     """List recent investigations with optional filters."""
-    from db.repository import list_investigations
+    from db.repository import count_investigations, list_investigations
     from db.models import LabMapping, ResolutionRecord, EvaluationRecord
     from engine.attention_classifier import extract_catalog_item, classify_namespace, get_cached_baselines
     from db.evaluation_queries import first_observed_by_lab, latest_evaluations_by_pair
 
-    records = list_investigations(db, lab_code=lab_code, cluster=cluster, status=status, limit=limit)
-    if not records:
+    records = list_investigations(
+        db, lab_code=lab_code, cluster=cluster, status=status,
+        review_state=review_state, limit=limit,
+    )
+    if not records and not include_total:
         return []
 
     lab_codes = [r.lab_code for r in records if r.lab_code]
@@ -681,7 +685,10 @@ def dashboard_investigations_list(
     # new Investigations page needs the total. Return the dict when
     # include_total is set (the frontend passes it).
     if include_total:
-        return {"investigations": result, "total": len(result)}
+        return {"investigations": result, "total": count_investigations(
+            db, lab_code=lab_code, cluster=cluster, status=status,
+            review_state=review_state,
+        )}
     return result
 
 

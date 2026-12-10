@@ -658,7 +658,10 @@ function Investigations() {
     queryKey: ['investigations-queue', fetchLimit],
     queryFn: () =>
       request<InvestigationsResponse | InvestigationRow[]>(
-        `/dashboard/investigations?limit=${fetchLimit}`),
+        // review_state filters server-side and total is a real count of the
+        // same filter — it used to be len(page), so the page said
+        // "Showing 25 of 25" against a 3,218-row backlog.
+        `/dashboard/investigations?limit=${fetchLimit}&include_total=true&review_state=unreviewed`),
     refetchInterval: 60_000,
     // keep the current rows on screen while the larger page loads
     placeholderData: (prev) => prev,
