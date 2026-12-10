@@ -1831,3 +1831,79 @@ the api holds no scan state, so a two-minute rollout cannot have produced a
 omits the tier-3 component until its 60-second refresh loop has run once. The
 alert for this (`StarGateTier3SweepStale`, 7200s for 30m) has presumably been
 firing for days. Not investigated here.
+
+## 2026-12-10 ~22:01 — revision 12: the dashboard stops over-reporting, three images rebuilt
+
+Two PRs merged: **#281** (`f977da9`, cluster health grading + frontend RAG)
+and **#282** (`cadd588`, known-issue count and list window). Both were opened
+and merged out of the normal Friday cadence on explicit approval. The merged
+tree was checked against the PR heads CI tested before building — `git diff
+cadd588 5e95f17` and `git diff cadd588 76f1445` over the respective file sets
+are both empty.
+
+The defect, measured at 21:13Z before the change: the API graded the fleet
+5 warning / 3 healthy and the Overview page drew 7 green / 1 amber.
+`cluster_snapshot_status` appended an issue for crashloops but never raised
+`status`, and never received the failing-namespace share at all; the frontend
+coloured from `health_rate` alone, with `?? 100` turning a missing measurement
+into a perfect score. The Investigations page separately said "12 open issues"
+over a list capped at five, because `summary["issues"]` counted the four
+retired groups the endpoint had already filtered out.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 21:52 → 21:58 | builds `stargate-api-371`, `stargate-scanner-59`, `stargate-frontend-135` | api `sha256:3331f20d…`, scanner `sha256:bfee1683…`, frontend `sha256:71afce34…` | Clean checkout at `cadd588`, `oc start-build --from-dir=.` (the form that works; `git archive` + `--from-file` fails — see build 363). Scanner moved this time because the tier-1 verdict lives in `cli/scheduler.py`; frontend moved because the page colouring is client-side | Rebuild from `cadd588`; previous digests in `values-infra01.yaml` history |
+| 22:01:16 | `deploy/helm/stargate/values-infra01.yaml` | three digests re-pinned, header rewritten | The build above | Restore `323ee520…` / `653123da…` / `57faa350…` |
+| 22:01:16 | `helm` release `stargate` | Rev 11 → rev 12, `--take-ownership`, `--dry-run` first, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11; rev 7's stored Secret is still unusable for rollback | **No rollback path.** Forward-fix only |
+| 22:01 → 22:03 | `deploy/stargate-api`, `-scheduler`, `-frontend` | RS `57579dbf8`→`77cf5567d4`, `54f87d697d`→`69887fc769`, `79b954c47b`→`6fd64ddf65` | The digests above | Same |
+| 22:06 | `deploy/stargate-beat`, `deploy/stargate-worker` | api image `416f8fc0…` → `3331f20d…`, by hand | These two are **not** in the chart manifest (see below); 0 replicas either way | `oc set image` back to `416f8fc0…` |
+
+Verified by asking the running pods, not the diff:
+
+- Tier-1, first full sweep after restart (`scan-20261210-220741.json`, 8 rows):
+  ocpv01, ocpv02 `healthy`; ocpv03 `warning ['5/29 labs failing (17%)']`;
+  ocpv04 `warning ['96.7 VMs/node (threshold: 50)']`; ocpv06 `warning ['4 nodes
+  >80% CPU', '59.1 VMs/node (threshold: 50)']`; ocpv07 `warning ['2 nodes >80%
+  CPU']`; ocpv08 `warning ['4 nodes >80% CPU', '57.4 VMs/node (threshold: 50)']`;
+  ocpv09 `warning ['1 showroom CrashLoopBackOff']`. That is **2 healthy /
+  6 warning**, as predicted from the pre-change snapshot. The message now says
+  `threshold: 50`, matching the comparison.
+- `/dashboard/overview` payload put through the new `clusterRag` rule:
+  **2 green / 6 amber**. The same payload under the old rule was 7 green /
+  1 amber. Backend and page now agree.
+- `/dashboard/known-issues?window_hours=168` with the deployed router:
+  `summary.issues` 7 against 7 rows; `include_retired=true` gives 11 and 11.
+- Frontend bundle in `stargate-frontend-6fd64ddf65-p54ds` contains both new
+  strings (`no health data`, `Show all … open issues (`), so the fix is what
+  is being served, not just what is in git.
+- Gates survived the rollout: `STARGATE_GATE_KNOWLEDGE_RETRIEVAL=true`,
+  `STARGATE_GATE_SOURCE_INGESTION=true`, everything else `false`. Both api
+  pods `2/2`, 0 restarts; scanner 1/1, 0 restarts; frontend 1/1. Postgres did
+  not roll (197d), both PVCs `Bound` 300Gi / 10Gi, `Secret/stargate-secrets`
+  still eleven keys. Tests before deploy: 75 passed (cluster/known-issues/
+  scan/cadence), 54 passed (docs/helm/monitoring), 41 passed (values
+  fidelity), frontend 45 passed, `tsc --noEmit` clean.
+
+**`/health` is `degraded`, from one pre-existing cause.** `tier3: stale` names
+only `ocpv04`, with `sweep_age_seconds` in the ~6.9-day range — the
+`sandbox-p5hh2-zt-rhelbu` cross-cluster artifact recorded in the rev-11 entry,
+not something this rollout produced (`measurement_age_seconds` is 9; tier-1 is
+seconds old). Unchanged by this release; the fix is a `cluster_name` filter in
+`api/tier3_freshness.py:compute()`, still to do.
+
+**Two observations, neither a regression:**
+
+1. The first snapshot after a scheduler restart is **partial**: at 22:02:40
+   the file held 2 rows, because each worker ticks on its own stagger (30 s
+   between clusters) and the writer ran before the rest had ticked. The
+   restore to 8 rows took one writer interval. `StarGateClusterMissing` has a
+   20-minute `for`, so a ~4-minute partial window cannot fire it — but a
+   dashboard read in that window shows a short fleet, which is honest (no
+   data) rather than wrong. Pre-existing; every rollout does this.
+2. `stargate-beat` and `stargate-worker` are **not in the release manifest**.
+   `helm get manifest stargate` lists neither; they are leftovers from an
+   older chart that kept `meta.helm.sh/release-name`, so `helm upgrade` neither
+   renders nor prunes them. The `values-infra01.yaml` header claimed they
+   "render with api.image" — false, and now corrected. They were pinned by
+   hand to build 371 so a future scale-up does not run a pre-#281 image; both
+   remain at 0 replicas.
