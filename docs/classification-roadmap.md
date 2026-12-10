@@ -40,6 +40,16 @@ a live demo — and why that decision has never been exercised.
 > **8,800 of 24,638 reclaims (36%)** joinable, forward-only. The rest are RHPDS
 > `agd-v2.*` catalog-keyed reclaims that need AAP payload access. The 1,251-labs
 > figure is the size of the population, not a result. See §C1.
+>
+> *Measured again 2026-12-10 ~03:45 UTC, after the bridge had been running for
+> six hours:* placements cover **682 of 2,291** namespaces evaluated (30%), and
+> those placements reach **9,302 of 41,785** resolution records (22%). The
+> numerator is bounded by placement coverage; the denominator grows ~1,000 rows
+> a day, so this ratio falls while the absolute coverage holds. C1 reclassified
+> 165 evaluations across 53 namespaces in that window, all `pass`, all resolved
+> through a placement row, and none of the absences in the last 30 minutes were
+> C1-eligible-but-missed. Treat 36% as "a third, at the time of measurement",
+> not a fixed rate.
 
 There is also no ground truth: **0 human corrections across 4.64M evaluations in
 90 days**. Any accuracy claim in this document is an internal-consistency

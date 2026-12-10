@@ -1423,3 +1423,46 @@ transaction the API opens before being set.
   `oauth.cookieSecretExisting: true`; the chart's `oauth.yaml` fails on both
   being set. `helm template` with the values file and no `--set` renders; the
   script needs its OAuth branch fixed before it is the deploy path again.
+
+### Update, 2026-12-10 ~03:45 UTC — C1 is live, and here is what it actually does
+
+The paragraph above was true when written at 21:20 and stopped being true one
+worker cycle later. Recorded rather than rewritten.
+
+`lab_placements` filled at 21:27 (`456 namespace→lab-code pairs from 2899
+subjects`) and has grown since: **745 placements, 13 distinct lab codes, 480
+seen in the last 15 minutes**. The code count is small because placement is
+concentrated in the large catalog items — `ZT-RHEL-BU-LAB-DEVELOPER-CNV` (384
+namespaces), `LB2144` (181), `ZT-ANS-BU-LAB-DEVELOPER-CNV` (128) — one subject
+per lab namespace.
+
+C1 then fired. As of 03:43 UTC `evaluations` holds **165 rows with
+`lifecycle_state='reclaimed'`**, all `outcome='pass'`, across 53 namespaces,
+and **all 165 resolve to a placement row** — no row was tagged by inference.
+
+The join is `evaluations.lab_code` (which contains the *namespace*, legacy
+naming) → `lab_placements.namespace` → `lab_code` → `resolution_records`. That
+last hop fans out: 745 placement rows sharing 13 codes against 41,785
+resolution rows makes a naive count report **1,374,100**, which is not a number
+of anything. Corrected with `count(DISTINCT r.id)` it is **9,302 of 41,785
+resolution records (22%)** reachable through the placements stored so far.
+Anyone quoting the first number would be quoting row multiplication.
+
+What C1 does not cover, measured in the same window:
+
+- **682 of the 2,291 namespaces evaluated in six hours have a placement row
+  (30%).** The rest are invisible to C1 by construction: placements are
+  observed from the control plane the Babylon worker reads, and labs
+  provisioned elsewhere never appear there.
+- Of 95 namespaces still failing `namespace_missing` over six hours, 9 had both
+  a placement and a resolution record. All 9 are the documented exclusion
+  working as designed — the lab's last pass is newer than the reclaim, or the
+  reclaim postdates the failure and the lab has since run again.
+- In the **last 30 minutes** all 12 remaining `namespace_missing` failures are
+  namespaces with no placement row. There are currently no absences that C1
+  should have reclassified and did not.
+
+So the honest summary: C1 is correct where it can see and blind on 70% of the
+fleet it evaluates. Closing that gap is a collector problem (observe placements
+on every provisioning cluster, not one control plane), not a classification
+problem.
