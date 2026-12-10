@@ -1,0 +1,55 @@
+// docs/diagrams.md §9 — api/tier3_freshness.py: what "has every lab been
+// looked at recently" actually measures, and why each choice is the safe one.
+digraph tier3_freshness {
+  graph [rankdir=LR, fontname="Helvetica", fontsize="11", bgcolor="white",
+         pad="0.25", nodesep="0.28", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_in {
+    label="inputs"; fontsize=10; style="rounded"; color="#b8860b";
+    SNAP [label="scan snapshot, every 5 min\nall_sandbox_namespaces per cluster\nunobserved_namespaces + sample", fillcolor="#fff3cd", color="#b8860b"];
+    RUNS [label="runs table\nmax(started_at) per namespace\nNO time cutoff — retention is the floor", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  LIVE [label="live_namespaces(scan_data)\nthe scanner's own view of each cluster", fillcolor="#e7f1fb", color="#2b6cb0"];
+
+  subgraph cluster_calc {
+    label="compute() — one row per cluster with a live namespace"; fontsize=10;
+    style="rounded"; color="#2b6cb0";
+    Q     [label="query: max(started_at)\nfor the union of live namespaces\ngrouped by namespace", fillcolor="#e7f1fb", color="#2b6cb0"];
+    AGES  [label="ages = now - last_at\nsorted ascending", fillcolor="#e7f1fb", color="#2b6cb0"];
+    UNSEEN[label="unseen = live namespaces\nwith no run at all", fillcolor="#e7f1fb", color="#2b6cb0"];
+    ROW   [label="per-cluster row\nlive · scanned · never_scanned\nunobserved · sweep_age_seconds\nlast_scan_age_seconds · stalest[3]", fillcolor="#e7f1fb", color="#2b6cb0"];
+  }
+
+  PUB [label="_publish()\nstargate_tier3_live_namespaces\nstargate_tier3_never_scanned\nstargate_tier3_sweep_age_seconds\nstargate_tier3_unobserved_namespaces", fillcolor="#eef7ee", color="#3e8635"];
+  WARN [label="_warn()\nsweep_age > target (7 200 s default)\n-> warning log + health note", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  CACHE [label="cached()\nread by /health and the dashboard", fillcolor="#f3e8ff", color="#6b46c1"];
+
+  subgraph cluster_why {
+    label="the design choices, and the failure each one prevents"; fontsize=10;
+    style="rounded,dashed"; color="#c9190b";
+    W1 [label="live set, not raw runs:\na destroyed namespace stops counting\nthe moment the next snapshot lands", fillcolor="#fdecea", color="#c9190b"];
+    W2 [label="no 24 h cutoff:\na lab swept 3 days ago is 3 days stale,\nnot 'never scanned'", fillcolor="#fdecea", color="#c9190b"];
+    W3 [label="unobserved is None, not 0:\nmissing inventory is missing data,\nnot full coverage", fillcolor="#fdecea", color="#c9190b"];
+    W4 [label="newest signal ships dark:\nthe gauge exists, no alert rule uses it", fillcolor="#fdecea", color="#c9190b"];
+  }
+
+  SNAP -> LIVE;
+  LIVE -> Q;
+  RUNS -> Q;
+  Q -> AGES;
+  LIVE -> UNSEEN;
+  AGES -> ROW;
+  UNSEEN -> ROW;
+  ROW -> PUB;
+  ROW -> WARN;
+  PUB -> CACHE;
+  WARN -> CACHE;
+  ROW -> W1 [style=dotted, arrowhead=none];
+  ROW -> W2 [style=dotted, arrowhead=none];
+  ROW -> W3 [style=dotted, arrowhead=none];
+  PUB -> W4 [style=dotted, arrowhead=none];
+}

@@ -1,0 +1,83 @@
+// docs/diagrams.md §5 — the collectors, one flow per source family.
+// Each collector is read-only; the arrow out of "evidence" is always the API
+// write path, never a direct DB write from the collector.
+digraph collectors {
+  graph [rankdir=LR, fontname="Helvetica", fontsize="11", bgcolor="white",
+         pad="0.25", nodesep="0.28", ranksep="0.5", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  // --- workload cluster path (the scanner) ---
+  subgraph cluster_cluster {
+    label="Workload clusters — cli/scheduler.py + cli/worker.py"; fontsize=10;
+    style="rounded"; color="#2b6cb0";
+    OCAPI [label="oc API\nGET only", fillcolor="#e7f1fb", color="#2b6cb0"];
+    T1 [label="_tier1_nodes()\n5 min · node cpu/mem, hot nodes", fillcolor="#e7f1fb", color="#2b6cb0"];
+    T2 [label="_tier2_pods()\n15 min · pods -A, crashloops,\nready/notready, VM count", fillcolor="#e7f1fb", color="#2b6cb0"];
+    T3 [label="_collect_namespace()\n60 min · namespaces, pods, routes,\nendpoints, VMs, showroom", fillcolor="#e7f1fb", color="#2b6cb0"];
+  }
+
+  // --- openshift probe collectors (evidence-level, not topology) ---
+  subgraph cluster_ocp {
+    label="collectors/openshift — probes topology cannot supply"; fontsize=10;
+    style="rounded"; color="#3e8635";
+    CRS  [label="collect_resource_state.py\noc get JSON → normalized evidence", fillcolor="#eef7ee", color="#3e8635"];
+    NEST [label="probe_nested_api.py\nnested /readyz on 6443\n→ NestedClusterApi", fillcolor="#eef7ee", color="#3e8635"];
+    RT   [label="probe_route_health.py\nHTTP fetch of the route\n→ HttpProbe", fillcolor="#eef7ee", color="#3e8635"];
+  }
+
+  // --- control plane REST collectors ---
+  subgraph cluster_cp {
+    label="Control-plane REST collectors — read-only, GET"; fontsize=10;
+    style="rounded"; color="#b8860b";
+    AAP  [label="collectors/aap\n4 controllers: prod0, prod1,\nevent0, event1 · job events", fillcolor="#fff3cd", color="#b8860b"];
+    BAB  [label="collectors/babylon\nAnarchySubject placement + state\n180 s", fillcolor="#fff3cd", color="#b8860b"];
+    PB   [label="collectors/poolboy\npool inventory + handouts", fillcolor="#fff3cd", color="#b8860b"];
+    SBX  [label="collectors/sandbox_api\nplacement, serviceUuid", fillcolor="#fff3cd", color="#b8860b"];
+    SHW  [label="collectors/showroom\nroute + console health", fillcolor="#fff3cd", color="#b8860b"];
+    LAB  [label="collectors/labagator\nschedule, ops status,\nsession urgency", fillcolor="#fff3cd", color="#b8860b"];
+    ZT   [label="collectors/zerotouch\ncatalog items, service requests,\nworkshop seats", fillcolor="#fff3cd", color="#b8860b"];
+    DEM  [label="collectors/demolition\nsession results, run outcomes,\nfailure data", fillcolor="#fff3cd", color="#b8860b"];
+    TEK  [label="collectors/tekton\npipeline_simulator.py\nrun in-process, no cluster", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  // --- the two "health of the pipeline itself" collectors ---
+  subgraph cluster_self {
+    label="Self-observation"; fontsize=10; style="rounded,dashed"; color="#6b46c1";
+    CRED [label="credential_health.py\nkubeconfigs + HTTP targets\nexpiry, days_left, outcome", fillcolor="#f3e8ff", color="#6b46c1"];
+    ROT  [label="rotation_sync.py\nJira → provider buckets\nupsert rotation_tickets", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  EV  [label="normalized evidence\nCollectedEvidence / tri-state keys", fillcolor="#eceff1", color="#607d8b"];
+  APIW [label="API write path\nPOST /runs/{id}/stages/{s}/evidence", fillcolor="#2b6cb0", color="#2b6cb0", fontcolor="white"];
+  OUT [label="outcome contracts\nresolve_provision_outcome()\nresolve_reclamation_outcome()", fillcolor="#eef7ee", color="#3e8635"];
+  DB  [label="PostgreSQL\nevidence · runs · rotations", shape=cylinder, fillcolor="#ffffff", color="#333333"];
+
+  OCAPI -> T1;
+  OCAPI -> T2;
+  OCAPI -> T3;
+  T1 -> EV;
+  T2 -> EV;
+  T3 -> EV;
+  T3 -> CRS -> EV;
+  T3 -> NEST -> EV;
+  T3 -> RT -> EV;
+
+  AAP -> EV;
+  BAB -> EV;
+  PB -> EV;
+  SBX -> EV;
+  SHW -> EV;
+  LAB -> EV;
+  ZT -> EV;
+  DEM -> EV;
+  TEK -> EV;
+
+  EV -> APIW -> DB;
+  EV -> OUT -> DB;
+  CRED -> DB [label="health rows", style=dashed];
+  ROT -> DB [label="tickets", style=dashed];
+
+  {rank=same; EV; OUT;}
+}

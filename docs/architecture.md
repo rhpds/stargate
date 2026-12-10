@@ -23,33 +23,7 @@ scanned; the gap detectors query them directly instead.
 
 ## Component Diagram
 
-```mermaid
-flowchart TB
-  subgraph Sources["Sources — read-only"]
-    C["5 OpenShift clusters<br/>ocpv03, ocpv06–09"]
-    A["4 AAP controllers"]
-    J["Jira · GitHub · Labagator"]
-    B["Babylon / Anarchy · Sandbox API"]
-  end
-  COLL["Collectors and scanners<br/>scheduler 5–15 min · babylon 180 s"]
-  API["FastAPI ingestion<br/>runs · stages · evidence · evaluations"]
-  DB[("PostgreSQL<br/>evidence, evaluations, investigations,<br/>snapshots, mappings")]
-  subgraph Engine["Evaluation and reasoning"]
-    RUB["Rubric evaluator"]
-    CLS["Classifier"]
-    INV["Investigation agent"]
-    ADJ["Adjudication"]
-    CAP["Capacity and demand"]
-  end
-  subgraph Surfaces["Surfaces"]
-    REST["REST API"]
-    MCP["MCP server (29 tools)"]
-    UI["React dashboard"]
-  end
-  Sources --> COLL --> API --> DB
-  DB --> Engine --> DB
-  DB --> Surfaces
-```
+![StarGate component diagram](diagrams/architecture.svg)
 
 Full set, including the event workflow and identity model:
 [diagrams.md](diagrams.md).

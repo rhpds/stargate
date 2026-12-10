@@ -6,10 +6,12 @@ is anchored to a module; where the doc says "measured", the number came from the
 running system rather than from arithmetic.
 
 A rendered reading view lives beside this file —
-[`workflow-architecture.html`](workflow-architecture.html) — with the same ten
-diagrams plus the gate table, the environment variables and the numbers of
-record per stage. This markdown file is the source of truth; change both
-together.
+[`workflow-architecture.html`](workflow-architecture.html) — with the gate
+table, the environment variables and the numbers of record per stage. That page
+was generated at a point in time and keeps its own diagram markup; this markdown
+file is the source of truth, and its diagrams are the Graphviz sources in
+[`docs/diagrams/`](diagrams/) rendered to committed SVG. When a stage changes,
+edit the `.dot` and regenerate — do not treat the HTML as the diagram source.
 
 The stages, in the order evidence travels:
 
@@ -37,78 +39,7 @@ treat one as a rename of the other.
 
 ## 0. The whole loop
 
-```mermaid
-flowchart TD
-  subgraph CLUSTERS["Workload clusters — ocpv03, 04, 06, 07, 08, 09"]
-    OC["oc API<br/>nodes, pods, namespaces,<br/>routes, endpoints, VMs"]
-  end
-
-  subgraph CONTROL["Control plane — AAP / Babylon / Poolboy / Sandbox API"]
-    CTL["provisioning, pool state,<br/>job status, lab identity"]
-  end
-
-  subgraph SCAN["1. Discover — cli/scheduler.py + cli/worker.py"]
-    T1["tier 1 · 300 s<br/>node metrics, cluster health"]
-    T2["tier 2 · 900 s<br/>pod delta, crashloops"]
-    T3["tier 3 · 3600 s<br/>namespace evidence<br/>batch 25 in prod (default 150)"]
-  end
-
-  subgraph EVAL["2. Evaluate — rubrics/platform/*.yaml"]
-    R["entry criteria → exit criteria<br/>pass / warn / fail / indeterminate"]
-  end
-
-  subgraph CORR["3. Correlate"]
-    CM["lab identity + episode<br/>+ dedup + systemic check"]
-  end
-
-  subgraph CLS["4. Classify"]
-    DET["deterministic taxonomy"]
-    LLM["LLM classification<br/>quality-gated"]
-  end
-
-  subgraph INV["5. Investigate"]
-    ATT["attention classifier"]
-    AG["agent, 15 read-only tools"]
-  end
-
-  subgraph RCA["6. RCA & review"]
-    VER["verdict<br/>ACTIONABLE / TRANSIENT / UNKNOWN"]
-    ADJ["adjudication + known issues"]
-  end
-
-  subgraph REM["7. Remediate"]
-    POL["recommendation + risk"]
-    GATE["6 checks, 4 numbered gates"]
-    EXE["executor + rollback"]
-  end
-
-  subgraph OUT["8. Verify & publish"]
-    VEV["next passing eval"]
-    PUB["events → Slack / GeoLux / webhook<br/>metrics, /health, causal chain"]
-  end
-
-  OC --> T1 & T2 & T3
-  CTL --> T2
-  T1 --> R
-  T2 --> R
-  T3 --> R
-  R -->|fail| CM
-  R -->|pass| PUB
-  CM --> DET
-  DET -->|unclassified| LLM
-  DET --> ATT
-  LLM --> ATT
-  ATT -->|worth it| AG
-  AG --> VER
-  VER --> ADJ
-  ADJ --> POL
-  POL --> GATE
-  GATE -->|approved + allowed| EXE
-  GATE -->|blocked| PUB
-  EXE --> VEV
-  VEV -->|pass| PUB
-  VEV -->|still failing| AG
-```
+![The whole loop, stage 1 through 8](diagrams/stage-00-loop.svg)
 
 The loop is deliberately **not** a straight line: a pass exits at Evaluate, and a
 failed verification re-enters Investigate rather than looping through
@@ -124,48 +55,7 @@ Two collectors with different clocks and different failure modes: the scanner
 (workload clusters, tiered) and the control-plane workers (AAP, Babylon,
 Poolboy, Sandbox API, Showroom, Tekton, Labagator, Demolition, Zerotouch).
 
-```mermaid
-flowchart LR
-  subgraph SCHED["cli/scheduler.py — one thread per cluster"]
-    L["tick loop<br/>sleep 300 s"]
-    T3T["tier-3 thread<br/>independent of the tick"]
-  end
-
-  subgraph W["cli/worker.py — ShareWorker"]
-    N["_tier1_nodes()<br/>1 API call: cpu, memory, hot nodes"]
-    P["_tier2_pods()<br/>pods -A: crashloops, ready/notready, VM count"]
-    LNS["_lab_namespaces()<br/>list namespaces, filter lab shapes"]
-    SEL["select_namespace_batch()<br/>failing first, then oldest attempt"]
-    COL["_collect_namespace()<br/>namespaces, pods, routes,<br/>endpoints, VMs, showroom"]
-  end
-
-  subgraph API["API write path"]
-    R1["POST /runs"]
-    R2["POST /runs/{id}/stages/{stage}/start"]
-    R3["POST /runs/{id}/stages/{stage}/evidence"]
-    R4["POST /runs/{id}/stages/{stage}/evaluate"]
-  end
-
-  subgraph CP["Control plane collectors"]
-    AAP["collectors/aap<br/>job events, 4 controllers"]
-    BAB["collectors/babylon<br/>AnarchySubject state"]
-    PB["collectors/poolboy<br/>pool inventory + handouts"]
-    SBX["collectors/sandbox_api<br/>placement, serviceUuid"]
-    SHW["collectors/showroom<br/>route + console health"]
-  end
-
-  L --> N
-  L --> P
-  T3T --> LNS --> SEL --> COL
-  COL --> R1 --> R2 --> R3 --> R4
-  N --> R4
-  P --> R4
-  AAP --> API
-  BAB --> API
-  PB --> API
-  SBX --> API
-  SHW --> R3
-```
+![Stage 1 Discover — scheduler threads, the scanner worker, and the API write path](diagrams/stage-01-discover.svg)
 
 **What it produces.** `runs` (one row per scan of one namespace, or per cluster
 for a tier-1 stage), `stages`, `evidence`, and a scan-history snapshot per tick
@@ -181,6 +71,10 @@ lab with zero pods is invisible to it — measured 272 of 1,197 lab namespaces
 difference. Discovery is measured, not assumed: the gap has a number and a
 dashboard.
 
+**Each collector separately:** [diagrams.md §5](diagrams.md#5-collectors--one-flow-per-source-family)
+draws all nine source families — the three cluster tiers, the OpenShift probes,
+the control-plane REST collectors, and the two self-observation jobs.
+
 ---
 
 ## 2. Evaluate
@@ -188,26 +82,7 @@ dashboard.
 The place where tri-state lives. A criterion is `pass`, `fail`, or *not known*,
 and "not known" is never silently converted into either of the others.
 
-```mermaid
-flowchart TD
-  E["evidence bundle<br/>namespace, pods, routes,<br/>endpoints, VMs, job status"] --> EN{"entry criteria"}
-
-  EN -->|"required criterion fails"| EF["failure class from<br/>_classify_entry_failure()"]
-  EN -->|"required criterion unknown"| EU["keep evaluating:<br/>a later observed failure<br/>must not be hidden"]
-  EN -->|"all entry present"| EX{"exit criteria"}
-
-  EF --> FR["FAIL<br/>outcome + failure_class + sub_class<br/>+ message with diagnostics"]
-  EU --> EX
-  EX -->|"required fails"| FR
-  EX -->|"optional fails"| WN["WARN<br/>by construction: no required failed"]
-  EX -->|"required unknown"| IND["INDETERMINATE<br/>we did not learn the answer"]
-  EX -->|"all pass"| PS["PASS"]
-
-  FR --> EVT["evaluation.failed"]
-  WN --> EVW["evaluation.warned"]
-  PS --> EVP["evaluation.passed"]
-  IND --> EVI["evaluation.indeterminate"]
-```
+![Stage 2 Evaluate — entry and exit criteria, tri-state outcomes](diagrams/stage-02-evaluate.svg)
 
 **Rubrics, not code.** `rubrics/platform/*.yaml` — fourteen files: `namespace-ready`,
 `deployment-ready`, `route-ready`, `smoke-test-ready`, `showroom-healthy`,
@@ -230,31 +105,7 @@ distinction expressible in the first place.
 The smallest stage and the one that decides how much the rest costs. Three
 different correlations run at three different timescales.
 
-```mermaid
-flowchart LR
-  subgraph A["Identity — per run"]
-    NS["namespace"] --> LAB["lab_code = namespace"]
-    LAB --> MAP["LabMapping: catalog item,<br/>owner, pool, agnosticv path"]
-    MAP --> EP["episode: provision /<br/>destroy outcome contract"]
-  end
-
-  subgraph B["Event correlation — in-process, per event"]
-    F["FilterAgent<br/>drop passes, 15 min dedup"]
-    C["CorrelateAgent<br/>more than 5 events and<br/>over 20% same class = systemic"]
-    T["TriageAgent<br/>severity by failure class"]
-    I["ImpactAgent<br/>cached blast-radius lookups"]
-    F --> C --> T --> I
-  end
-
-  subgraph D["Cross-source joins — per write"]
-    SE["source_events<br/>external id ext-{source}-{ts}-{sha8}"]
-    RUN["runs / evaluations"]
-    CC["causal chain:<br/>symptom → evidence → diagnosis<br/>→ adjudication → action → verification"]
-  end
-
-  A --> B
-  B --> D
-```
+![Stage 3 Correlate — identity, event correlation, cross-source joins](diagrams/stage-03-correlate.svg)
 
 **Identity is a join, not a guess.** `lab_mapper.refresh_lab_mappings()` runs in
 the API refresh loop and fills `lab_mappings` (catalog item, base type,
@@ -287,23 +138,7 @@ table on purpose.
 Deterministic first, model second, and the model is not allowed to invent a
 class that the taxonomy does not have.
 
-```mermaid
-flowchart TD
-  F["evaluation.outcome = fail"] --> Q{"failure_class<br/>set by the rubric?"}
-
-  Q -->|yes| SUB["sub_classify()<br/>failure-classes/sub-classes.yaml<br/>WHY it happened, not WHAT"]
-  Q -->|no / unclassified| LLMP["engine/auto_llm.py<br/>prompt: classify.yaml"]
-
-  LLMP --> EB["evidence builder<br/>failure detail, criteria results,<br/>similar past classifications"]
-  EB --> CALL["call_llm()<br/>llama-scout-17b-class<br/>throttled, MAX_CALLS_PER_CYCLE"]
-  CALL --> GATE{"quality gate<br/>schema + taxonomy + confidence"}
-  GATE -->|pass| PC["ProposedClassification<br/>run_id + stage_id"]
-  GATE -->|fail| DROP["dropped, counted<br/>evaluation stays unclassified"]
-
-  SUB --> DONE["evaluations.failure_class<br/>+ sub_class"]
-  PC --> APPLY["applied to the evaluation"]
-  APPLY --> DONE
-```
+![Stage 4 Classify — deterministic taxonomy first, quality-gated LLM second](diagrams/stage-04-classify.svg)
 
 **Where the taxonomy lives.** `failure-classes/*.yaml` — nine files, one per
 source family (`infrastructure`, `k8s-events`, `aap`, `alertmanager`,
@@ -330,59 +165,7 @@ class is a lie that propagates into every aggregate downstream.
 The only stage that spends money, so it is the only stage with an admission
 controller.
 
-```mermaid
-flowchart TD
-  subgraph TRIGGER["Two producers, one gate"]
-    SCAN["_scan_for_investigations()<br/>every refresh: last 2 h of fails<br/>grouped by lab"]
-    CONS["InvestigationConsumer<br/>evaluation.failed only"]
-  end
-
-  SCAN --> ATT
-  CONS --> ATT
-
-  ATT["should_auto_investigate()<br/>0 · RHDP namespace only<br/>1–2 · attention: stuck / anomalous /<br/>provisioning / expected"]
-  ATT -->|expected| SKIP["skip, reason logged"]
-  ATT -->|stuck or anomalous| D3{"3 · namespace dedup<br/>any class, 4 h"}
-  D3 -->|seen| SKIP
-  D3 -->|new| D4{"4 · known diagnosis<br/>ACTIONABLE, same class, 24 h"}
-  D4 -->|hit| RECUR["recurrence attached to<br/>the existing investigation<br/>(no new spend)"]
-  D4 -->|miss| D5{"5 · pattern dedup<br/>same catalog+failure+cluster, 2 h"}
-  D5 -->|covered| SKIP
-  D5 -->|new| D6{"6 · per-catalog rate limit<br/>3/hour"}
-  D6 -->|over| SKIP
-  D6 -->|ok| D7{"7 · daily budget<br/>200/day · 7b: anomalous 0 (off)"}
-  D7 -->|over| SKIP
-  D7 -->|ok| D8{"8 · resolution profile<br/>self-resolves ≥ 50% → watch_and_wait"}
-  D8 -->|watch and wait| SKIP
-  D8 -->|investigate| D9{"9 · learned suppression<br/>3 of last 5 investigations TRANSIENT"}
-  D9 -->|suppressed| SKIP
-  D9 -->|unless zero passes in 4 h| Q["InvestigationsRecord<br/>trigger_type=auto_{attention}"]
-
-  Q --> AGENT["investigation_agent.run_investigation()"]
-
-  subgraph TOOLS["15 read-only tools"]
-    T_OC["oc_read"]
-    T_EV["query_evaluations"]
-    T_ID["get_lab_identity"]
-    T_GH["fetch_github_file"]
-    T_HIST["get_resolution_history"]
-    T_POOL["get_pool_status"]
-    T_PROV["get_provisioning_status"]
-    T_LAB["get_labagator_info"]
-    T_PLACE["get_sandbox_placement"]
-    T_STOR["get_storage_diagnosis"]
-    T_RECL["list_reclamation_artifacts"]
-    T_LIFE["query_lifecycle_outcomes"]
-    T_CHG["query_recent_changes"]
-    T_SAT["query_cluster_saturation"]
-    T_KB["search_knowledge"]
-  end
-
-  AGENT --> TOOLS
-  TOOLS --> SUF{"evidence sufficient?<br/>>=5 calls and the<br/>required set for the class"}
-  SUF -->|no| AGENT
-  SUF -->|yes| OUT["diagnosis, root cause,<br/>shadow remediation, owner,<br/>verdict, confidence 0-100"]
-```
+![Stage 5 Investigate — nine admission checks, then the read-only agent](diagrams/stage-05-investigate.svg)
 
 **Admission is the architecture.** `attention_classifier.should_auto_investigate`
 is a ladder of nine checks, laid out as steps 0–9 in the code (1 and 2 are one
@@ -422,33 +205,7 @@ disagrees with its own evidence is worse than an admitted gap.
 The investigation produces a diagnosis; this stage decides whether to believe it
 and whether it is the same problem somebody already knows about.
 
-```mermaid
-flowchart TD
-  INV["investigation<br/>root_cause + verdict + confidence<br/>+ tool_calls"] --> P1{"parser: real report,<br/>or narrated non-answer?"}
-  P1 -->|non-answer| REF["stored with an error /<br/>UNKNOWN, never as a diagnosis"]
-  P1 -->|report| ADJ["adjudicate()<br/>2 blind reviewer slots<br/>then one judge"]
-
-  subgraph REVIEW["each pass returns: verdict + 3 claims"]
-    CL["claim: observation<br/>claim: root_cause<br/>claim: remediation<br/>each supported / contradicted / unknown<br/>cited against allowed_evidence_ids only"]
-  end
-
-  ADJ --> REVIEW
-  REVIEW --> CHK{"judge decision<br/>supported / disputed /<br/>insufficient_evidence"}
-
-  CHK --> CHECKS["consistency checks:<br/>invalid_reviewer, verdict_disagreement,<br/>judge_agreement_mismatch,<br/>judge_reviewer_verdict_mismatch,<br/>unsupported_original_claims,<br/>unsupported_reviewer_claims, unknown_verdict"]
-
-  CHECKS -->|supported, no failed check| MS["status = model_supported<br/>reason =<br/>model_agreement_not_human_verification"]
-  CHECKS -->|otherwise| NHR["status = needs_human_review<br/>reason = the failed checks"]
-
-  MS --> KI{"known_issues:<br/>same class, same lab family,<br/>same window?"}
-  NHR --> KI
-  KI -->|known| SUPP["suppress duplicate work<br/>bucket: platform / platform_self /<br/>lab_family / unknown"]
-  KI -->|new| NEW["new issue"]
-
-  SUPP --> PD["precision_digest<br/>what the classifier got wrong"]
-  NEW --> PD
-  PD --> CAUSE["causal_chain artifact<br/>symptom → evidence → diagnosis →<br/>adjudication → action → verification<br/>missing legs reported explicitly"]
-```
+![Stage 6 RCA and review — adjudication, known issues, causal chain](diagrams/stage-06-rca.svg)
 
 **Grading the grader.** Adjudication runs two blind reviewers and a judge only
 when enabled (`STARGATE_ADJUDICATION_REVIEWERS` / `_JUDGE`, plus a
@@ -485,39 +242,7 @@ cannot quietly become "we review these".
 Six independent checks across four numbered gates, in the order that fails
 cheapest first.
 
-```mermaid
-flowchart TD
-  REC["recommendation<br/>catalog_loader.ACTION_TO_FAILURE_CLASSES<br/>get_commands_for_action(max_risk)"] --> PA["pending_actions<br/>status=pending"]
-
-  PA --> GLX{"GeoLux precheck<br/>safe / unsafe / unknown<br/>fail-open on error"}
-  GLX -->|unsafe| STOP1["blocked, recorded"]
-  GLX -->|safe or unknown| HUMAN["human approval<br/>the review is the gate"]
-
-  HUMAN -->|rejected| STOP2["dismissed"]
-  HUMAN -->|approved| EXE["execute_action()"]
-
-  EXE --> G1{"gate -1 · namespace allowlist"}
-  G1 -->|outside REMEDIATION_ALLOWED_PREFIXES| B1["blocked_namespace"]
-  G1 -->|allowed| G0{"gate 0 · lab execution mode"}
-
-  G0 -->|recommend_only| B2["skipped_recommend_only"]
-  G0 -->|low_risk_auto / full_auto| G0B{"risk ceiling, then rate limit<br/>max_actions_per_hour"}
-
-  G0B -->|no command under ceiling| B5["skipped_risk_too_high"]
-  G0B -->|over limit| B3["skipped_rate_limit"]
-  G0B -->|ok| G1D{"gate 1 · dry-run"}
-
-  G1D -->|STARGATE_DRY_RUN| B4["skipped_dry_run"]
-  G1D -->|off| G2{"gate 2 · confidence at or above threshold"}
-
-  G2 -->|below| Q["queued for approval<br/>queued_low_confidence"]
-  G2 -->|above| RUN["execute"]
-
-  RUN --> AUD["audit_log: proposed → executed<br/>before and after"]
-  RUN --> RB["rollback plan captured"]
-  AUD --> VERIFY["verification eval"]
-  RB --> VERIFY
-```
+![Stage 7 Remediate — six checks across four numbered gates](diagrams/stage-07-remediate.svg)
 
 **Two tiers of remediation.** Kubernetes-native actions run against the workload
 cluster; RHDP-managed actions go through Anarchy/Poolboy. The lab's
@@ -546,32 +271,7 @@ than a postmortem.
 
 ## 8. Verify and publish
 
-```mermaid
-flowchart LR
-  ACT["action executed"] --> V1{"next evaluation for<br/>the same lab passes?"}
-
-  V1 -->|yes| LINK["remediations.verification_eval_id<br/>proof, not a claim"]
-  V1 -->|no| BACK["back to Investigate<br/>with the failed verification"]
-
-  LINK --> RECEIPT["proof tracker / receipt<br/>failure class → action → outcome"]
-  RECEIPT --> KB["knowledge base, resolution history"]
-
-  subgraph BUS["events/bus.py"]
-    EMIT["emit()"] --> NANO["nanoagents"]
-    NANO --> PERSIST["source_events"]
-    PERSIST --> DISPATCH["async dispatch: 2 workers,<br/>500 pending max"]
-    DISPATCH --> C1["SlackConsumer"]
-    DISPATCH --> C2["GeoLuxConsumer"]
-    DISPATCH --> C3["WebhookConsumer"]
-    DISPATCH --> C4["InvestigationConsumer"]
-    DISPATCH --> C5["LogConsumer"]
-  end
-
-  KB --> EMIT
-  LINK --> EMIT
-  EMIT --> METRICS["stargate_* gauges<br/>/metrics and /health"]
-  METRICS --> DASH["dashboard,<br/>tier-3 freshness,<br/>cluster health"]
-```
+![Stage 8 Verify and publish — the proof join and the event bus](diagrams/stage-08-verify.svg)
 
 **Verification is a database join, not a promise.** `remediations.verification_eval_id`
 points at the evaluation that passed afterwards; if none does, the row says so.
@@ -588,6 +288,11 @@ is measured, but no alert rule and no threshold uses it until it has been watche
 against real fleet traffic. `stargate_tier3_unobserved_namespaces` shipped that
 way on 3 Dec and is still not wired to an alert.
 
+**The bus in full:** [diagrams.md §6](diagrams.md#6-event-bus-and-consumers) has
+the emit → nanoagent → persist → dispatch path with the backlog bound and the
+per-consumer retry, and [diagrams.md §9](diagrams.md#9-tier-3-freshness--has-every-lab-been-looked-at-recently)
+has the freshness measurement this rule refers to.
+
 ---
 
 ## 9. The loops that are not the failure pipeline
@@ -595,22 +300,7 @@ way on 3 Dec and is still not wired to an alert.
 Several independent jobs share the same database and the same refresh loop. They
 are not stages of the above and should not be read as such.
 
-```mermaid
-flowchart TD
-  LOOP["api/app.py refresh loop<br/>sleep 60 s"] --> A1["auto_llm.run_auto_analysis()"]
-  LOOP --> A2["lab_mapper.refresh_lab_mappings()"]
-  LOOP --> A3["notifications.check_and_notify()"]
-  LOOP --> A4["_scan_for_investigations()"]
-  LOOP --> A5["_run_proof_sweep()"]
-  LOOP --> A6["capacity forecast caches"]
-  LOOP --> A7["retention + DB budget"]
-  LOOP --> A8["coverage + tier-3 freshness"]
-  LOOP --> A9["publish cluster health"]
-
-  A6 --> CAP["capacity_projector<br/>what the fleet can still sell"]
-  A5 --> PROOF["proof lab: inject a known failure,<br/>prove detect → classify →<br/>recommend → verify end to end"]
-  A7 --> RET["90 d runs, 7 d snapshots, 60 d GeoLux;<br/>20 batches per hourly cycle"]
-```
+![The refresh-loop jobs that are not stages of the pipeline](diagrams/stage-09-loops.svg)
 
 Two of these deserve their own sentence because they are easy to mistake for the
 main pipeline:

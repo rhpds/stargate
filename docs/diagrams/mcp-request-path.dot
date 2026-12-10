@@ -1,0 +1,57 @@
+// docs/diagrams.md §8 — api/mcp_server.py, the read-only request path.
+digraph mcp_request_path {
+  graph [rankdir=LR, fontname="Helvetica", fontsize="11", bgcolor="white",
+         pad="0.25", nodesep="0.30", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  AGENT [label="agent or skill\nClaude, Codex, external", fillcolor="#fff3cd", color="#b8860b"];
+  ROUTE [label="OpenShift Route + oauth-proxy", fillcolor="#fff3cd", color="#b8860b"];
+  MW    [label="app middleware\nX-API-Key on /mcp paths", fillcolor="#e7f1fb", color="#2b6cb0"];
+  SESS  [label="MCPServer, stateless\nStreamable HTTP at /mcp\nany replica serves any call", fillcolor="#e7f1fb", color="#2b6cb0"];
+  TOOL  [label="tool dispatch\n@mcp.tool()", fillcolor="#e7f1fb", color="#2b6cb0"];
+
+  subgraph cluster_tools {
+    label="the tool surface — all read-only"; fontsize=10;
+    style="rounded"; color="#3e8635";
+    T_LIFE [label="query_lifecycle_outcomes\nlist_reclamation_artifacts\nquery_evaluations\nget_recent_episodes", fillcolor="#eef7ee", color="#3e8635"];
+    T_CHAIN[label="get_causal_chain\nget_showroom_context\nget_lab_story · get_lab_session", fillcolor="#eef7ee", color="#3e8635"];
+    T_FLEET[label="get_fleet_divergence\nget_recovery_time\nget_evidence_completeness\nget_failure_owners", fillcolor="#eef7ee", color="#3e8635"];
+    T_META [label="get_failure_classes\nget_proof_matrix\nget_known_issues\nget_failure_precision", fillcolor="#eef7ee", color="#3e8635"];
+    T_ASK  [label="ask(question)\nengine/stargate_qa\ngrounded, cited, or 'I don't know'", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  SAN [label="read-only caller check\nno write verbs, no executor", fillcolor="#eceff1", color="#607d8b"];
+  DB  [label="PostgreSQL\nevaluations · investigations\nadjudications · remediations", shape=cylinder, fillcolor="#ffffff", color="#333333"];
+  SCAN [label="scan-history + tier-3\nfreshness snapshot", fillcolor="#eceff1", color="#607d8b"];
+  KB  [label="knowledge base\nresolution history", fillcolor="#eef7ee", color="#3e8635"];
+  GH  [label="GitHub\nfailure taxonomy, charts", fillcolor="#fff3cd", color="#b8860b"];
+
+  RESP [label="bounded JSON\n20 000 char cap", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  AGENT -> ROUTE -> MW -> SESS -> TOOL;
+  TOOL -> T_LIFE;
+  TOOL -> T_CHAIN;
+  TOOL -> T_FLEET;
+  TOOL -> T_META;
+  TOOL -> T_ASK;
+  T_LIFE -> SAN;
+  T_CHAIN -> SAN;
+  T_FLEET -> SAN;
+  T_META -> SAN;
+  SAN -> DB;
+  SAN -> SCAN;
+  SAN -> KB;
+  SAN -> GH;
+  T_ASK -> KB;
+  DB -> RESP;
+  SCAN -> RESP;
+  KB -> RESP;
+  GH -> RESP;
+  RESP -> AGENT [label="tool result", style=dashed];
+
+  // The REST path is the sibling, not a parent: same DB, different surface.
+  REST [label="REST API\nthe write path", fillcolor="#e7f1fb", color="#2b6cb0"];
+  REST -> DB [style=dashed, label="reads + writes"];
+}

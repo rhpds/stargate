@@ -1,0 +1,45 @@
+// docs/workflow-architecture.md §8 — Verify and publish: proof join, then events.
+digraph stage08_verify {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.3", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  ACT [label="action executed", fillcolor="#f3e8ff", color="#6b46c1"];
+  V1  [label="next evaluation for\nthe same lab passes?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  LINK [label="remediations.verification_eval_id\nproof, not a claim", fillcolor="#e8f5e9", color="#2e7d32"];
+  BACK [label="back to Investigate\nwith the failed verification", fillcolor="#fff4e5", color="#ed8931"];
+  RECEIPT [label="proof tracker / receipt\nfailure class → action → outcome", fillcolor="#eef7ee", color="#3e8635"];
+  KB [label="knowledge base,\nresolution history", fillcolor="#eef7ee", color="#3e8635"];
+
+  subgraph cluster_bus {
+    label="events/bus.py"; fontsize=10; style="rounded"; color="#2b6cb0";
+    EMIT [label="emit()", fillcolor="#e7f1fb", color="#2b6cb0"];
+    NANO [label="nanoagents\nfilter → correlate → triage → impact", fillcolor="#e7f1fb", color="#2b6cb0"];
+    PERSIST [label="source_events\npersisted synchronously", fillcolor="#e7f1fb", color="#2b6cb0"];
+    DISPATCH [label="async dispatch: 2 workers,\n500 pending max", fillcolor="#e7f1fb", color="#2b6cb0"];
+    C1 [label="SlackConsumer", fillcolor="#f3e8ff", color="#6b46c1"];
+    C2 [label="GeoLuxConsumer", fillcolor="#f3e8ff", color="#6b46c1"];
+    C3 [label="WebhookConsumer", fillcolor="#f3e8ff", color="#6b46c1"];
+    C4 [label="InvestigationConsumer", fillcolor="#f3e8ff", color="#6b46c1"];
+    C5 [label="LogConsumer", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  METRICS [label="stargate_* gauges\n/metrics and /health", fillcolor="#eef7ee", color="#3e8635"];
+  DASH [label="dashboard,\ntier-3 freshness,\ncluster health", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  ACT -> V1;
+  V1 -> LINK [label="yes"];
+  V1 -> BACK [label="no"];
+  LINK -> RECEIPT -> KB;
+  KB -> EMIT;
+  LINK -> EMIT;
+  EMIT -> NANO -> PERSIST -> DISPATCH;
+  DISPATCH -> C1;
+  DISPATCH -> C2;
+  DISPATCH -> C3;
+  DISPATCH -> C4;
+  DISPATCH -> C5;
+  EMIT -> METRICS -> DASH;
+}

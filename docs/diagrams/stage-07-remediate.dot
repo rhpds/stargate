@@ -1,0 +1,59 @@
+// docs/workflow-architecture.md §7 — Remediate: six checks across four numbered gates.
+digraph stage07_remediate {
+  graph [rankdir=TD, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.28", ranksep="0.30", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  REC [label="recommendation\ncatalog_loader.ACTION_TO_FAILURE_CLASSES\nget_commands_for_action(max_risk)", fillcolor="#eef7ee", color="#3e8635"];
+  PA  [label="pending_actions\nstatus=pending", fillcolor="#f3e8ff", color="#6b46c1"];
+  GLX [label="GeoLux precheck\nsafe / unsafe / unknown\nfail-open on error", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  STOP1 [label="blocked, recorded", fillcolor="#fdecea", color="#c9190b"];
+  HUMAN [label="human approval\nthe review is the gate", fillcolor="#f3e8ff", color="#6b46c1"];
+  STOP2 [label="dismissed", fillcolor="#eceff1", color="#607d8b"];
+
+  subgraph cluster_gates {
+    label="Four numbered gates — ordered by cost of failure"; fontsize=10;
+    style="rounded"; color="#b8860b";
+    EXE [label="execute_action()", fillcolor="#f3e8ff", color="#6b46c1"];
+    G1  [label="gate -1 · namespace allowlist", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    B1  [label="blocked_namespace", fillcolor="#fdecea", color="#c9190b"];
+    G0  [label="gate 0 · lab execution mode", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    B2  [label="skipped_recommend_only", fillcolor="#eceff1", color="#607d8b"];
+    G0B [label="risk ceiling, then rate limit\nmax_actions_per_hour", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    B5  [label="skipped_risk_too_high", fillcolor="#eceff1", color="#607d8b"];
+    B3  [label="skipped_rate_limit", fillcolor="#eceff1", color="#607d8b"];
+    G1D [label="gate 1 · dry-run", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    B4  [label="skipped_dry_run", fillcolor="#eceff1", color="#607d8b"];
+    G2  [label="gate 2 · confidence\nat or above threshold", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    QL  [label="queued for approval\nqueued_low_confidence", fillcolor="#fff4e5", color="#ed8931"];
+    RUN [label="execute", fillcolor="#e8f5e9", color="#2e7d32"];
+  }
+
+  AUD [label="audit_log: proposed → executed\nbefore and after", fillcolor="#eef7ee", color="#3e8635"];
+  RB  [label="rollback plan captured", fillcolor="#eef7ee", color="#3e8635"];
+  VER [label="verification eval", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  REC -> PA -> GLX;
+  GLX -> STOP1 [label="unsafe"];
+  GLX -> HUMAN [label="safe or unknown"];
+  HUMAN -> STOP2 [label="rejected"];
+  HUMAN -> EXE [label="approved"];
+  EXE -> G1;
+  G1 -> B1 [label="outside REMEDIATION_ALLOWED_PREFIXES"];
+  G1 -> G0 [label="allowed"];
+  G0 -> B2 [label="recommend_only"];
+  G0 -> G0B [label="low_risk_auto / full_auto"];
+  G0B -> B5 [label="no command under ceiling"];
+  G0B -> B3 [label="over limit"];
+  G0B -> G1D [label="ok"];
+  G1D -> B4 [label="STARGATE_DRY_RUN"];
+  G1D -> G2 [label="off"];
+  G2 -> QL [label="below"];
+  G2 -> RUN [label="above"];
+  RUN -> AUD;
+  RUN -> RB;
+  AUD -> VER;
+  RB -> VER;
+}

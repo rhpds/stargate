@@ -1,0 +1,72 @@
+// docs/diagrams.md §6 — events/bus.py + events/consumers.py.
+// The invariant: the write path waits for nobody. Persist synchronously,
+// forward off-thread, drop only the forwarding when the backlog is full.
+digraph event_bus {
+  graph [rankdir=LR, fontname="Helvetica", fontsize="11", bgcolor="white",
+         pad="0.25", nodesep="0.30", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  CALLER [label="caller thread\nthe request that emits\n(never blocks on a consumer)", fillcolor="#fff3cd", color="#b8860b"];
+  EMIT   [label="EventBus.emit(event)", fillcolor="#e7f1fb", color="#2b6cb0"];
+  HIST   [label="in-memory history\nlast 1000", fillcolor="#eceff1", color="#607d8b"];
+
+  subgraph cluster_nano {
+    label="nanoagents — pure functions, no LLM"; fontsize=10;
+    style="rounded"; color="#3e8635";
+    NA1 [label="FilterAgent\ndrop passes, 15 min dedup", fillcolor="#eef7ee", color="#3e8635"];
+    NA2 [label="CorrelateAgent\nsystemic = > 5 events\nand > 20% same class", fillcolor="#eef7ee", color="#3e8635"];
+    NA3 [label="TriageAgent\nseverity by failure class", fillcolor="#eef7ee", color="#3e8635"];
+    NA4 [label="ImpactAgent\nblast radius, cached", fillcolor="#eef7ee", color="#3e8635"];
+    FILT [label="event.filtered = true", fillcolor="#eceff1", color="#607d8b"];
+  }
+
+  PERSIST [label="_persist_event()\nsource_events row, synchronous", fillcolor="#2b6cb0", color="#2b6cb0", fontcolor="white"];
+  KAFKA   [label="Kafka publisher\nbest-effort, swallow errors", fillcolor="#f3e8ff", color="#6b46c1"];
+  TARSY   [label="TARSy escalation\nfailure streaks", fillcolor="#f3e8ff", color="#6b46c1"];
+
+  subgraph cluster_dispatch {
+    label="dispatch — off the caller's thread"; fontsize=10;
+    style="rounded"; color="#b8860b";
+    SELECT [label="receivers = consumers where\nshould_receive(event)", fillcolor="#fff3cd", color="#b8860b"];
+    BACKLOG [label="backlog >= 500 pending?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    DROP [label="dispatch_dropped++\npersisted, forwarding skipped", fillcolor="#fdecea", color="#c9190b"];
+    POOL [label="ThreadPoolExecutor\n2 workers", fillcolor="#fff3cd", color="#b8860b"];
+    SYNC [label="_SYNC_DISPATCH\ndeliver inline (tests)", fillcolor="#eceff1", color="#607d8b"];
+  }
+
+  subgraph cluster_consumers {
+    label="consumers — events/consumers.py"; fontsize=10;
+    style="rounded"; color="#6b46c1";
+    LOG  [label="LogConsumer\nevery event", fillcolor="#f3e8ff", color="#6b46c1"];
+    SLACK[label="SlackConsumer\npriority >= 4.0", fillcolor="#f3e8ff", color="#6b46c1"];
+    HOOK [label="WebhookConsumer\nconfigured types", fillcolor="#f3e8ff", color="#6b46c1"];
+    GLX  [label="GeoLuxConsumer\nconstraint forwarding", fillcolor="#f3e8ff", color="#6b46c1"];
+    INV  [label="InvestigationConsumer\nevaluation.failed only", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  RETRY [label="per-consumer retry\n_retry_after_seconds(exc)\n429 / 5xx honoured", fillcolor="#fff4e5", color="#ed8931"];
+
+  CALLER -> EMIT;
+  EMIT -> HIST;
+  EMIT -> NA1 -> NA2 -> NA3 -> NA4;
+  NA1 -> FILT [label="false"];
+  FILT -> PERSIST;
+  NA4 -> PERSIST;
+  PERSIST -> KAFKA;
+  PERSIST -> TARSY;
+  PERSIST -> SELECT;
+  SELECT -> BACKLOG;
+  BACKLOG -> DROP [label="yes"];
+  BACKLOG -> SYNC [label="yes, _SYNC_DISPATCH"];
+  BACKLOG -> POOL [label="no"];
+  POOL -> LOG;
+  POOL -> SLACK;
+  POOL -> HOOK;
+  POOL -> GLX;
+  POOL -> INV;
+  SLACK -> RETRY;
+  HOOK -> RETRY;
+  GLX -> RETRY;
+}

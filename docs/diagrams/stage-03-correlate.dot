@@ -1,0 +1,41 @@
+// docs/workflow-architecture.md §3 — Correlate: identity, event correlation, joins.
+digraph stage03_correlate {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.3", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.11,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_ident {
+    label="Identity — per run"; fontsize=10; style="rounded"; color="#2b6cb0";
+    NS  [label="namespace", fillcolor="#e7f1fb", color="#2b6cb0"];
+    LAB [label="lab_code = namespace", fillcolor="#e7f1fb", color="#2b6cb0"];
+    MAP [label="LabMapping\ncatalog item, owner, pool,\nagnosticv path", fillcolor="#e7f1fb", color="#2b6cb0"];
+    EP  [label="episode: provision /\ndestroy outcome contract", fillcolor="#e7f1fb", color="#2b6cb0"];
+  }
+
+  subgraph cluster_event {
+    label="Event correlation — in-process, per event"; fontsize=10;
+    style="rounded"; color="#3e8635";
+    F [label="FilterAgent\ndrop passes, 15 min dedup", fillcolor="#eef7ee", color="#3e8635"];
+    C [label="CorrelateAgent\n> 5 events and > 20% same class\n= systemic", fillcolor="#eef7ee", color="#3e8635"];
+    T [label="TriageAgent\nseverity by failure class", fillcolor="#eef7ee", color="#3e8635"];
+    I [label="ImpactAgent\ncached blast-radius lookups", fillcolor="#eef7ee", color="#3e8635"];
+  }
+
+  subgraph cluster_join {
+    label="Cross-source joins — per write"; fontsize=10;
+    style="rounded"; color="#b8860b";
+    SE  [label="source_events\nexternal id ext-{source}-{ts}-{sha8}", fillcolor="#fff3cd", color="#b8860b"];
+    RUN [label="runs / evaluations", fillcolor="#fff3cd", color="#b8860b"];
+    CC  [label="causal chain:\nsymptom → evidence → diagnosis\n→ adjudication → action → verification", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  NS -> LAB -> MAP -> EP;
+  EP -> F;
+  F -> C -> T -> I;
+  I -> SE;
+  I -> RUN;
+  SE -> CC;
+  RUN -> CC;
+}

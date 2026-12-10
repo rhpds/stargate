@@ -1,0 +1,43 @@
+// docs/workflow-architecture.md §6 — RCA and review: adjudication, known issues, causal chain.
+digraph stage06_rca {
+  graph [rankdir=TD, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.3", ranksep="0.35", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  INV [label="investigation\nroot_cause + verdict + confidence\n+ tool_calls", fillcolor="#eef7ee", color="#3e8635"];
+  P1  [label="parser: real report,\nor narrated non-answer?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  REF [label="stored with an error /\nUNKNOWN, never as a diagnosis", fillcolor="#eceff1", color="#607d8b"];
+
+  subgraph cluster_review {
+    label="each pass returns: verdict + 3 claims"; fontsize=10;
+    style="rounded"; color="#6b46c1";
+    ADJ [label="adjudicate()\n2 blind reviewer slots\nthen one judge", fillcolor="#f3e8ff", color="#6b46c1"];
+    CL  [label="claim: observation\nclaim: root_cause\nclaim: remediation\neach supported / contradicted / unknown\ncited against allowed_evidence_ids only", fillcolor="#f3e8ff", color="#6b46c1"];
+    CHK [label="judge decision\nsupported / disputed /\ninsufficient_evidence", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    CHECKS [label="consistency checks:\ninvalid_reviewer, verdict_disagreement,\njudge_agreement_mismatch,\njudge_reviewer_verdict_mismatch,\nunsupported_original_claims,\nunsupported_reviewer_claims, unknown_verdict", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  MS  [label="status = model_supported\nreason =\nmodel_agreement_not_human_verification", fillcolor="#eef7ee", color="#3e8635"];
+  NHR [label="status = needs_human_review\nreason = the failed checks", fillcolor="#fff4e5", color="#ed8931"];
+  KI  [label="known_issues:\nsame class, same lab family,\nsame window?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  SUPP[label="suppress duplicate work\nbucket: platform / platform_self /\nlab_family / unknown", fillcolor="#eceff1", color="#607d8b"];
+  NEW [label="new issue", fillcolor="#eef7ee", color="#3e8635"];
+  PD  [label="precision_digest\nwhat the classifier got wrong", fillcolor="#eef7ee", color="#3e8635"];
+  CAUSE [label="causal_chain artifact\nsymptom → evidence → diagnosis →\nadjudication → action → verification\nmissing legs reported explicitly", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  INV -> P1;
+  P1 -> REF [label="non-answer"];
+  P1 -> ADJ [label="report"];
+  ADJ -> CL -> CHK -> CHECKS;
+  CHECKS -> MS [label="supported, no failed check"];
+  CHECKS -> NHR [label="otherwise"];
+  MS -> KI;
+  NHR -> KI;
+  KI -> SUPP [label="known"];
+  KI -> NEW [label="new"];
+  SUPP -> PD;
+  NEW -> PD;
+  PD -> CAUSE;
+}

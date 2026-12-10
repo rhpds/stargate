@@ -7,7 +7,7 @@
 | [Install](install.md) | Installing the chart: prerequisites, images, cluster credentials, the required secret keys, oauth, verification, and what the chart deliberately does not create |
 | [Architecture](architecture.md) | System design, component interactions, data flow |
 | [Reference Architecture](reference-architecture.md) | What is running in production today (as-is, dated) |
-| [Diagrams](diagrams.md) | Architecture, event workflow, identity/joins, deployment topology |
+| [Diagrams](diagrams.md) | The full diagram set: architecture, event workflow, identity/joins, deployment topology, collectors, event bus, outcome contracts, MCP request path, tier-3 freshness. Sources and render command in [diagrams/](diagrams/README.md) |
 | [Configuration](configuration.md) | Environment variables, tuning, deployment options |
 | [Config Management](config-management.md) | The lighter path for config changes that are not releases |
 | [Config Log](config-log.md) | Record of every config change, with why and how to revert |
@@ -21,7 +21,7 @@
 | [Top Failures 2026-12-08](top-failures-2026-12-08.md) | Superseded: the top five failure classes ranked by labs, not events, with teardown separated from failure. [HTML version](top-failures-2026-12-08.html) with charts |
 | [Absent Evidence Measurement](absent-evidence-measurement.md) | How much of the observed failure rate is manufactured by evidence that was never collected: the 24-hour sample, the clustering, and the uncertainty that is a floor rather than a range |
 | [Classification Roadmap](classification-roadmap.md) | The measured classification errors (lifecycle counted as failure, 503 labelled unreachable, one-probe verdicts, unclassified residue, split identity, invisible indeterminate, and the label that selects the action) and the phased plan to fix them, including the remediation contract — C1 (lifecycle) implemented and bridged for 36% of reclaims; C2–C7 are plan · [Review of the top five, 10 Dec](classification-roadmap-review-2026-12-10.html) |
-| [Workflows](workflows.md) | Step-through event flow diagrams (scan → evaluate → investigate → review) |
+| [Workflows](workflows.md) | Step-through event flows (scan → evaluate → investigate → review), provisioning and reclamation lifecycles |
 | [Workflow Architecture](workflow-architecture.md) | One diagram per pipeline stage: discover, evaluate, correlate, classify, investigate, RCA, remediate, verify — with the rule that constrains each. [HTML version](workflow-architecture.html) adds the gates, thresholds and env vars per stage |
 | [Investigation Workflow](investigation-workflow.md) | The durable investigation lifecycle, budgets, and claim semantics |
 | [Production Plan](stargate-production-plan.md) | Deployment architecture, scaling, monitoring |

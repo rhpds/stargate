@@ -1,0 +1,78 @@
+// docs/workflow-architecture.md §0 — the whole loop, stage 1 through 8.
+digraph stage00_loop {
+  graph [rankdir=TD, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.35", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.11,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_clusters {
+    label="Workload clusters — ocpv03, 04, 06, 07, 08, 09"; fontsize=10;
+    style="rounded,dashed"; color="#b8860b";
+    OC [label="oc API\nnodes, pods, namespaces,\nroutes, endpoints, VMs", fillcolor="#fff3cd", color="#b8860b"];
+  }
+  subgraph cluster_control {
+    label="Control plane — AAP / Babylon / Poolboy / Sandbox API"; fontsize=10;
+    style="rounded,dashed"; color="#b8860b";
+    CTL [label="provisioning, pool state,\njob status, lab identity", fillcolor="#fff3cd", color="#b8860b"];
+  }
+  subgraph cluster_scan {
+    label="1. Discover — cli/scheduler.py + cli/worker.py"; fontsize=10;
+    style="rounded"; color="#2b6cb0";
+    T1 [label="tier 1 · 300 s\nnode metrics, cluster health", fillcolor="#e7f1fb", color="#2b6cb0"];
+    T2 [label="tier 2 · 900 s\npod delta, crashloops", fillcolor="#e7f1fb", color="#2b6cb0"];
+    T3 [label="tier 3 · 3600 s\nnamespace evidence\nbatch 25 in prod (default 150)", fillcolor="#e7f1fb", color="#2b6cb0"];
+  }
+  subgraph cluster_eval {
+    label="2. Evaluate — rubrics/platform/*.yaml"; fontsize=10;
+    style="rounded"; color="#3e8635";
+    R [label="entry criteria → exit criteria\npass / warn / fail / indeterminate", fillcolor="#eef7ee", color="#3e8635"];
+  }
+  subgraph cluster_corr {
+    label="3. Correlate"; fontsize=10; style="rounded"; color="#3e8635";
+    CM [label="lab identity + episode\n+ dedup + systemic check", fillcolor="#eef7ee", color="#3e8635"];
+  }
+  subgraph cluster_cls {
+    label="4. Classify"; fontsize=10; style="rounded"; color="#3e8635";
+    DET [label="deterministic taxonomy", fillcolor="#eef7ee", color="#3e8635"];
+    LLM [label="LLM classification\nquality-gated", fillcolor="#eef7ee", color="#3e8635"];
+  }
+  subgraph cluster_inv {
+    label="5. Investigate"; fontsize=10; style="rounded"; color="#3e8635";
+    ATT [label="attention classifier", fillcolor="#eef7ee", color="#3e8635"];
+    AG  [label="agent, 15 read-only tools", fillcolor="#eef7ee", color="#3e8635"];
+  }
+  subgraph cluster_rca {
+    label="6. RCA & review"; fontsize=10; style="rounded"; color="#3e8635";
+    VER [label="verdict\nACTIONABLE / TRANSIENT / UNKNOWN", fillcolor="#eef7ee", color="#3e8635"];
+    ADJ [label="adjudication + known issues", fillcolor="#eef7ee", color="#3e8635"];
+  }
+  subgraph cluster_rem {
+    label="7. Remediate"; fontsize=10; style="rounded"; color="#6b46c1";
+    POL  [label="recommendation + risk", fillcolor="#f3e8ff", color="#6b46c1"];
+    GATE [label="6 checks, 4 numbered gates", fillcolor="#f3e8ff", color="#6b46c1"];
+    EXE  [label="executor + rollback", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+  subgraph cluster_out {
+    label="8. Verify & publish"; fontsize=10; style="rounded"; color="#3e8635";
+    VEV [label="next passing eval", fillcolor="#e8f5e9", color="#2e7d32"];
+    PUB [label="events → Slack / GeoLux / webhook\nmetrics, /health, causal chain", fillcolor="#e8f5e9", color="#2e7d32"];
+  }
+
+  OC -> T1; OC -> T2; OC -> T3;
+  CTL -> T2;
+  T1 -> R; T2 -> R; T3 -> R;
+  R -> CM [label="fail"];
+  R -> PUB [label="pass"];
+  CM -> DET;
+  DET -> LLM [label="unclassified"];
+  DET -> ATT;
+  LLM -> ATT;
+  ATT -> AG [label="worth it"];
+  AG -> VER -> ADJ -> POL -> GATE;
+  GATE -> EXE [label="approved + allowed"];
+  GATE -> PUB [label="blocked"];
+  EXE -> VEV;
+  VEV -> PUB [label="pass"];
+  VEV -> AG [label="still failing"];
+}

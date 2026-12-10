@@ -1,0 +1,28 @@
+// docs/workflows.md §1 — the main loop, detect through verify.
+digraph workflows_main_loop {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.30", ranksep="0.42", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  SC  [label="Scheduled scan", fillcolor="#e7f1fb", color="#2b6cb0"];
+  EV  [label="Evidence\nnamespace, pods, routes,\nendpoints, VMs", fillcolor="#e7f1fb", color="#2b6cb0"];
+  RUB [label="Rubric evaluation", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  OK  [label="Stage pass\nrun completed", fillcolor="#e8f5e9", color="#2e7d32"];
+  CLS [label="Failure classification", fillcolor="#fdecea", color="#c9190b"];
+  INV [label="Investigation agent\n15 tools, causal chain", fillcolor="#eef7ee", color="#3e8635"];
+  DX  [label="Diagnosis", fillcolor="#eef7ee", color="#3e8635"];
+  ADJ [label="Adjudication / review", fillcolor="#eef7ee", color="#3e8635"];
+  PA  [label="Pending action\nhuman approval", fillcolor="#f3e8ff", color="#6b46c1"];
+  EX  [label="Gated executor", fillcolor="#f3e8ff", color="#6b46c1"];
+  VE  [label="Verification eval", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  KB  [label="Knowledge base + receipt", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  SC -> EV -> RUB;
+  RUB -> OK [label="pass"];
+  RUB -> CLS [label="fail"];
+  CLS -> INV -> DX -> ADJ -> PA -> EX -> VE;
+  VE -> KB [label="pass"];
+  VE -> INV [label="fail"];
+}
