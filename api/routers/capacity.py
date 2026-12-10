@@ -260,11 +260,10 @@ def _compute_placement_score(
 #
 # The forecaster's advisory surface: Labagator sessions x resource profiles
 # -> project_resource_demand -> the capacity-forecast/v1 contract. Supply
-# evidence (per-cluster node capacity) is not wired yet, so hours resolve
-# INDETERMINATE and the risk rubric can report at most amber — honest by
-# construction, per the contract's semantics. Promotion beyond advisory
-# authority is earned through the retrospective gate
-# (docs/capacity-forecaster-plan.md).
+# evidence joins as observed peak VM density x current compute nodes; when no
+# scan history exists it is unobserved (None), hours resolve INDETERMINATE,
+# and the risk rubric cannot report green. Promotion beyond advisory authority
+# is earned through the retrospective gate (docs/capacity-forecaster-plan.md).
 
 _PROFILE_CACHE: dict = {"profiles": None, "ts": 0.0}
 _PROFILE_TTL_SECONDS = 1800.0

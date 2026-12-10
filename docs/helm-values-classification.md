@@ -34,7 +34,7 @@ disposition column is the decision, not a description.
 | `STARGATE_LLM_MODEL` | `llama-scout-17b` | classifier model; every install names its own |
 | `STARGATE_AGENT_MODEL` | `claude-sonnet-4-6` | investigation model |
 | `STARGATE_AUTO_INVESTIGATE` | `true` | whether investigations run unattended |
-| `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` | `25` | spend control, not site policy |
+| `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` | `200` | spend control, not site policy |
 | `STARGATE_ADJUDICATION_ENABLED` | `true` | quality adjudication of classifications |
 | `STARGATE_ADJUDICATION_JUDGE` | `llama-scout-17b` | judge model |
 | `STARGATE_ADJUDICATION_REVIEWERS` | `granite-3-2-8b-instruct,qwen3-14b` | reviewer panel |

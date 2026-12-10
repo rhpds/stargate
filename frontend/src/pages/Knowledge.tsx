@@ -136,7 +136,9 @@ function Knowledge() {
         <h1 className="text-2xl font-bold text-white">What do we know, and how confidently?</h1>
         <p className="text-sm text-[#6A6E73] mt-1">
           Human-reviewed diagnoses, versioned and attributed. Every entry cites its
-          investigation; future investigations of the same pattern find these in one lookup.
+          investigation and is keyed by catalog item and failure class, so a new
+          sandbox with the same fault resolves to the same entry. Retrieval runs
+          behind a gate and is currently off.
         </p>
       </header>
 

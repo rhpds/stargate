@@ -425,7 +425,7 @@ capacity) or an existing namespace after a destroy-complete episode
 
 **What it does:** The complete failure-classification taxonomy: every
 class with its detection patterns, severity, source catalog, and
-category. This is the same data the classifier uses — 115 classes.
+category. This is the same data the classifier uses — 117 classes.
 
 **Ask things like:**
 - "Get the full failure taxonomy"
@@ -572,8 +572,10 @@ projected per-hour resource demand — VM slots and AI cores/GiB — from
 the upcoming session schedule and catalog resource profiles, against
 the fleet's demonstrated capacity (observed peak VM density x compute
 nodes). Honest by construction: labs without parsed resource profiles
-make demand a LOWER BOUND; risk is at most amber until both sides are
-observed; the contract ships advisory authority only.
+make demand a LOWER BOUND; green is earned only for fully-observed
+demand under observed supply with zero fallback sessions, partial
+evidence is amber, and a projected deficit is red. The contract ships
+advisory authority only.
 
 **Ask things like:**
 - "Ask StarGate for the capacity forecast for the next 24 hours"
@@ -620,11 +622,14 @@ list_investigations(review_state="unreviewed", lab_code="sandbox-ab12cd-zt-rhelb
 list_investigations(review_state="all")   # every state, newest first
 ```
 
-Filter by `review_state` (`unreviewed` default, `approved`, `rejected`, `all`)
-and optionally `lab_code`. Follow up with `get_causal_chain(investigation_id=N)`
-for the full evidence chain, or `review_diagnosis(N, approved=True/False)` to
-triage. This is the discovery half of the review workflow — the tools to act
-existed first; this one tells you where to point them.
+Filter by `review_state` (`unreviewed` default, `reviewed`, `rejected`,
+`suppressed`, `archived`, or `all`) and optionally `lab_code`. `archived`
+rows are older than the 30-day review window and are not pending decisions;
+there is no `approved` state — an approval is stored as `reviewed`.
+Follow up with `get_causal_chain(investigation_id=N)` for the full evidence
+chain, or `review_diagnosis(N, approved=True/False)` to triage. This is the
+discovery half of the review workflow — the tools to act existed first; this
+one tells you where to point them.
 
 ### 16. `list_pending_actions` — what's waiting for approval
 
@@ -661,9 +666,13 @@ Investigations page in the web UI.
 **What it does:** Records your agreement or disagreement with an
 investigation's diagnosis. **Approved** diagnoses with a root cause +
 remediation suggestion are published to the versioned knowledge base
-(attributed to you) so future investigations cite what you confirmed.
-**Rejected** diagnoses are marked for re-examination and never used as
-reference knowledge.
+(attributed to you), keyed `{catalog_item}:{failure_class}` rather than on
+the ephemeral sandbox name; re-approving the same failure class bumps the
+version. Retrieval is gated separately by
+`STARGATE_GATE_KNOWLEDGE_RETRIEVAL` and is **off** in production, so a
+published entry is not yet read by later investigations. **Rejected**
+diagnoses are marked for re-examination and never used as reference
+knowledge.
 
 **Ask things like:**
 - "Review investigation 2419 as approved — this matches what I've
@@ -683,12 +692,12 @@ reference knowledge.
 > `review_diagnosis(investigation_id=2419, approved=true, notes="Matches what I've seen")`
 >
 > *"Review recorded for investigation 2419: APPROVED | Published to
-> knowledge base as sandbox-82cd9-zt-rhelbu:showroom_not_ready v1.
-> Future investigations for this failure class will reference this
-> diagnosis."*
+> knowledge base as zt-rhelbu:showroom_not_ready v1. Retrieval is gated by
+> STARGATE_GATE_KNOWLEDGE_RETRIEVAL (off by default)."*
 
-That's the flywheel: your expertise becomes prior knowledge for every
-future investigation of that failure class.
+The flywheel is catalog-keyed: your expertise becomes a versioned entry for
+the failure class, reachable by any sandbox that fails the same way — once
+retrieval is switched on.
 
 **Good to know:**
 - Requires a root cause + remediation suggestion to publish; otherwise
