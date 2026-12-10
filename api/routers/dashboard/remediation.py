@@ -563,17 +563,21 @@ def dashboard_investigations_list(
     lab_code: Optional[str] = None,
     cluster: Optional[str] = None,
     status: Optional[str] = None,
+    review_state: Optional[str] = None,
     limit: int = 50,
     db: Session = Depends(get_db),
 ):
     """List recent investigations with optional filters."""
-    from db.repository import list_investigations
+    from db.repository import count_investigations, list_investigations
     from db.models import LabMapping, ResolutionRecord, EvaluationRecord
     from engine.attention_classifier import extract_catalog_item, classify_namespace, get_cached_baselines
     from db.evaluation_queries import first_observed_by_lab, latest_evaluations_by_pair
 
-    records = list_investigations(db, lab_code=lab_code, cluster=cluster, status=status, limit=limit)
-    if not records:
+    records = list_investigations(
+        db, lab_code=lab_code, cluster=cluster, status=status,
+        review_state=review_state, limit=limit,
+    )
+    if not records and not include_total:
         return []
 
     lab_codes = [r.lab_code for r in records if r.lab_code]
@@ -681,7 +685,10 @@ def dashboard_investigations_list(
     # new Investigations page needs the total. Return the dict when
     # include_total is set (the frontend passes it).
     if include_total:
-        return {"investigations": result, "total": len(result)}
+        return {"investigations": result, "total": count_investigations(
+            db, lab_code=lab_code, cluster=cluster, status=status,
+            review_state=review_state,
+        )}
     return result
 
 
@@ -696,6 +703,9 @@ def dashboard_investigations_stats(db: Session = Depends(get_db)):
 
     today_count = count_investigations_today(db)
     queue_depth = db.query(InvestigationRecord).filter(InvestigationRecord.status.in_(("queued", "dispatched"))).count()
+    unreviewed = db.query(InvestigationRecord).filter(
+        InvestigationRecord.review_state == "unreviewed",
+    ).count()
 
     stuck_today = db.query(InvestigationRecord).filter(
         InvestigationRecord.created_at >= today_start,
@@ -737,14 +747,19 @@ def dashboard_investigations_stats(db: Session = Depends(get_db)):
 
     enabled = os.environ.get("STARGATE_AUTO_INVESTIGATE", "false").lower() == "true"
     max_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_PER_DAY", "200"))
+    # The sub-cap engine.attention_classifier enforces at step 7b. Reporting
+    # max_per_day here made the binding ceiling invisible: on 2026-12-10 the
+    # anomalous cap closed at 25/25 while the dashboard read "25 of 400".
+    max_anomalous_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY", "0"))
 
     return {
         "today": today_count,
         "queue_depth": queue_depth,
+        "unreviewed": unreviewed,
         "stuck_today": stuck_today,
         "stuck_max": max_per_day,
         "anomalous_today": anomalous_today,
-        "anomalous_max": max_per_day,
+        "anomalous_max": max_anomalous_per_day,
         "max_per_day": max_per_day,
         "by_trigger_type": {t: c for t, c in by_trigger},
         "avg_cost_today": round(avg_cost, 4) if avg_cost else None,
