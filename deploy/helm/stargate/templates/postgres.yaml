@@ -50,12 +50,19 @@ spec:
             - name: pgdata
               mountPath: /var/lib/postgresql/data
           resources:
+            # Postgres held a working set of 2,047 MiB for a full day against
+            # a 2,048 MiB limit — one megabyte of headroom, i.e. pinned at the
+            # ceiling and reclaiming continuously. It is not heap: shared_buffers
+            # is 128 MiB and the database is 110 GB, so this is page cache for
+            # Ceph RBD reads. The limit was not preventing a crash, it was
+            # forcing reclaim on every scan of the evaluations table; 4Gi lets
+            # the cache do its job.
             requests:
               cpu: 250m
               memory: 768Mi
             limits:
               cpu: "1"
-              memory: 2Gi
+              memory: 4Gi
       volumes:
         - name: pgdata
           persistentVolumeClaim:

@@ -85,13 +85,24 @@ scanner:
   # time. Once tier 3 got its own thread the two run concurrently and the same
   # 3 CPUs throttled in 50.9% of periods, raising per-namespace cost from 17.1s
   # to 20.5s. At 5 it is 12.2% and 16.7s.
+  #
+  # Memory: the CPU work above is only part of what this pod holds. The same
+  # process also runs the Babylon collection thread (catalog items, workshop
+  # provisions across -A, the guid→lab mapping), the scan-history writer, and
+  # five cluster workers. Measured peak working set over 7d is 1,864 MiB
+  # against a 2,048 MiB limit — 184 MiB, and the pod was OOMKilled four times
+  # on 10 Dec 2026 (exit 137, most recently 05:16Z after ~19 min of uptime).
+  # A limit the peak already reaches is not a limit, it is the next crash; at
+  # 4Gi the measured peak uses 45%. Raising it does not fix the shape of the
+  # peak — a collection that builds whole-fleet structures in memory — but it
+  # stops the restarts while that is addressed. See docs/cluster-fleet.md.
   resources:
     requests:
       cpu: "1"
       memory: 1Gi
     limits:
       cpu: "5"
-      memory: 2Gi
+      memory: 4Gi
 
 babylonWorker:
   image: stargate-scanner:latest
