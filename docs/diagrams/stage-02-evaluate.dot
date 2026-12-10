@@ -1,0 +1,36 @@
+// docs/workflow-architecture.md §2 — Evaluate: tri-state entry/exit criteria.
+digraph stage02_evaluate {
+  graph [rankdir=TD, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.35", ranksep="0.4", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.11,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  E  [label="evidence bundle\nnamespace, pods, routes,\nendpoints, VMs, job status", fillcolor="#e7f1fb", color="#2b6cb0"];
+  EN [label="entry criteria", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  EF [label="failure class from\n_classify_entry_failure()", fillcolor="#fdecea", color="#c9190b"];
+  EU [label="keep evaluating:\na later observed failure\nmust not be hidden", fillcolor="#eceff1", color="#607d8b"];
+  EX [label="exit criteria", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+
+  FR  [label="FAIL\noutcome + failure_class + sub_class\n+ message with diagnostics", fillcolor="#fdecea", color="#c9190b"];
+  WN  [label="WARN\nby construction: no required failed", fillcolor="#fff4e5", color="#ed8931"];
+  IND [label="INDETERMINATE\nwe did not learn the answer", fillcolor="#eceff1", color="#607d8b"];
+  PS  [label="PASS", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  EVT [label="evaluation.failed", fillcolor="#fdecea", color="#c9190b"];
+  EVW [label="evaluation.warned", fillcolor="#fff4e5", color="#ed8931"];
+  EVP [label="evaluation.passed", fillcolor="#e8f5e9", color="#2e7d32"];
+  EVI [label="evaluation.indeterminate", fillcolor="#eceff1", color="#607d8b"];
+
+  E -> EN;
+  EN -> EF [label="required criterion fails"];
+  EN -> EU [label="required criterion unknown"];
+  EN -> EX [label="all entry present"];
+  EF -> FR;
+  EU -> EX;
+  EX -> FR [label="required fails"];
+  EX -> WN [label="optional fails"];
+  EX -> IND [label="required unknown"];
+  EX -> PS [label="all pass"];
+  FR -> EVT; WN -> EVW; PS -> EVP; IND -> EVI;
+}

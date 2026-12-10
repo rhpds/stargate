@@ -1,0 +1,65 @@
+// docs/workflow-architecture.md §5 — Investigate: nine admission checks, then the agent.
+digraph stage05_investigate {
+  graph [rankdir=TD, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.28", ranksep="0.32", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_trigger {
+    label="Two producers, one gate"; fontsize=10; style="rounded,dashed"; color="#b8860b";
+    SCAN [label="_scan_for_investigations()\nevery refresh: last 2 h of fails\ngrouped by lab, max 10", fillcolor="#fff3cd", color="#b8860b"];
+    CONS [label="InvestigationConsumer\nevaluation.failed only", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  ATT [label="should_auto_investigate()\n0 · RHDP namespace only\n1–2 · attention: stuck / anomalous /\nprovisioning / expected", fillcolor="#e7f1fb", color="#2b6cb0"];
+  SKIP [label="skip, reason logged", fillcolor="#eceff1", color="#607d8b"];
+  RECUR [label="recurrence attached to\nthe existing investigation\n(no new spend)", fillcolor="#eef7ee", color="#3e8635"];
+
+  subgraph cluster_gate {
+    label="Admission ladder — every step cheaper than the one below"; fontsize=10;
+    style="rounded"; color="#2b6cb0";
+    D3 [label="3 · namespace dedup\nany class, 4 h", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    D4 [label="4 · known diagnosis\nACTIONABLE, same class, 24 h", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    D5 [label="5 · pattern dedup\nsame catalog+failure+cluster, 2 h", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    D6 [label="6 · per-catalog rate limit\n3/hour", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    D7 [label="7 · daily budget\n200/day · 7b: anomalous 0 (off)", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    D8 [label="8 · resolution profile\nself-resolves ≥ 50% → watch_and_wait", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    D9 [label="9 · learned suppression\n3 of last 5 investigations TRANSIENT", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  }
+
+  Q     [label="InvestigationsRecord\ntrigger_type=auto_{attention}", fillcolor="#3e8635", color="#3e8635", fontcolor="white"];
+  AGENT [label="investigation_agent\n.run_investigation()", fillcolor="#eef7ee", color="#3e8635"];
+
+  subgraph cluster_tools {
+    label="15 read-only tools — oc_read is the only cluster path"; fontsize=10;
+    style="rounded"; color="#6b46c1";
+    TOOLS [label="oc_read · query_evaluations · get_lab_identity\nfetch_github_file · get_resolution_history · get_pool_status\nget_provisioning_status · get_labagator_info · get_sandbox_placement\nget_storage_diagnosis · list_reclamation_artifacts\nquery_lifecycle_outcomes · query_recent_changes\nquery_cluster_saturation · search_knowledge", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  SUF [label="evidence sufficient?\n>= 5 calls and the\nrequired set for the class", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  OUT [label="diagnosis, root cause,\nshadow remediation, owner,\nverdict, confidence 0-100", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  SCAN -> ATT;
+  CONS -> ATT;
+  ATT -> SKIP [label="expected"];
+  ATT -> D3 [label="stuck or anomalous"];
+  D3 -> SKIP [label="seen"];
+  D3 -> D4 [label="new"];
+  D4 -> RECUR [label="hit"];
+  D4 -> D5 [label="miss"];
+  D5 -> SKIP [label="covered"];
+  D5 -> D6 [label="new"];
+  D6 -> SKIP [label="over"];
+  D6 -> D7 [label="ok"];
+  D7 -> SKIP [label="over"];
+  D7 -> D8 [label="ok"];
+  D8 -> SKIP [label="watch and wait"];
+  D8 -> D9 [label="investigate"];
+  D9 -> SKIP [label="suppressed"];
+  D9 -> Q [label="unless zero passes in 4 h"];
+  Q -> AGENT;
+  AGENT -> TOOLS -> SUF;
+  SUF -> AGENT [label="no"];
+  SUF -> OUT [label="yes"];
+}

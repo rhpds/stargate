@@ -1,0 +1,37 @@
+// docs/workflow-architecture.md §9 — the loops that are not the failure pipeline.
+digraph stage09_loops {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.30", ranksep="0.55", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  LOOP [label="api/app.py refresh loop\nsleep 60 s", fillcolor="#e7f1fb", color="#2b6cb0"];
+
+  A1 [label="auto_llm.run_auto_analysis()", fillcolor="#eef7ee", color="#3e8635"];
+  A2 [label="lab_mapper.refresh_lab_mappings()", fillcolor="#eef7ee", color="#3e8635"];
+  A3 [label="notifications.check_and_notify()", fillcolor="#eef7ee", color="#3e8635"];
+  A4 [label="_scan_for_investigations()", fillcolor="#eef7ee", color="#3e8635"];
+  A5 [label="_run_proof_sweep()", fillcolor="#eef7ee", color="#3e8635"];
+  A6 [label="capacity forecast caches", fillcolor="#eef7ee", color="#3e8635"];
+  A7 [label="retention + DB budget", fillcolor="#eef7ee", color="#3e8635"];
+  A8 [label="coverage + tier-3 freshness", fillcolor="#eef7ee", color="#3e8635"];
+  A9 [label="publish cluster health", fillcolor="#eef7ee", color="#3e8635"];
+
+  CAP   [label="capacity_projector\nwhat the fleet can still sell", fillcolor="#f3e8ff", color="#6b46c1"];
+  PROOF [label="proof lab: inject a known failure,\nprove detect → classify →\nrecommend → verify end to end", fillcolor="#f3e8ff", color="#6b46c1"];
+  RET   [label="90 d runs, 7 d snapshots, 60 d GeoLux;\n20 batches per hourly cycle", fillcolor="#f3e8ff", color="#6b46c1"];
+
+  LOOP -> A1;
+  LOOP -> A2;
+  LOOP -> A3;
+  LOOP -> A4;
+  LOOP -> A5;
+  LOOP -> A6;
+  LOOP -> A7;
+  LOOP -> A8;
+  LOOP -> A9;
+  A6 -> CAP;
+  A5 -> PROOF;
+  A7 -> RET;
+}

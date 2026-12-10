@@ -1,0 +1,41 @@
+// docs/diagrams.md §2 — detect → classify → investigate → verify, one lab.
+digraph event_workflow {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.3", ranksep="0.4", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.11,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  P  [label="Provision request", fillcolor="#fff3cd", color="#b8860b"];
+  AN [label="AnarchySubject\nplacement + lifecycle state", fillcolor="#fff3cd", color="#b8860b"];
+  SC [label="Scheduled scan", fillcolor="#e7f1fb", color="#2b6cb0"];
+  EV [label="Evidence\nnamespace, pods, deployments,\nroutes, endpoints, VMs", fillcolor="#e7f1fb", color="#2b6cb0"];
+
+  RE [label="Rubric evaluation", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  OK [label="Stage pass\nrun completed", fillcolor="#e8f5e9", color="#2e7d32"];
+  FC [label="Failure class\ne.g. showroom_not_ready", fillcolor="#fdecea", color="#c9190b"];
+  TR [label="Transient?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  AR [label="Auto-resolve\nshadow mode, no action", fillcolor="#eceff1", color="#607d8b"];
+  INV [label="Investigation agent\ncausal chain", fillcolor="#eef7ee", color="#3e8635"];
+  DX [label="Diagnosis\nroot cause + remediation", fillcolor="#eef7ee", color="#3e8635"];
+  AD [label="Adjudication\nblind second opinion", fillcolor="#eef7ee", color="#3e8635"];
+  PA [label="Pending action\nqueued for a human", fillcolor="#f3e8ff", color="#6b46c1"];
+  HU [label="Human approves?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  CL [label="Closed, rejected", fillcolor="#eceff1", color="#607d8b"];
+  EX [label="Gated executor\n5 safety gates", fillcolor="#f3e8ff", color="#6b46c1"];
+  VE [label="Verification eval", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  KB [label="Knowledge base + receipt\nthe fix is proven", fillcolor="#e8f5e9", color="#2e7d32"];
+
+  P -> AN -> SC -> EV -> RE;
+  RE -> OK [label="pass"];
+  RE -> FC [label="fail"];
+  FC -> TR;
+  TR -> AR [label="yes"];
+  TR -> INV [label="no"];
+  INV -> DX -> AD -> PA -> HU;
+  HU -> CL [label="no"];
+  HU -> EX [label="yes"];
+  EX -> VE;
+  VE -> KB [label="pass"];
+  VE -> INV [label="fail"];
+}

@@ -1,0 +1,44 @@
+// docs/architecture.md — system at a glance. Source of truth: workflow-architecture.dot.
+digraph architecture {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.35", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.12,0.07"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_sources {
+    label="Sources — read-only"; fontsize=11; fontcolor="#7a5b00";
+    style="rounded,dashed"; color="#b8860b";
+    C [label="5 OpenShift clusters\nocpv03, ocpv06–09", fillcolor="#fff3cd", color="#b8860b"];
+    A [label="4 AAP controllers", fillcolor="#fff3cd", color="#b8860b"];
+    J [label="Jira · GitHub · Labagator", fillcolor="#fff3cd", color="#b8860b"];
+    B [label="Babylon / Anarchy · Sandbox API", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  COLL [label="Collectors and scanners\nscheduler 5–15 min · babylon 180 s", fillcolor="#e7f1fb", color="#2b6cb0"];
+  API  [label="FastAPI ingestion\nruns · stages · evidence · evaluations", fillcolor="#e7f1fb", color="#2b6cb0"];
+  DB   [label="PostgreSQL\nevidence, evaluations, investigations,\nsnapshots, mappings",
+        shape=cylinder, fillcolor="#ffffff", color="#333333"];
+
+  subgraph cluster_engine {
+    label="Evaluation and reasoning"; fontsize=11; style="rounded"; color="#3e8635";
+    RUB [label="Rubric evaluator", fillcolor="#eef7ee", color="#3e8635"];
+    CLS [label="Classifier", fillcolor="#eef7ee", color="#3e8635"];
+    INV [label="Investigation agent", fillcolor="#eef7ee", color="#3e8635"];
+    ADJ [label="Adjudication", fillcolor="#eef7ee", color="#3e8635"];
+    CAP [label="Capacity and demand", fillcolor="#eef7ee", color="#3e8635"];
+  }
+
+  subgraph cluster_surfaces {
+    label="Surfaces"; fontsize=11; style="rounded"; color="#6b46c1";
+    REST [label="REST API", fillcolor="#f3e8ff", color="#6b46c1"];
+    MCP  [label="MCP server (29 tools)", fillcolor="#f3e8ff", color="#6b46c1"];
+    UI   [label="React dashboard", fillcolor="#f3e8ff", color="#6b46c1"];
+  }
+
+  C -> COLL; A -> COLL; J -> COLL; B -> COLL;
+  COLL -> API -> DB;
+  DB -> RUB; DB -> CLS; DB -> INV; DB -> ADJ; DB -> CAP;
+  RUB -> DB; CLS -> DB; INV -> DB; ADJ -> DB; CAP -> DB;
+  DB -> REST; DB -> MCP; DB -> UI;
+}

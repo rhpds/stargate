@@ -1,0 +1,31 @@
+// docs/diagrams.md §3 — identity and joins: one namespace, many records.
+digraph identity_joins {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.35", ranksep="0.5", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.12,0.07"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  GID [label="guid", fillcolor="#fff3cd", color="#b8860b"];
+  NS  [label="sandbox namespace\nlab_code", fillcolor="#e7f1fb", color="#2b6cb0"];
+  RUN [label="runs\none per scan", fillcolor="#e7f1fb", color="#2b6cb0"];
+  EVI [label="evidence\nper resource", fillcolor="#e7f1fb", color="#2b6cb0"];
+  EVAL[label="evaluations\nper stage", fillcolor="#eef7ee", color="#3e8635"];
+  MAP [label="LabMapping\ncatalog item, owner", fillcolor="#f3e8ff", color="#6b46c1"];
+  INV [label="investigations", fillcolor="#eef7ee", color="#3e8635"];
+  JIRA[label="Jira ticket\nrotation epic", fillcolor="#f3e8ff", color="#6b46c1"];
+  SHOW[label="showroom route\nURL + status", fillcolor="#f3e8ff", color="#6b46c1"];
+  MET [label="precision · recovery ·\ndivergence · coverage", fillcolor="#eef7ee", color="#3e8635"];
+  CTX [label="reproduction context\nURL, status, catalog", fillcolor="#f3e8ff", color="#6b46c1"];
+
+  GID -> NS;
+  NS -> RUN;
+  RUN -> EVI;
+  RUN -> EVAL;
+  NS -> MAP;
+  EVAL -> INV;
+  EVAL -> JIRA;
+  NS -> SHOW;
+  EVAL -> MET;
+  EVI -> CTX;
+}

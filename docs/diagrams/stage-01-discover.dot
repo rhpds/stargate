@@ -1,0 +1,49 @@
+// docs/workflow-architecture.md §1 — Discover: scheduler threads and the write path.
+digraph stage01_discover {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, bgcolor="white",
+         pad="0.25", nodesep="0.3", ranksep="0.4", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.11,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_sched {
+    label="cli/scheduler.py — one thread per cluster"; fontsize=10; style="rounded"; color="#2b6cb0";
+    L   [label="tick loop\nsleep 300 s", fillcolor="#e7f1fb", color="#2b6cb0"];
+    T3T [label="tier-3 thread\nindependent of the tick", fillcolor="#e7f1fb", color="#2b6cb0"];
+  }
+  subgraph cluster_worker {
+    label="cli/worker.py — ShareWorker"; fontsize=10; style="rounded"; color="#2b6cb0";
+    N   [label="_tier1_nodes()\n1 API call: cpu, memory, hot nodes", fillcolor="#e7f1fb", color="#2b6cb0"];
+    P   [label="_tier2_pods()\npods -A: crashloops, ready/notready, VM count", fillcolor="#e7f1fb", color="#2b6cb0"];
+    LNS [label="_lab_namespaces()\nlist namespaces, filter lab shapes", fillcolor="#e7f1fb", color="#2b6cb0"];
+    SEL [label="select_namespace_batch()\nfailing first, then oldest attempt", fillcolor="#e7f1fb", color="#2b6cb0"];
+    COL [label="_collect_namespace()\nnamespaces, pods, routes,\nendpoints, VMs, showroom", fillcolor="#e7f1fb", color="#2b6cb0"];
+  }
+  subgraph cluster_api {
+    label="API write path"; fontsize=10; style="rounded"; color="#3e8635";
+    R1 [label="POST /runs", fillcolor="#eef7ee", color="#3e8635"];
+    R2 [label="POST /runs/{id}/stages/{stage}/start", fillcolor="#eef7ee", color="#3e8635"];
+    R3 [label="POST /runs/{id}/stages/{stage}/evidence", fillcolor="#eef7ee", color="#3e8635"];
+    R4 [label="POST /runs/{id}/stages/{stage}/evaluate", fillcolor="#eef7ee", color="#3e8635"];
+  }
+  subgraph cluster_cp {
+    label="Control plane collectors"; fontsize=10; style="rounded"; color="#b8860b";
+    AAP [label="collectors/aap\njob events, 4 controllers", fillcolor="#fff3cd", color="#b8860b"];
+    BAB [label="collectors/babylon\nAnarchySubject state", fillcolor="#fff3cd", color="#b8860b"];
+    PB  [label="collectors/poolboy\npool inventory + handouts", fillcolor="#fff3cd", color="#b8860b"];
+    SBX [label="collectors/sandbox_api\nplacement, serviceUuid", fillcolor="#fff3cd", color="#b8860b"];
+    SHW [label="collectors/showroom\nroute + console health", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  L -> N;
+  L -> P;
+  T3T -> LNS -> SEL -> COL;
+  COL -> R1 -> R2 -> R3 -> R4;
+  N -> R4;
+  P -> R4;
+  AAP -> R4;
+  BAB -> R4;
+  PB -> R4;
+  SBX -> R4;
+  SHW -> R3;
+}

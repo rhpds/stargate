@@ -10,21 +10,7 @@ For agent/MCP access, see [stargate-mcp-agent-guide.md](stargate-mcp-agent-guide
 
 ## 1. The Main Loop: Detect → Classify → Investigate → Suggest → Approve → Verify
 
-```mermaid
-flowchart LR
-  SC["Scheduled scan"] --> EV["Evidence<br/>namespace, pods, routes, endpoints, VMs"]
-  EV --> RUB{"Rubric evaluation"}
-  RUB -->|pass| OK["Stage pass<br/>run completed"]
-  RUB -->|fail| CLS["Failure classification"]
-  CLS --> INV["Investigation agent<br/>15 tools, causal chain"]
-  INV --> DX["Diagnosis"]
-  DX --> ADJ["Adjudication / review"]
-  ADJ --> PA["Pending action<br/>human approval"]
-  PA --> EX["Gated executor"]
-  EX --> VE{"Verification eval"}
-  VE -->|pass| KB["Knowledge base + receipt"]
-  VE -->|fail| INV
-```
+![Main loop — detect, classify, investigate, suggest, approve, verify](diagrams/workflows-main-loop.svg)
 
 Full diagrams, including the architecture and data model:
 [diagrams.md](diagrams.md).

@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "diagrams": "node scripts/render-diagrams.mjs",
     "types:openapi": "cd .. && PYTHONPATH=. .venv/bin/python scripts/export_openapi.py openapi.json && cd frontend && npx openapi-typescript ../openapi.json -o src/api/generated.ts"
   },
   "devDependencies": {
@@ -19,6 +20,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
+    "@viz-js/viz": "^3.32.0",
     "jsdom": "^29.1.1",
     "typescript": "~6.0.2",
     "vite": "^8.0.10",

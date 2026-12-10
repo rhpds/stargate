@@ -1,0 +1,70 @@
+// docs/diagrams.md §7 — contracts/outcome_contracts.py.
+// Tri-state evidence in, bounded vocabulary out. Failure precedence wins;
+// every unobserved key is indeterminate, never false.
+digraph outcome_contracts {
+  graph [rankdir=LR, fontname="Helvetica", fontsize="11", bgcolor="white",
+         pad="0.25", nodesep="0.28", ranksep="0.45", splines=true];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style="rounded,filled",
+         fillcolor="#f7f7f7", color="#9a9a9a", penwidth=1.0, margin="0.10,0.06"];
+  edge  [fontname="Helvetica", fontsize=9, color="#6b6b6b", arrowsize="0.7"];
+
+  subgraph cluster_in {
+    label="evidence keys — tri-state: True / False / unobserved"; fontsize=10;
+    style="rounded"; color="#b8860b";
+    PKEY [label="PROVISION_EVIDENCE_KEYS\ncollection_ok · workshopprovision_failed_condition\nworkshopprovision_stalled · controller_lag\nprovision_job_succeeded · state_is_started\naap_job_successful · stage_provision_complete_pass", fillcolor="#fff3cd", color="#b8860b"];
+    RKEY [label="RECLAMATION_EVIDENCE_KEYS\ncollection_ok · destroy_job_succeeded\nstate_is_destroy_failed · destroy_stalled\nanarchysubject_gone · namespace_gone\npvs_released · placement_returned", fillcolor="#fff3cd", color="#b8860b"];
+  }
+
+  subgraph cluster_prov {
+    label="resolve_provision_outcome()"; fontsize=10; style="rounded"; color="#2e7d32";
+    PCOLL [label="collection_ok == False?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    PFAIL [label="observed failure\nat any level?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    PLAG  [label="controller_lag?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    PSTAL [label="workshopprovision_stalled?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    PSUCC [label="subject started\nor WorkshopProvision ready\nor provision-complete pass?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  }
+
+  subgraph cluster_recl {
+    label="resolve_reclamation_outcome()"; fontsize=10; style="rounded"; color="#2e7d32";
+    RCOLL [label="collection_ok == False?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    RFAIL [label="destroy_job_succeeded == False\nor state_is_destroy_failed?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    RSTAL [label="destroy_stalled?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    RLEAK [label="gone (subject or namespace)\nand pvs_released == False?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+    RDONE [label="destroy job succeeded\nor full corroborated\ndisappearance set?", shape=diamond, fillcolor="#fffbe6", color="#b7791f", margin="0.02"];
+  }
+
+  subgraph cluster_out {
+    label="ProvisionOutcome / ReclamationOutcome"; fontsize=10;
+    style="rounded"; color="#6b46c1";
+    P_OUT [label="SUCCEEDED · FAILED · STALLED\nCONTROLLER_LAG · COLLECTION_UNAVAILABLE\nEMPTY (collection layer only) · INDETERMINATE", fillcolor="#f3e8ff", color="#6b46c1"];
+    R_OUT [label="RECLAIMED · DESTROY_FAILED · DESTROY_STALLED\nRESOURCE_LEAK · COLLECTION_UNAVAILABLE\nINDETERMINATE", fillcolor="#f3e8ff", color="#6b46c1"];
+    VER [label="provisioning-outcome/v1\nreclamation-outcome/v1\nversion-matched by DeepField", fillcolor="#eceff1", color="#607d8b"];
+  }
+
+  PKEY -> PCOLL;
+  PCOLL -> PFAIL [label="no"];
+  PFAIL -> PLAG [label="no"];
+  PLAG -> PSTAL [label="no"];
+  PSTAL -> PSUCC [label="no"];
+  PCOLL -> P_OUT [label="yes: COLLECTION_UNAVAILABLE"];
+  PFAIL -> P_OUT [label="yes: FAILED"];
+  PLAG -> P_OUT [label="yes: CONTROLLER_LAG"];
+  PSTAL -> P_OUT [label="yes: STALLED"];
+  PSUCC -> P_OUT [label="yes: SUCCEEDED"];
+  PSUCC -> P_OUT [label="no: INDETERMINATE"];
+
+  RKEY -> RCOLL;
+  RCOLL -> RFAIL [label="no"];
+  RFAIL -> RSTAL [label="no"];
+  RSTAL -> RLEAK [label="no"];
+  RLEAK -> RDONE [label="no"];
+  RCOLL -> R_OUT [label="yes: COLLECTION_UNAVAILABLE"];
+  RFAIL -> R_OUT [label="yes: DESTROY_FAILED"];
+  RSTAL -> R_OUT [label="yes: DESTROY_STALLED"];
+  RLEAK -> R_OUT [label="yes: RESOURCE_LEAK"];
+  RDONE -> R_OUT [label="yes: RECLAIMED"];
+  RDONE -> R_OUT [label="no: INDETERMINATE"];
+
+  P_OUT -> VER;
+  R_OUT -> VER;
+}
