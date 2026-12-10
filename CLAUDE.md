@@ -13,7 +13,7 @@ uvicorn api.app:app --host 0.0.0.0 --port 8090 --reload
 # Frontend (port 3000, proxies API to :8090)
 cd frontend && npm ci && npm run dev
 
-# Full stack
+# Full stack (postgres, migrations, api :8090, dashboard :3000, both scanners; dry-run)
 podman-compose up -d
 ```
 

@@ -1,4 +1,26 @@
+# Local full stack: postgres, the API, the dashboard, and the two scanners.
+#
+# This file used to be unable to run the stack it describes: there was no API
+# service at all, the frontend proxied to `host.containers.internal:8090` where
+# nothing listened (frontend/nginx.conf hardcodes `http://stargate-api:8090` —
+# that is why the API service below is *named* stargate-api), and the scanners
+# carried `localhost` as the database host, which inside a container is the
+# container. `make podman-up` therefore started four services that could not
+# talk to each other.
+#
+# Cluster list: provisioning clusters only, and it must stay equal to
+# `scanner.clusters` in deploy/helm/stargate/values-infra01.yaml. ocpv05 is
+# retired; the infra hosts and ocp-us-east-1 are not provisioning clusters and
+# are queried directly by the gap detectors, not scanned. tests/test_podman_compose.py
+# holds the two files together.
+#
+# Migrations are not automatic in either the API or the scanners. The `migrate`
+# service runs `alembic upgrade head` once per `up`; the API starts after it in
+# the dependency order, and if you start the API alone against a fresh database
+# it will fail until that has run.
+
 version: "3.8"
+
 services:
   postgres:
     image: docker.io/library/postgres:15
@@ -10,6 +32,43 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stargate -d stargate"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Containerfile
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      STARGATE_DATABASE_URL: postgresql://stargate:${POSTGRES_PASSWORD:-changeme}@postgres:5432/stargate
+    depends_on:
+      - postgres
+    restart: "no"
+
+  # Named `stargate-api`, not `api`: frontend/nginx.conf proxies to
+  # http://stargate-api:8090 and that name is what makes the dashboard work.
+  stargate-api:
+    build:
+      context: .
+      dockerfile: Containerfile
+    command: ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      STARGATE_DATABASE_URL: postgresql://stargate:${POSTGRES_PASSWORD:-changeme}@postgres:5432/stargate
+      STARGATE_ADMIN_API_KEY: ${STARGATE_ADMIN_API_KEY:-local-dev-admin-key}
+      STARGATE_CORS_ORIGINS: http://localhost:3000
+      # Local runs are a dry run. Nothing here should touch a real cluster.
+      STARGATE_DRY_RUN: "true"
+    ports:
+      - "8090:8090"
+    depends_on:
+      - postgres
+      - migrate
+    restart: unless-stopped
 
   scheduler:
     build:
@@ -20,10 +79,18 @@ services:
       - -m
       - cli.scheduler
       - --clusters
-      - ocpv05,ocpv06,ocpv07,ocpv08,ocpv09,ocpv-infra01,ocpv-infra02,ocp-us-east-1
+      - ocpv01,ocpv02,ocpv03,ocpv04,ocpv06,ocpv07,ocpv08,ocpv09
+    environment:
+      STARGATE_DATABASE_URL: postgresql://stargate:${POSTGRES_PASSWORD:-changeme}@postgres:5432/stargate
+      STARGATE_API_URL: http://stargate-api:8090
+      STARGATE_ADMIN_API_KEY: ${STARGATE_ADMIN_API_KEY:-local-dev-admin-key}
+      STARGATE_DRY_RUN: "true"
     volumes:
       - ./secrets:/opt/app-root/src/secrets:ro,z
       - ./scan-history:/opt/app-root/src/scan-history:z
+    depends_on:
+      - postgres
+      - stargate-api
     restart: unless-stopped
 
   babylon-worker:
@@ -34,19 +101,30 @@ services:
       - python3
       - -m
       - cli.babylon_worker
+    environment:
+      STARGATE_DATABASE_URL: postgresql://stargate:${POSTGRES_PASSWORD:-changeme}@postgres:5432/stargate
+      STARGATE_API_URL: http://stargate-api:8090
+      STARGATE_ADMIN_API_KEY: ${STARGATE_ADMIN_API_KEY:-local-dev-admin-key}
+      STARGATE_DRY_RUN: "true"
     volumes:
       - ./secrets:/opt/app-root/src/secrets:ro,z
       - ./scan-history:/opt/app-root/src/scan-history:z
+    depends_on:
+      - postgres
+      - stargate-api
     restart: unless-stopped
 
   frontend:
     build:
       context: .
       dockerfile: Containerfile.frontend
-    environment:
-      API_PROXY_TARGET: http://host.containers.internal:8090
+    # API_PROXY_TARGET is not set here on purpose: frontend/nginx.conf proxies
+    # to the `stargate-api` service directly, and only Vite's dev server ever
+    # read the variable.
     ports:
       - "3000:3000"
+    depends_on:
+      - stargate-api
     restart: unless-stopped
 
 volumes:

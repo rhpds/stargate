@@ -102,7 +102,7 @@ make podman-build-all
 podman-compose -f podman-compose.yml up -d postgres
 
 # Run API server with hot reload
-make api-local
+make api-dev
 
 # Run frontend dev server (separate terminal)
 cd frontend && npm run dev
@@ -154,10 +154,19 @@ python3 -m cli.scan --cluster ocpv06
 ### Via podman-compose
 
 ```bash
+# whole stack: postgres, migrations, api (8090), dashboard (3000), both scanners
+podman-compose -f podman-compose.yml up -d
+
+# or just the scanners, against a postgres and api you already run
 podman-compose -f podman-compose.yml up -d scheduler babylon-worker
 podman-compose -f podman-compose.yml logs -f scheduler
 podman-compose -f podman-compose.yml logs -f babylon-worker
 ```
+
+The `migrate` service runs `alembic upgrade head` once per `up`. Nothing in the
+compose stack creates tables on its own, so an API started without it fails on a
+fresh database. The stack runs with `STARGATE_DRY_RUN=true`: it records what it
+would do and executes nothing.
 
 ### Tier Intervals
 
