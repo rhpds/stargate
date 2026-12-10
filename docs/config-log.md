@@ -1565,3 +1565,48 @@ Still open after the release: the `postgres` strategy fix (PR #269, in review),
 and the 385 `evaluations` rows whose `cluster_name` is an unrendered template
 (`cluster_name like '%{{%'`) — the validator stops new ones; the backfill needs
 its own approval.
+
+## 2026-12-10 ~16:40 — backfill: 385 template-valued `cluster_name`s to NULL
+
+Approved after the release, as a data repair rather than a schema or config
+change. `#267`'s `sanitize_cluster_name` stops *new* template values from being
+stored; this fixes the rows written before it landed.
+
+All 385 rows held one value:
+
+```
+{{ virt_bastion_ansible_host | default(base_bastion_ansible_host) }}
+```
+
+from `source-aap-*` runs, evaluated between 2026-11-10 10:10Z and
+2026-12-10 05:26Z. An unrendered Jinja expression is not a cluster: it would
+appear as its own series anywhere `cluster_name` is grouped, and it is exactly
+what the validator now converts to `NULL` with a warning.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~16:40 | `evaluations.cluster_name` | `NULL` for the 385 rows matching `cluster_name LIKE '%{{%'`; everything else untouched | The value is an unrendered AAP template, not a cluster identity. New ones are rejected at write time by `db/cluster_identity.py`; these predate it. | Load `~/stargate-cluster-name-backfill-2026-12-10.csv` (mode 600, `id,run_id,cluster_name,evaluated_at`) into a temp table and `update evaluations e set cluster_name = b.cluster_name from b where e.id = b.id` |
+
+Run as one transaction with an assertion, so a wrong row count rolls back
+instead of committing:
+
+```sql
+DO $$
+DECLARE n integer;
+BEGIN
+  UPDATE evaluations SET cluster_name = NULL WHERE cluster_name LIKE '%{{%';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 385 THEN
+    RAISE EXCEPTION 'expected 385 rows, got % — rolling back', n;
+  END IF;
+END $$;
+```
+
+Verified after the commit, not inferred: `NOTICE: updated 385 rows`;
+`count(*) where cluster_name like '%{{%'` = **0** (was 385); total `NULL`
+`cluster_name` 29 → **414** (+385, nothing else); the newest row kept advancing
+(16:38:59Z), so writers were unaffected.
+
+Not touched, and worth its own look later: **101,999 rows** carry an empty-string
+`cluster_name` rather than `NULL`. That is a different pre-existing shape, and
+grouping code may or may not distinguish the two; it was out of scope here.
