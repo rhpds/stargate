@@ -746,7 +746,7 @@ through the oauth proxy — the scraper is not a user. Metric names carry the
   stops. `StarGateClusterScanStale` is the only signal that sees a cluster
   whose scan thread has died; its gauges keep the last values it saw.
 - `stargate_tier3_sweep_age_seconds{cluster}` — Age of the stalest **live**
-  namespace's last tier-3 attempt (see `docs/cluster-fleet.md`)
+  namespace's last tier-3 attempt (see `docs/operating/cluster-fleet.md`)
 - `stargate_tier3_never_scanned{cluster}` — Live namespaces with no tier-3
   attempt at all
 - `stargate_tier3_live_namespaces{cluster}` — Denominator for the two above
@@ -755,7 +755,7 @@ through the oauth proxy — the scraper is not a user. Metric names carry the
   unstarted reservation looks like this — but it is the size of the fleet
   StarGate cannot answer for. Published only from snapshots that carry the
   measurement, so a missing series means "not measured", never zero. No rule
-  uses it yet; see `docs/cluster-fleet.md`
+  uses it yet; see `docs/operating/cluster-fleet.md`
 
 prometheus_client exports a labelled metric only once a series exists, so a
 metric with no rows yet is absent from `/metrics` rather than zero. `curl` the

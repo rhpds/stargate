@@ -24,7 +24,7 @@ def _get(url: str) -> Optional[Any]:
         # relative path that urlopen rejects as malformed — caught, but
         # logged as an error every cycle. Same gate as the sandbox-api
         # collector (#236); these collectors leave the OSS core for the
-        # RHDP overlay (docs/oss-extraction-plan.md), and off-able code
+        # RHDP overlay (docs/strategy/oss-extraction-plan.md), and off-able code
         # is liftable code.
         return None
     ctx = ssl.create_default_context()

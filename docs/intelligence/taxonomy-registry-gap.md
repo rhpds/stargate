@@ -99,7 +99,7 @@ No runtime behaviour changes — only the published surface and the check.
 
 ## Related
 
-- `docs/investigation-workflow.md` § proof cycle
-- `docs/pitch-kit.md` Q5 — "injected classes", not "classes"
+- `docs/operating/investigation-workflow.md` § proof cycle
+- `docs/strategy/pitch-kit.md` Q5 — "injected classes", not "classes"
 - `failure-classes/*.yaml`, `rubrics/**/*.yaml`
 - `engine/rubric_evaluator.py::_classify_entry_failure`

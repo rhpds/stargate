@@ -219,7 +219,7 @@ check this env var before disabling TLS.
 
 A timeout is recorded as unobserved, never as failure; a refused connection or
 an explicit 4xx/5xx is an observed non-200. See
-`docs/evidence-observation-semantics.md`.
+`docs/intelligence/evidence-observation-semantics.md`.
 
 ### STARGATE_ROUTE_PROBE_TIMEOUT
 
@@ -269,7 +269,7 @@ can express: lab namespaces that exist but have **no pods**, because every VM
 is stopped. The rotation is built from `oc get pods -A`, so they are never
 candidates for a sweep and never appear in the live set at all. Measured
 2026-12-03: 272 of 1,197 lab namespaces across the scanned clusters
-(`docs/cluster-fleet.md`). This is not a failure — an unstarted reservation
+(`docs/operating/cluster-fleet.md`). This is not a failure — an unstarted reservation
 looks exactly like it — but it is the part of the fleet StarGate cannot answer
 for, so `/health` reports it as `tier3_detail.clusters[].unobserved` and a
 missing snapshot measurement leaves the series absent rather than zero. No
@@ -288,7 +288,7 @@ alert rule uses it yet.
 Batching is a transport change only: the same rows are written and the rubric
 receives the same inputs. A batch the API cannot serve is retried row by row,
 so an API and scanner on different versions never lose a stage's evidence. See
-`docs/architecture.md` (Evidence write path).
+`docs/operating/architecture.md` (Evidence write path).
 
 ---
 

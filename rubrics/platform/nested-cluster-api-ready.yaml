@@ -14,7 +14,7 @@ entry_criteria:
 exit_criteria:
   # Required, but tri-state: null (timeout, DNS failure, no probe) makes the
   # stage indeterminate, not failed. See
-  # docs/evidence-observation-semantics.md.
+  # docs/intelligence/evidence-observation-semantics.md.
   - name: nested_api_ready
     required: true
 outcomes:

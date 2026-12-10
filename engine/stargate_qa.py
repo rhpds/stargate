@@ -31,25 +31,26 @@ logger = logging.getLogger("stargate.qa")
 # Documents worth indexing for RAG (operational knowledge). Each is split
 # into sections so long docs don't lose their tail to the character cap.
 #
-# Deliberately excluded: `review-2026-11-23.md`. It enumerates unpatched
-# weaknesses and must not be retrievable through the public `ask` surface.
+# Deliberately excluded: `reports/review-2026-11-23.md`. It enumerates
+# unpatched weaknesses and must not be retrievable through the public `ask`
+# surface.
 _DOC_FILES = (
-    "workflows.md",
-    "stargate-mcp-agent-guide.md",
-    "mcp-tool-cookbook.md",
-    "architecture.md",
-    "configuration.md",
-    "config-management.md",
-    "config-log.md",
-    "cluster-fleet.md",
-    "evidence-observation-semantics.md",
-    "runbook.md",
-    "summary-refresh-release.md",
-    "integration-findings.md",
-    "proof-lab-ecosystem.md",
+    "operating/workflows.md",
+    "agents/stargate-mcp-agent-guide.md",
+    "agents/mcp-tool-cookbook.md",
+    "operating/architecture.md",
+    "operating/configuration.md",
+    "operating/config-management.md",
+    "operating/config-log.md",
+    "operating/cluster-fleet.md",
+    "intelligence/evidence-observation-semantics.md",
+    "operating/runbook.md",
+    "operating/summary-refresh-release.md",
+    "intelligence/integration-findings.md",
+    "intelligence/proof-lab-ecosystem.md",
     "rotation-page/METHOD.md",
     "rotation-page/DAILY-AUDIT.md",
-    "post-summit-babylon-integration.md",
+    "strategy/post-summit-babylon-integration.md",
     # Optional local Confluence mirror (validated, read-only). It is gitignored
     # for public-repo sanitisation, so these entries resolve only where the
     # mirror is present; shipping docs/ is what the image relies on.
@@ -72,7 +73,7 @@ _DOC_FILES = (
     "confluence/workshop-seat-display-multiuserservices.md",
     "confluence/environment-level-annotation-missing.md",
     "confluence/infrastructure-pain-points.md",
-    "incident-validation-2026-10.md",
+    "reports/incident-validation-2026-10.md",
     # Ops workflows, runbooks, and monitor catalog (read-only)
     "confluence/workflow-destroy-failure-triage.md",
     "confluence/workflow-failed-item-triage.md",

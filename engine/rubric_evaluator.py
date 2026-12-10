@@ -13,7 +13,7 @@ class CriterionResult:
     passed: bool | None
     # Whether the evidence carried this key at all. `passed` alone cannot say:
     # an absent key and a present-but-falsy value are both False (P0.3,
-    # docs/review-2026-11-23.md). This field records the distinction without
+    # docs/reports/review-2026-11-23.md). This field records the distinction without
     # changing what `passed` means, so the absent-key rate can be measured
     # from evaluations.criteria_results before anyone changes the scoring.
     present: bool
@@ -58,7 +58,7 @@ def _entry_failure_context(name: str, evidence: dict[str, object]) -> str:
 def _criterion_passed(name: str, evidence: dict[str, object]) -> bool | None:
     """Tri-state: an unobserved criterion is unknown, not failed.
 
-    "Not observed" is not "failed" (docs/evidence-observation-semantics.md).
+    "Not observed" is not "failed" (docs/intelligence/evidence-observation-semantics.md).
     The key may be absent because no collector ever read it, or present with
     ``None`` because a collector ran and could not observe it; both mean
     INDETERMINATE. Only a key observed as falsy is a failure.

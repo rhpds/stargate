@@ -23,7 +23,7 @@ about portability and cost more than it looks:
 - it tests none of the install path an external user would experience.
 
 The discipline gap that OSS fixes is already documented:
-`docs/helm-reconciliation.md` says the Helm release is *not* the source of
+`docs/operating/helm-reconciliation.md` says the Helm release is *not* the source of
 truth, because production config drifted into patches. An OSS release makes
 the chart the only install path — the gap closes itself the moment someone
 has to install from nothing. rhgaudi then becomes the first consumer of the

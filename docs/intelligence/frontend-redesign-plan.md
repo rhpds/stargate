@@ -4,8 +4,8 @@
 **Author: Nov 13 2026, grounded in the platform review's frontend findings
 and the session's new surfaces (forecaster, known issues, events)**
 
-Related: [reference-architecture.md](reference-architecture.md) §5.1,
-[mcp-tool-cookbook.md](mcp-tool-cookbook.md) (the persona questions are
+Related: [reference-architecture.md](../operating/reference-architecture.md) §5.1,
+[mcp-tool-cookbook.md](../agents/mcp-tool-cookbook.md) (the persona questions are
 the same ones agents ask).
 
 ---

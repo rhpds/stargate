@@ -173,12 +173,12 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
 <main>
   <div style="border:2px solid var(--rh-red,#ee0000);background:var(--rh-red-tint,#fdf2f2);border-radius:12px;padding:14px 18px;margin:0 0 22px;line-height:1.55">
     <p style="margin:0 0 6px;font-weight:700">Superseded on 9 December 2026 — do not circulate this ranking.</p>
-    <p style="margin:0">This measurement separates teardown from failure but not <strong>provisioning warm-up</strong>: labs are swept within minutes of appearing and Showroom converges at a p90 of 26.6 minutes. With both filters, <code>showroom_not_reachable</code> falls from 955 labs to <strong>13</strong> and <code>service_has_no_endpoints</code> from 785 to <strong>18</strong>. The "median recovery" column here is time to last observed pass, not time to recover. See <code>docs/top-failures-2026-12-09.md</code> and <code>docs/remediation-suggestions-2026-12-09.md</code>.</p>
+    <p style="margin:0">This measurement separates teardown from failure but not <strong>provisioning warm-up</strong>: labs are swept within minutes of appearing and Showroom converges at a p90 of 26.6 minutes. With both filters, <code>showroom_not_reachable</code> falls from 955 labs to <strong>13</strong> and <code>service_has_no_endpoints</code> from 785 to <strong>18</strong>. The "median recovery" column here is time to last observed pass, not time to recover. See <code>docs/reports/top-failures-2026-12-09.md</code> and <code>docs/reports/remediation-suggestions-2026-12-09.md</code>.</p>
   </div>
   <p class="meta"><strong>Window:</strong> 1–8 December 2026 (7 days), plus 24 November for trend ·
   <strong>Scope:</strong> six scanned clusters (ocpv03, 04, 06, 07, 08, 09) ·
   read-only queries against the production evidence store ·
-  companion to <code>docs/top-failures-2026-12-08.md</code></p>
+  companion to <code>docs/reports/top-failures-2026-12-08.md</code></p>
   <h1>Top lab failure classes</h1>
 
   <section id="tldr">
@@ -296,7 +296,7 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
       <li>Six clusters scanned; ocpv01 (244 labs) and ocpv02 (77) are absent.
       <em>(Update, later on 8 Dec: both clusters were onboarded after this
       measurement — durable scanner service accounts and the roster updated in
-      all three places; see <code>docs/config-log.md</code>. Their labs are in
+      all three places; see <code>docs/operating/config-log.md</code>. Their labs are in
       none of the numbers above.)</em></li>
       <li>Warn is excluded: 70,333 warn evaluations across 3,551 labs, led by
       <code>guest_agent_not_connected</code> at 3,521 labs / 64,805 warns — that criterion
@@ -327,7 +327,7 @@ python3 -m scripts.top_failure_measurement --days 7 --top 10 \
   <footer>
     Source: <code>evaluations</code>, <code>investigations</code>,
     <code>resolution_records</code> — read-only, 8 December 2026 ·
-    the markdown document <code>docs/top-failures-2026-12-08.md</code> is the source of
+    the markdown document <code>docs/reports/top-failures-2026-12-08.md</code> is the source of
     truth; this page is the same measurement with the charts inline ·
     generated 2026-12-08
   </footer>

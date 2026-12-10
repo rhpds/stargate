@@ -12,7 +12,7 @@ The problem this solves (RHDP ops documentation, Confluence 501907733, issue 4):
 
 Single-message pattern matching cannot detect this: the signature is
 correlation-level. Three signals, each validated against a documented
-incident (see docs/incident-validation-2026-10.md):
+incident (see docs/reports/incident-validation-2026-10.md):
 
 1. **rate_spike** — the cluster's failure rate in the window is elevated
    versus its own baseline. Validated: ocpv06/ocpv08, Oct 13-14 2026

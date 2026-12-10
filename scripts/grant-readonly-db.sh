@@ -10,7 +10,7 @@
 # The password is generated once and reused on re-runs; it is never printed and
 # never appears in argv (it goes to psql on stdin).
 #
-# Revoking: see docs/read-only-db-access.md.
+# Revoking: see docs/operating/read-only-db-access.md.
 
 set -euo pipefail
 
@@ -69,5 +69,5 @@ the tunnel, pinned per pod name by
 which prints the exact `oc port-forward pod/...` line to hand over.
 
 Read-only, 60s statement timeout, no access to evidence/ or the credential
-tables. See docs/read-only-db-access.md.
+tables. See docs/operating/read-only-db-access.md.
 EOF

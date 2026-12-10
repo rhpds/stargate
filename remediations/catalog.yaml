@@ -475,7 +475,7 @@
   execution_method: rhdp_sandbox_api
   scope: namespace
   requires_approval: true
-  # Re-keyed 2026-12-09 with C1 (docs/classification-roadmap.md, coupling E7).
+  # Re-keyed 2026-12-09 with C1 (docs/intelligence/classification-roadmap.md, coupling E7).
   # `namespace_missing` used to authorize this. After C1, a reclaimed lab is a
   # tagged pass, so the class now means only "absent, and no lifecycle evidence"
   # — the ambiguous resident that may be mid-provision. Replacing a placement

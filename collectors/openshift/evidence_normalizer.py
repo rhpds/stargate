@@ -19,7 +19,7 @@ def _observed(
     """The last value any evidence row actually observed for ``key``.
 
     ``None`` means no row mentioned the key at all — "not observed" is not
-    "failed" (docs/evidence-observation-semantics.md). A row that observed the
+    "failed" (docs/intelligence/evidence-observation-semantics.md). A row that observed the
     key as ``False`` still returns ``False``, and a row that observed it as
     ``True`` still returns ``True``. This replaces the old
     ``ev.observed.get(key, False)`` default, which manufactured a failure from
@@ -236,7 +236,7 @@ def normalize_for_storage_clone_ready(evidence_list: List[CollectedEvidence]) ->
         "pvc_bound": None,
         # No clone-duration key: no collector measures one. The rubric dropped
         # the criterion rather than keep a `True` no row ever observed
-        # (docs/evidence-observation-semantics.md, "Synthesized criteria").
+        # (docs/intelligence/evidence-observation-semantics.md, "Synthesized criteria").
     }
     for ev in evidence_list:
         if ev.resource_kind == "DataVolume":
@@ -280,7 +280,7 @@ def normalize_for_model_endpoint_ready(evidence_list: List[CollectedEvidence]) -
         ),
         # No latency key: the probe records success and status, not a latency
         # budget. The rubric dropped the criterion rather than keep a `True` no
-        # row ever observed (docs/evidence-observation-semantics.md).
+        # row ever observed (docs/intelligence/evidence-observation-semantics.md).
     }
 
 
@@ -343,7 +343,7 @@ def normalize_for_nested_cluster_api_ready(evidence_list: List[CollectedEvidence
     Service on 6443 either exists or it does not. Readiness is only ever known
     from a probe result. With the probe disabled — or with no Service to probe
     — ``nested_api_ready`` stays ``None`` and the stage resolves indeterminate,
-    never a failure (see docs/evidence-observation-semantics.md).
+    never a failure (see docs/intelligence/evidence-observation-semantics.md).
     """
     from collectors.openshift.probe_nested_api import select_control_plane_service
 

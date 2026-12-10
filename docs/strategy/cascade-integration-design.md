@@ -294,7 +294,7 @@ The 500k+ replayed jobs with known outcomes are Cascade's validation set:
 - StarGate audit (2026-10-29): DeepField data flow §3, §2.4 security findings
 - cascade-compression (production proof): README, docs/proof-to-oss.md,
   docs/aap-live-collection.md, docs/rhdp-platform-memory.md (Aug 15 report)
-- cascade-compression-oss: README (pilot: 92% duplicates), docs/architecture.md
+- cascade-compression-oss: README (pilot: 92% duplicates), docs/operating/architecture.md
   (nano/classifier/memory governance)
 - StarGate replay corpus: partner (18k), prod0 extract+archive (243k),
   event0 (70k) — the bootstrap validation set

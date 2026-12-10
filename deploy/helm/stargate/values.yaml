@@ -20,7 +20,7 @@ api:
     # 18.5% and 14.2% of CFS periods while averaging 0.70 cores each: the
     # evidence uploads from every cluster arrive here, and the requests
     # waiting behind them are the slow end of /evaluate. See
-    # docs/config-log.md. Raising the limit is not a halving of latency —
+    # docs/operating/config-log.md. Raising the limit is not a halving of latency —
     # there is one uvicorn process per pod, so the GIL bounds a single
     # request — but the throttle goes away, which is what the 10 s tail is.
     limits:
@@ -80,7 +80,7 @@ scanner:
   # sweeps and tier 1's 760-950 s median against a 300 s target.
   # Measured 2026-11-23 on a node with 95.5 cores allocatable and 30% CPU
   # requests, so the headroom is real rather than borrowed. See
-  # docs/cluster-fleet.md.
+  # docs/operating/cluster-fleet.md.
   # 3 was measured with tier 3 still inside the tick, i.e. one workload at a
   # time. Once tier 3 got its own thread the two run concurrently and the same
   # 3 CPUs throttled in 50.9% of periods, raising per-namespace cost from 17.1s
@@ -95,7 +95,7 @@ scanner:
   # A limit the peak already reaches is not a limit, it is the next crash; at
   # 4Gi the measured peak uses 45%. Raising it does not fix the shape of the
   # peak — a collection that builds whole-fleet structures in memory — but it
-  # stops the restarts while that is addressed. See docs/cluster-fleet.md.
+  # stops the restarts while that is addressed. See docs/operating/cluster-fleet.md.
   resources:
     requests:
       cpu: "1"

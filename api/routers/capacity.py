@@ -263,7 +263,7 @@ def _compute_placement_score(
 # evidence joins as observed peak VM density x current compute nodes; when no
 # scan history exists it is unobserved (None), hours resolve INDETERMINATE,
 # and the risk rubric cannot report green. Promotion beyond advisory authority
-# is earned through the retrospective gate (docs/capacity-forecaster-plan.md).
+# is earned through the retrospective gate (docs/intelligence/capacity-forecaster-plan.md).
 
 _PROFILE_CACHE: dict = {"profiles": None, "ts": 0.0}
 _PROFILE_TTL_SECONDS = 1800.0

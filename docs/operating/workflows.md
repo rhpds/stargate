@@ -4,13 +4,13 @@ Step-by-step event flows through the platform — what happens, in what order,
 and where the data lands. Anyone on the RHDP team should be able to trace
 any workload's lifecycle from this doc.
 
-For agent/MCP access, see [stargate-mcp-agent-guide.md](stargate-mcp-agent-guide.md).
+For agent/MCP access, see [stargate-mcp-agent-guide.md](../agents/stargate-mcp-agent-guide.md).
 
 ---
 
 ## 1. The Main Loop: Detect → Classify → Investigate → Suggest → Approve → Verify
 
-![Main loop — detect, classify, investigate, suggest, approve, verify](diagrams/workflows-main-loop.svg)
+![Main loop — detect, classify, investigate, suggest, approve, verify](../diagrams/workflows-main-loop.svg)
 
 Full diagrams, including the architecture and data model:
 [diagrams.md](diagrams.md).
@@ -282,7 +282,7 @@ The **investigation agent** (separate from MCP) has 15 tools including
 (retrieval over the documented RCA record) — every finding layer is
 agent-queryable.
 
-See [stargate-mcp-agent-guide.md](stargate-mcp-agent-guide.md) for
+See [stargate-mcp-agent-guide.md](../agents/stargate-mcp-agent-guide.md) for
 connection configs and example questions.
 
 ---

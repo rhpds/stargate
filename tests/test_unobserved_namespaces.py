@@ -10,7 +10,7 @@ Found 2026-12-03 on ocpv06: ``sandbox-g84r9-ocp4-cluster`` had no run for 15
 days, no warning, and no log line. Its published live list omitted it in 215
 of 223 surviving snapshots, and all five of its pods were created the
 afternoon the gap ended — the lab had simply been powered off
-(docs/cluster-fleet.md). Fleet-wide that day: 272 of 1,197 lab namespaces.
+(docs/operating/cluster-fleet.md). Fleet-wide that day: 272 of 1,197 lab namespaces.
 
 These tests pin the *measurement* of that gap. Selection is unchanged on
 purpose: scanning a powered-off lab reports every VM stage as failed, and

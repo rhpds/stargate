@@ -23,7 +23,7 @@ following the contract semantics of contracts/outcome_contracts.py:
 4. ADVISORY BY DEFAULT. The contract ships with authority="advisory".
    Promotion to alerting authority is earned through the retrospective
    gate (documented capacity incidents flagged with lead time) and can
-   decay — see docs/capacity-forecaster-plan.md.
+   decay — see docs/intelligence/capacity-forecaster-plan.md.
 """
 
 from datetime import datetime, timezone

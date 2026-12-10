@@ -160,7 +160,7 @@ class TestInfra01StaysFaithfulToWhatRuns:
         # verified live before this value changed). A unit test cannot see the
         # cluster: if that annotation is ever removed, this value must go back
         # to 80Gi or the chart must stop leaving the Secret out of the render.
-        # See docs/helm-reconciliation.md §1.2.
+        # See docs/operating/helm-reconciliation.md §1.2.
         assert infra01["postgres"]["storage"] == "300Gi"
 
     def test_the_chart_never_renders_over_the_hand_managed_secret(self, infra01):

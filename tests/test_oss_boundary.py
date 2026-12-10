@@ -1,6 +1,6 @@
 """The OSS boundary acceptance test.
 
-docs/oss-extraction-plan.md: seven RHDP-internal collectors
+docs/strategy/oss-extraction-plan.md: seven RHDP-internal collectors
 (sandbox_api, labagator, demolition, zerotouch, babylon, poolboy,
 showroom) leave the OSS core for the RHDP overlay. The core must
 import with those modules **absent** — not present-but-disabled,

@@ -1,6 +1,6 @@
 """The publish workflow is the install path's supply chain, so it is pinned.
 
-`docs/install.md` used to open with three `podman build` commands, which makes
+`docs/operating/install.md` used to open with three `podman build` commands, which makes
 an install a build-from-source project. `.github/workflows/publish-images.yml`
 is what removes that: `ghcr.io/rhpds/stargate-oss-{api,scanner,frontend}`,
 published on main, on a `v*` tag, and on demand.
@@ -117,12 +117,12 @@ class TestEveryImageTheChartNeedsIsPublished:
 
 class TestTheInstallDocNamesThePublishedImages:
     def test_install_md_references_each_published_image(self):
-        text = (PROJECT_DIR / "docs" / "install.md").read_text()
+        text = (PROJECT_DIR / "docs" / "operating" / "install.md").read_text()
         missing = sorted(
             name for name in PUBLISHED if f"{IMAGE_PREFIX}{name}" not in text
         )
         assert not missing, f"install.md does not name the published image for: {missing}"
 
     def test_the_doc_no_longer_claims_nothing_is_published(self):
-        text = (PROJECT_DIR / "docs" / "install.md").read_text()
+        text = (PROJECT_DIR / "docs" / "operating" / "install.md").read_text()
         assert "The chart does not build or publish images" not in text

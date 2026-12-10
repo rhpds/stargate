@@ -90,7 +90,7 @@ renders, and §6 for what is still decided by hand.
 > monitoring-threshold correction, and give the upgrade its own day with a clean
 > `--dry-run=server` first. Sequence in [§5](#5-the-friday-sequence).
 > **Overtaken on 2026-12-10:** the preparatory writes were done and the upgrade
-> ran, out of band (§5, `docs/config-log.md`).
+> ran, out of band (§5, `docs/operating/config-log.md`).
 
 ## 1. What an upgrade does, in the order helm does it
 
@@ -186,7 +186,7 @@ oc -n stargate get prometheusrule  stargate-alerts -o jsonpath='{.metadata.annot
 
 The `PrometheusRule`'s `last-applied` blob is a stale record of the 24 November
 `kubectl apply` and still shows the old `< 5` threshold; the live `.spec` is
-`< 8`, corrected by hand on 10 December (see `docs/config-log.md`). Do not read
+`< 8`, corrected by hand on 10 December (see `docs/operating/config-log.md`). Do not read
 that annotation as current state.
 
 #### Adoption is deferred, not skipped (corrected 2026-12-10 21:13Z)
@@ -266,7 +266,7 @@ is not touched at all.
 
 That leaves one field on one object: the postgres claim asks to go from 20Gi to
 80Gi while the live claim is 300Gi. It was expanded on 2026-11-30 (see
-`docs/config-log.md`) because the 90-day window did not fit in 80Gi. A bound
+`docs/operating/config-log.md`) because the 90-day window did not fit in 80Gi. A bound
 claim may grow and may not shrink, so the patch is rejected as a decrease and
 pass 2 collects it. **This brake did not exist at revision 7**: the claim was
 still 80Gi then, so the same patch would have been accepted as a grow.

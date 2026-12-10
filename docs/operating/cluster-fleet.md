@@ -265,7 +265,7 @@ controlled conditions, and it disagrees with production by 4.5×.
 The limit went from 1 CPU to 3 at **2026-11-23 18:55:50Z**, live, by
 `oc set resources` on the running Deployment — no image change, same digest
 `sha256:1b5a4b72…` (the row and its revert command are in
-`docs/config-log.md`; `#169` is the chart half). The measurement that follows
+`docs/operating/config-log.md`; `#169` is the chart half). The measurement that follows
 is 35 minutes of `runs` after the restart, on five clusters.
 
 **The CPU ceiling was real.** Throttling went from 76% of CFS periods to 22.7%
@@ -329,7 +329,7 @@ not. The row is kept because the measurement carries a cost the table cannot
 show — the batch is inside the tier-1 tick, so the tick that carried it cost
 899 s of work plus the 300 s sleep, and **tier 1 went from 744 s to 1,218 s on
 ocpv07**. Node metrics read once every 20 minutes is not a trade this document
-can recommend. It was reverted, and `docs/config-log.md` has both rows.
+can recommend. It was reverted, and `docs/operating/config-log.md` has both rows.
 
 **The fifth and sixth rows were measured on 2026-11-23 20:59–21:25Z, and the
 fifth is why the sixth exists.** The arithmetic assumed the per-namespace cost

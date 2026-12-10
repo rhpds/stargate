@@ -10,7 +10,7 @@ Contract semantics (shared by both domains):
 1. TRI-STATE EVIDENCE. Every evidence key carries True (observed true),
    False (observed false), or None/absent (unobserved). Unobserved is
    never silently coerced to false: it resolves to INDETERMINATE, never
-   to a fabricated success or failure. See docs/evidence-observation-semantics.md.
+   to a fabricated success or failure. See docs/intelligence/evidence-observation-semantics.md.
 
 2. EXPLICIT OUTCOMES. Termination alone cannot establish success. Job
    histories count only explicit statuses (successful / failed / error /

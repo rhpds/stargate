@@ -1712,7 +1712,7 @@ def _publish_coverage(scans: list) -> None:
     healthy lab nobody needed to look at, because neither produced a run. On
     that date 272 of 1,197 lab namespaces fleet-wide were in that state, one
     of them for 15 days: ocpv06's ``sandbox-g84r9-ocp4-cluster`` had no run for
-    a fortnight, no warning, and no trace in any log (docs/cluster-fleet.md).
+    a fortnight, no warning, and no trace in any log (docs/operating/cluster-fleet.md).
 
     Series are cleared each cycle and published only from snapshots that
     actually carry the measurement. A scanner that predates the field, or an

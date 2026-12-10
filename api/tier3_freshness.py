@@ -5,7 +5,7 @@ snapshot the scheduler writes every five minutes. That snapshot answers "is
 tier 1 alive", which is a different question from "has every lab been looked
 at recently": on Nov 23 2026 the fleet was inside a two-hour tier-3 sweep and
 ``/health`` could not have told you the difference between that and tier 3
-being wedged for five hours (docs/cluster-fleet.md).
+being wedged for five hours (docs/operating/cluster-fleet.md).
 
 A tier-3 run is the expensive one — it collects full evidence from one
 namespace — so the honest freshness signal is per namespace, not per tick:

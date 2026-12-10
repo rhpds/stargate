@@ -27,7 +27,7 @@ forbidden.**
   refreshes
 
 **Config changes are not releases** (see
-[docs/config-management.md](docs/config-management.md)): API keys, env
+[docs/operating/config-management.md](docs/operating/config-management.md)): API keys, env
 vars, and credentials change via `oc set env` / ConfigMap any day, with a
 log note.
 

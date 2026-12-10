@@ -18,7 +18,7 @@
 # restart. This script does that; re-running it is safe at any time.
 #
 # The other half, role/stargate-portforward (create pods/portforward), is
-# documented in docs/read-only-db-access.md and is not touched here.
+# documented in docs/operating/read-only-db-access.md and is not touched here.
 
 set -euo pipefail
 

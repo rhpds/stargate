@@ -4,7 +4,7 @@ that license have to agree.
 On 2026-12-09 `rhpds/stargate` was a public repository with no `LICENSE` file
 and a README that ended with "Internal Red Hat use." — which is what
 *copyright reserved* looks like to anyone deciding whether they may use it.
-`docs/oss-extraction-plan.md` D2 assumes Apache-2.0, and the OSS repo cannot
+`docs/strategy/oss-extraction-plan.md` D2 assumes Apache-2.0, and the OSS repo cannot
 carry a different license from the code it is extracted from.
 
 The failure mode is drift between the three places the license is stated:

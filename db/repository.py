@@ -2441,7 +2441,7 @@ def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
 
     * ``resolution_type='namespace_recycled'`` (7,260 rows in 90 days) is
       attributed from "no evaluations in 30 minutes", which is the ordering
-      signature `docs/classification-roadmap.md` refuses to treat as proof. A
+      signature `docs/intelligence/classification-roadmap.md` refuses to treat as proof. A
       missed scan and a reclaimed lab look identical to that heuristic.
     * a reclamation older than the lab's most recent pass. If the lab came
       back and is failing again, the old reclaim no longer explains the
