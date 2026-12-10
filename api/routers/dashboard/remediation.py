@@ -1612,6 +1612,24 @@ def dashboard_known_issues(
         issues.append(issue)
 
     report["issues"] = issues
+
+    # The summary must describe what this endpoint returns. `detect_known_issues`
+    # counts every group it found, but this endpoint drops retired issues (and
+    # applies the bucket filter) afterwards, so the two disagreed on the same
+    # screen: the "Open issues" card read `summary["issues"]` = 12 while the
+    # list below it held 8 rows, four of them retired. Recount here, after the
+    # filters, so the number and the rows cannot say different things.
+    summary = report.setdefault("summary", {})
+    for key in _KNOWN_ISSUE_BUCKETS:
+        summary[key] = 0
+    summary["issues"] = len(issues)
+    for issue in issues:
+        bucket_name = issue.get("bucket")
+        if bucket_name in summary:
+            summary[bucket_name] += 1
+    summary["investigations_covered"] = sum(i.get("investigation_count", 0) for i in issues)
+    summary["namespaces_covered"] = sum(i.get("namespace_count", 0) for i in issues)
+
     report["bucket_filter"] = bucket
     report["include_retired"] = include_retired
     return report
