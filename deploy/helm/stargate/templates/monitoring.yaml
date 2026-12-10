@@ -131,8 +131,9 @@ spec:
     - name: stargate.scanner
       rules:
         # `stargate_scanner_clusters_healthy` counts only "healthy", and the
-        # scheduler marks a cluster "warning" for capacity pressure alone
-        # (avg CPU > 70%, any hot node, > 50 VMs/node). Alerting on
+        # scheduler marks a cluster "warning" for capacity pressure (avg CPU
+        # > 70%, any hot node, > 50 VMs/node) or pod trouble (a crashlooping
+        # showroom, or >= 10% of sandbox namespaces failing). Alerting on
         # `healthy < fleet size` therefore fired on ordinary CPU load — in the
         # week to 2026-11-30 it was true in 64% of hourly samples, bottoming at
         # 1 of 5 clusters — while staying silent on a cluster that failed

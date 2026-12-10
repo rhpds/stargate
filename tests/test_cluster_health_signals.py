@@ -69,6 +69,57 @@ class TestSnapshotGrading:
         assert status == "error"
 
 
+class TestPodHealthGrading:
+    """Pod trouble is a warning, because it is not availability loss.
+
+    Before this, a crashloop appended an issue but left ``status`` alone, and
+    the failing-namespace share never reached the grader at all. ocpv09 served
+    as ``status: healthy`` while carrying ``sandbox_crashloop: 1``; the
+    dashboard drew it green.
+    """
+
+    def test_a_crashloop_warns(self):
+        status, issues = cluster_snapshot_status(crashloops=1)
+        assert status == "warning"
+        assert any("CrashLoopBackOff" in i for i in issues)
+
+    def test_a_tenth_of_labs_failing_warns(self):
+        status, issues = cluster_snapshot_status(sandbox_active=100, sandbox_failing=10)
+        assert status == "warning"
+        assert any("10/100 labs failing" in i for i in issues)
+
+    def test_a_high_failing_share_still_warns(self):
+        # 40% of labs failing is bad, but it is not availability loss: paging
+        # on it would teach the reader to ignore the page.
+        status, issues = cluster_snapshot_status(sandbox_active=100, sandbox_failing=40)
+        assert status == "warning"
+        assert any("40/100 labs failing" in i for i in issues)
+
+    def test_failures_below_the_threshold_stay_healthy(self):
+        # One bad lab in twenty is ordinary churn, not a cluster verdict.
+        status, issues = cluster_snapshot_status(sandbox_active=20, sandbox_failing=1)
+        assert status == "healthy"
+        assert issues == []
+
+    def test_an_idle_cluster_cannot_divide_by_zero(self):
+        status, issues = cluster_snapshot_status(sandbox_active=0, sandbox_failing=0)
+        assert status == "healthy"
+        assert issues == []
+
+    def test_pod_trouble_does_not_upgrade_a_critical(self):
+        status, _ = cluster_snapshot_status(
+            avg_cpu=95, crashloops=2, sandbox_active=100, sandbox_failing=50,
+        )
+        assert status == "critical"
+
+    def test_pod_trouble_does_not_overwrite_an_error(self):
+        status, issues = cluster_snapshot_status(
+            crashloops=3, sandbox_active=100, sandbox_failing=50, tick_error="timeout",
+        )
+        assert status == "error"
+        assert issues == ["scan error: timeout"]
+
+
 class TestScanVerdict:
     """The real failure shapes, not the one the code assumed."""
 
@@ -102,6 +153,24 @@ class TestScanVerdict:
 
     def test_no_result_fails_closed(self):
         assert scan_verdict({})[0] == "error"
+
+    def test_pod_counts_reach_the_grader(self):
+        # The wiring, not the grading: `scan_verdict` must pass the worker's
+        # failing-share through, or the tier-1 threshold can never fire.
+        result = {
+            "nodes": {"compute_nodes": 5, "avg_cpu": 20, "hot_nodes": 0},
+            "pods": {"total_vms": 100, "sandbox_active": 200, "sandbox_failing": 60},
+        }
+        status, issues = scan_verdict(result)
+        assert status == "warning"
+        assert any("60/200 labs failing" in i for i in issues)
+
+    def test_a_crashloop_reaches_the_grader(self):
+        result = {
+            "nodes": {"compute_nodes": 5, "avg_cpu": 20, "hot_nodes": 0},
+            "pods": {"crashloops": 1},
+        }
+        assert scan_verdict(result)[0] == "warning"
 
 
 class TestTier1ReadFailure:

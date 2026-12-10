@@ -8,6 +8,7 @@
 import { Link } from 'react-router-dom';
 import { StatusBadge, relativeTime } from '../components/ui';
 import { useOverview } from '../api/hooks';
+import { clusterRag } from '../lib/clusterRag';
 
 interface ClusterRow {
   name: string;
@@ -23,14 +24,22 @@ function classify(c: {
   name?: string;
   health_rate?: number;
   avg_cpu_pct?: number;
+  status?: string;
 }): ClusterRow {
-  const name = c.cluster || c.name || '?';
-  const rate = c.health_rate ?? 100;
-  const rag = rate >= 90 && (c.avg_cpu_pct ?? 0) < 80 ? 'green' : rate >= 70 ? 'amber' : 'red';
+  // Same rule as Overview: this page is Overview's drill target, and it used
+  // to colour from `health_rate` alone (`?? 100`, `status` ignored) — so a
+  // cluster could show amber on Overview and green here.
+  const { name, rag, detail } = clusterRag({
+    cluster: c.cluster,
+    name: c.name,
+    health_rate: c.health_rate,
+    avg_cpu_pct: c.avg_cpu_pct,
+    status: c.status,
+  });
   return {
-    name,
+    name: c.cluster || name,
     rag,
-    detail: `${Math.round(rate)}% healthy`,
+    detail: detail ?? '',
     avg_cpu: c.avg_cpu_pct,
     vms: (c as { total_vms?: number }).total_vms,
     sandboxes: (c as { sandbox_active?: number }).sandbox_active,

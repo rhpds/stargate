@@ -229,12 +229,21 @@ def tier3_sleep(interval: float, batch_duration: float) -> float:
     return max(0.0, interval - batch_duration)
 
 
+#: Share of sandbox namespaces with a pod off its happy path that marks a
+#: cluster ``warning``. Ten percent is the point where a demo platform stops
+#: looking like isolated bad luck: a user landing in that cluster has a
+#: meaningful chance of hitting a broken lab.
+SANDBOX_FAILING_SHARE_WARNING = 0.10
+
+
 def cluster_snapshot_status(
     avg_cpu: float = 0,
     hot_nodes: int = 0,
     vms_per_node: float = 0,
     crashloops: int = 0,
     tick_error: Optional[str] = None,
+    sandbox_active: int = 0,
+    sandbox_failing: int = 0,
 ) -> tuple:
     """Grade one cluster from a single tier-1 tick.
 
@@ -246,6 +255,19 @@ def cluster_snapshot_status(
     and treating it as unhealthy made the fleet alert fire in 64% of hourly
     samples during the week to 2026-11-30.
 
+    Pod health is also a *warning*, for the same reason. A crashlooping showroom
+    or a tenth of the sandbox namespaces with a pod off its happy path is a
+    real problem an operator should look at, but it is not availability loss:
+    paging on it would train the reader to ignore the page. So these signals
+    raise a cluster to ``warning`` and never past it — a capacity ``critical``
+    stays ``critical``.
+
+    Before this, ``crashloops`` appended an issue but never touched ``status``,
+    and the failing-namespace share was not passed in at all. A cluster with a
+    crashlooping showroom and 40% of its labs failing graded ``healthy``, which
+    is how ocpv09 shipped to the dashboard as healthy while reporting
+    ``sandbox_crashloop: 1``.
+
     A tick that raised carries no node or pod data, so every threshold computes
     to zero and the cluster would grade ``healthy``. That is the inversion this
     function exists to prevent — an unreachable cluster reported as fine — so
@@ -256,21 +278,35 @@ def cluster_snapshot_status(
 
     status = "healthy"
     issues = []
+
+    def raise_to(level: str) -> None:
+        """Raise ``status`` to ``level`` unless it is already more severe."""
+        nonlocal status
+        if level == "warning" and status == "healthy":
+            status = "warning"
+
     if avg_cpu and avg_cpu > 80:
         status = "critical"
         issues.append(f"avg CPU {avg_cpu}%")
     elif avg_cpu and avg_cpu > 70:
-        status = "warning"
+        raise_to("warning")
     if hot_nodes > 0:
-        if status == "healthy":
-            status = "warning"
+        raise_to("warning")
         issues.append(f"{hot_nodes} nodes >80% CPU")
     if vms_per_node > 50:
-        if status != "critical":
-            status = "warning"
-        issues.append(f"{vms_per_node} VMs/node (threshold: 30)")
+        raise_to("warning")
+        issues.append(f"{vms_per_node} VMs/node (threshold: 50)")
     if crashloops > 0:
+        raise_to("warning")
         issues.append(f"{crashloops} showroom CrashLoopBackOff")
+    if sandbox_active > 0 and sandbox_failing > 0:
+        failing_share = sandbox_failing / sandbox_active
+        if failing_share >= SANDBOX_FAILING_SHARE_WARNING:
+            raise_to("warning")
+            issues.append(
+                f"{sandbox_failing}/{sandbox_active} labs failing "
+                f"({failing_share * 100:.0f}%)"
+            )
     return status, issues
 
 
@@ -305,6 +341,8 @@ def scan_verdict(result: Dict) -> tuple:
         vms_per_node=round(total_vms / compute_nodes, 1) if compute_nodes else 0,
         crashloops=pods.get("crashloops", 0),
         tick_error=result.get("error") or nodes.get("error"),
+        sandbox_active=pods.get("sandbox_active", 0),
+        sandbox_failing=pods.get("sandbox_failing", 0),
     )
 
 
