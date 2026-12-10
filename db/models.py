@@ -20,7 +20,9 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSON
+from sqlalchemy.orm import validates
 
+from db.cluster_identity import sanitize_cluster_name
 from db.database import Base
 
 
@@ -126,6 +128,19 @@ class EvaluationRecord(Base):
     lab_code = Column(String(255), nullable=True, index=True)
     cluster_name = Column(String(255), nullable=True, index=True)
     source_event_id = Column(Integer, ForeignKey("source_events.id"), nullable=True, index=True)
+
+    @validates("cluster_name")
+    def _sanitize_cluster_name(self, key: str, value):
+        """Refuse values that cannot be a cluster or scope name.
+
+        The column holds scopes as well as clusters — dependency hosts, LLM
+        gateways, management clusters — so this does not police *which* name
+        it is. It drops unrendered template syntax, which was arriving from
+        the AAP export and made one lab look like a cluster. See
+        `db/cluster_identity.py`.
+        """
+        return sanitize_cluster_name(value)
+
 
     # Stage 5: HITL feedback
     human_confirmed = Column(Boolean, nullable=True)
