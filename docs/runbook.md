@@ -819,13 +819,14 @@ in step with it by hand.
 `StarGateClustersUnhealthy` rule (`stargate_scanner_clusters_healthy <
 <len(scanner.clusters)>`) on 2026-11-30. That rule was true in 64% of hourly
 samples over the preceding week, bottoming at one healthy cluster of five,
-because `scanner.healthy` means "no capacity pressure" — avg CPU above 70%, any
-hot node, or more than 50 VMs per node — and it was silent on a cluster that
-failed outright, since a failed tick carried no node or pod data and every
+because `scanner.healthy` means "no capacity pressure and no pod trouble" — avg
+CPU above 70%, any hot node, more than 50 VMs per node, a crashlooping showroom,
+or at least 10% of sandbox namespaces failing — and it was silent on a cluster
+that failed outright, since a failed tick carried no node or pod data and every
 threshold read zero. A permanently firing warning is indistinguishable from a
 broken one, so the two conditions are now separate alerts with separate
-severities: value `2` is healthy, `1` is capacity warning (fires nothing), `0`
-is critical or error.
+severities: value `2` is healthy, `1` is capacity/pod warning (fires nothing),
+`0` is critical or error.
 
 `StarGateClusterScanStale` is what detects a cluster that has *stopped* being
 scanned, which `StarGateClusterMissing` cannot. The scan-history writer

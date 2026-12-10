@@ -11,34 +11,7 @@ import { MetricCard, SectionHeader, StatusBadge, VerdictBanner, FleetStrip, rela
 import { useHealth, useOverview, useEvents, useCredentials } from '../api/hooks';
 import { useQuery } from '@tanstack/react-query';
 import { request } from '../api/client';
-
-interface ClusterRag {
-  name: string;
-  rag: 'green' | 'amber' | 'red' | string;
-  detail?: string;
-}
-
-function clusterRag(cluster: {
-  name?: string;
-  cluster?: string;
-  health_rate?: number;
-  avg_cpu_pct?: number;
-  status?: string;
-}): ClusterRag {
-  const name = cluster.name || cluster.cluster || '?';
-  const rate = cluster.health_rate ?? 100;
-  if (rate >= 90 && (cluster.avg_cpu_pct ?? 0) < 80) {
-    return { name, rag: 'green', detail: `${Math.round(rate)}% healthy` };
-  }
-  if (rate >= 70) {
-    return { name, rag: 'amber', detail: `${Math.round(rate)}% healthy` };
-  }
-  return {
-    name,
-    rag: 'red',
-    detail: cluster.status ? String(cluster.status) : `${Math.round(rate)}% healthy`,
-  };
-}
+import { clusterRag, type ClusterRag } from '../lib/clusterRag';
 
 export default function Overview() {
   const health = useHealth();
