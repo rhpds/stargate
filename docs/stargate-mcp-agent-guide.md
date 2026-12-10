@@ -112,7 +112,7 @@ Cookbook](mcp-tool-cookbook.md)**. The tables below are the summary.
 
 | Tool | What it does |
 |---|---|
-| **review_diagnosis** | Record your agreement or disagreement with an investigation's diagnosis. Approved diagnoses are published to the versioned knowledge base, keyed by catalog item and failure class; re-approval bumps the version. Retrieval is gated separately and off in production. |
+| **review_diagnosis** | Record your agreement or disagreement with an investigation's diagnosis. Approved diagnoses are published to the versioned knowledge base, keyed by catalog item and failure class; re-approval bumps the version. Retrieval is gated separately and on in production. |
 | **comment_action** | Add a comment to a pending remediation action for the approver to see. Does NOT approve, reject, or execute anything. |
 
 ## Reviewing diagnoses
@@ -137,9 +137,9 @@ review_diagnosis(
   Approving the same failure class again bumps the version and retires the
   previous entry.
 - Retrieval of published entries is gated separately
-  (`STARGATE_GATE_KNOWLEDGE_RETRIEVAL`, **off** in production). With the gate
-  off, later investigations do not look up your entry, and even with it on the
-  agent prompt does not yet consume the recorded match.
+  (`STARGATE_GATE_KNOWLEDGE_RETRIEVAL`, **on** in production). Later
+  investigations record matching entries on `knowledge_match`; the agent
+  prompt does not yet consume the recorded match.
 
 **What happens when you reject:**
 - The diagnosis is marked for re-examination

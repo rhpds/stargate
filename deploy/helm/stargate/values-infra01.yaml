@@ -44,15 +44,15 @@ api:
     # against a plan figure. 300 GB matches the 300Gi PVC expanded on
     # 2026-11-30; the 60 GB code default reported 121% critical permanently.
     STARGATE_DB_SIZE_BUDGET_GB: "300"
-    # Live enables AAP source ingestion. The other six gates are unset in
-    # production and therefore take the code default (false), which the chart
+    # Live enables AAP source ingestion and diagnosis-time knowledge retrieval.
+    # The other five gates stay at the code default (false), which the chart
     # states explicitly as its safe default.
     STARGATE_GATE_SOURCE_INGESTION: "true"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
     STARGATE_GATE_SLACK_DELIVERY: "false"
     STARGATE_GATE_JIRA_DRAFTING: "false"
     STARGATE_GATE_JIRA_EXECUTION: "false"
-    STARGATE_GATE_KNOWLEDGE_RETRIEVAL: "false"
+    STARGATE_GATE_KNOWLEDGE_RETRIEVAL: "true"
     STARGATE_GATE_TREND_DETECTION: "false"
     STARGATE_JIRA_URL: "https://redhat.atlassian.net"
 

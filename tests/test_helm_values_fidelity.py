@@ -174,6 +174,12 @@ class TestInfra01StaysFaithfulToWhatRuns:
     def test_source_ingestion_is_on_because_production_runs_it(self, infra01):
         assert infra01["api"]["env"]["STARGATE_GATE_SOURCE_INGESTION"] == "true"
 
+    def test_knowledge_retrieval_matches_the_decided_live_state(self, infra01):
+        # Decided 2026-12-10: retrieve reviewed entries at claim time, so the
+        # 9 re-keyed entries are actually exercised. This does NOT feed the
+        # investigation prompt yet; that is a separate change.
+        assert infra01["api"]["env"]["STARGATE_GATE_KNOWLEDGE_RETRIEVAL"] == "true"
+
     def test_remediation_stays_a_dry_run(self, infra01):
         env = {e["name"]: e["value"] for e in infra01["api"]["extraEnv"] if "value" in e}
         assert env["STARGATE_DRY_RUN"] == "true"

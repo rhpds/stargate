@@ -669,8 +669,9 @@ remediation suggestion are published to the versioned knowledge base
 (attributed to you), keyed `{catalog_item}:{failure_class}` rather than on
 the ephemeral sandbox name; re-approving the same failure class bumps the
 version. Retrieval is gated separately by
-`STARGATE_GATE_KNOWLEDGE_RETRIEVAL` and is **off** in production, so a
-published entry is not yet read by later investigations. **Rejected**
+`STARGATE_GATE_KNOWLEDGE_RETRIEVAL` and is **on** in production, so later
+investigations record matching entries; the agent prompt does not read them
+yet. **Rejected**
 diagnoses are marked for re-examination and never used as reference
 knowledge.
 
@@ -693,7 +694,7 @@ knowledge.
 >
 > *"Review recorded for investigation 2419: APPROVED | Published to
 > knowledge base as zt-rhelbu:showroom_not_ready v1. Retrieval is gated by
-> STARGATE_GATE_KNOWLEDGE_RETRIEVAL (off by default)."*
+> STARGATE_GATE_KNOWLEDGE_RETRIEVAL."*
 
 The flywheel is catalog-keyed: your expertise becomes a versioned entry for
 the failure class, reachable by any sandbox that fails the same way — once

@@ -138,7 +138,7 @@ function Knowledge() {
           Human-reviewed diagnoses, versioned and attributed. Every entry cites its
           investigation and is keyed by catalog item and failure class, so a new
           sandbox with the same fault resolves to the same entry. Retrieval runs
-          behind a gate and is currently off.
+          at investigation claim time; the agent prompt does not read the match yet.
         </p>
       </header>
 

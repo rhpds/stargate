@@ -652,10 +652,10 @@ backfill can use a longer collection window before returning to the rolling
 |-------------|-------------------------------------------------------------|
 | Default     | `false`                                                     |
 | Description | When `true`, an investigation claims its row and then calls `find_knowledge` for the lab's catalog item and failure class; matching entries are stored on `investigations.knowledge_match` (JSON) and exposed by the dashboard. When `false`, the lookup is skipped and the column stays `NULL`. |
-| When to change | Set to `true` only after the knowledge corpus has entries worth retrieving. Retrieval is keyed `{catalog_item}:{failure_class}`; it does **not** depend on the ephemeral sandbox name. Live value is `false`, so no production investigation has a `knowledge_match` yet. |
+| When to change | Set to `true` only after the knowledge corpus has entries worth retrieving. Retrieval is keyed `{catalog_item}:{failure_class}`; it does **not** depend on the ephemeral sandbox name. `values-infra01.yaml` sets it `true` (decided 2026-12-10). Matching is not retroactive: only investigations claimed after the release carry a `knowledge_match`. |
 
 The match is currently a record, not an input: the investigation agent's
-prompt does not receive `knowledge_match`, so flipping this gate alone does not
+prompt does not receive `knowledge_match`, so enabling this gate does not
 change what the agent concludes. Injecting it is a separate change.
 
 ### Advisory stateless recovery pilot
@@ -1116,7 +1116,7 @@ Example: `secrets/kubeconfig-executor`
 | `STARGATE_AGENT_MODEL`                   | `STARGATE_LLM_MODEL`   | No          |
 | `STARGATE_INVESTIGATE_MAX_PER_DAY`       | `200`                   | No          |
 | `STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY` | `0` (live `200`)    | No          |
-| `STARGATE_GATE_KNOWLEDGE_RETRIEVAL`      | `false` (live `false`)  | No          |
+| `STARGATE_GATE_KNOWLEDGE_RETRIEVAL`      | `false` (live `true`)   | No          |
 | `STARGATE_GEOLUX_URL`                    | in-cluster default      | No          |
 | `STARGATE_GEOLUX_API_KEY`               | `STARGATE_ADMIN_API_KEY`| No          |
 | `STARGATE_ZEROTOUCH_URL`                 | `""`                    | No          |
