@@ -1773,3 +1773,61 @@ The archive made the backlog finite and the re-key made approving it pay off —
 neither makes anyone review. The 429s in the api log (`GeoLux delivery failed
 after 3 attempts`) are evaluation-event delivery, predate this release, and are
 not caused by it.
+
+## 2026-12-10 ~21:10 — revision 11: knowledge retrieval is on, and two older claims turn out to be stale
+
+Three PRs merged first: **#276** (`4188abd`) recorded revision 10, **#277**
+(`ee2bc5f`) swept doc and tool-description drift, and the gate flip went in as
+**#279** (`a743a6c`) after GitHub auto-closed its original PR #278 — deleting
+#277's base branch took #278 with it, so the same commit `f3e248e` was reopened
+against `main`. Nothing about the diff changed; only the PR identity did.
+
+The change itself is one value:
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 21:08:29 | `deploy/helm/stargate/values-infra01.yaml` | `STARGATE_GATE_KNOWLEDGE_RETRIEVAL` `false` → `true` | The 9 entries are catalog-keyed since #274, so an entry outlives its sandbox; nothing was reading them | Set it back to `false` and re-upgrade. No schema or data migration; existing `knowledge_match` values are left alone |
+| 21:08:34 | `helm` release `stargate` | Rev 10 → rev 11, `--take-ownership`, `--dry-run` first | The value above | **No rollback.** Rev 7's stored Secret still has zero keys; forward-fix only |
+| 21:08:35 | `deploy/stargate-api` | new ReplicaSet `57579dbf8`, same image `sha256:323ee52098d2…` | An env *value* is part of the pod template, so the api rolls on a values-only release — same as rev 9 | Same |
+
+The pod-spec diff between rev 10's `58849c96cf` and rev 11's `57579dbf8` is
+exactly one line: that `false` → `true`. `frontend` did not roll (its pod kept
+its 74-minute age), `postgres` did not roll (4h45m, 0 restarts, `strategy:
+Recreate` intact), both PVCs are `Bound` at `300Gi` / `10Gi`, and
+`Secret/stargate-secrets` still has eleven keys.
+
+Verified by asking the running pod, not the diff:
+
+- `printenv` in `stargate-api-57579dbf8-dw7cp` →
+  `STARGATE_GATE_SOURCE_INGESTION=true`,
+  `STARGATE_GATE_KNOWLEDGE_RETRIEVAL=true`, everything else at the code default.
+- `/health` → api, database, scanners, llm, executor, sandbox_api all `ok`;
+  no tracebacks in the new pods; both pods `2/2`, 0 restarts.
+- `investigations.knowledge_match` non-null: **0**, unchanged. Matching is not
+  retroactive — it runs at claim time — and at 21:13Z no investigation had been
+  created since the release (newest is 19:58:47Z, today's 32 are all
+  `auto_anomalous`). The skips in the log are legitimate (`learned: … was
+  TRANSIENT in 3/5`, `pattern covered for 2h`), so the first evidence for this
+  gate will be the next genuinely new fault, not a scheduled tick.
+
+**Drift found while verifying — `--take-ownership` is no longer required.** The
+`ServiceMonitor` and `PrometheusRule` now carry `meta.helm.sh/release-name`,
+`meta.helm.sh/release-namespace` and `app.kubernetes.io/managed-by: Helm`. Rev 8
+verified they did not, and two documents turned that one-run observation into a
+standing rule. The mechanism: `upgrade.go:328` stamps the ownership metadata on
+the *new render* before the diff, so on the first upgrade where the objects are
+already in the previous manifest (rev 9), the ordinary patch adds it. Adoption
+was deferred by one revision, not skipped. `docs/helm-reconciliation.md` §1.1
+now says this, with the evidence and one honest limit: there is no annotation
+capture between rev 8 and rev 11, so rev 9 is named from the source plus the
+verified-clean rev 8 state, not from a direct observation.
+
+**Also found while verifying, not caused by this release:** `/health` reports
+`tier3: stale` for `ocpv04`. `sweep_age_seconds` is **597,672** (~6.9 days) for
+its stalest live namespace, with 7 live namespaces unobserved and 32 never
+scanned, while tier-1 is 3 seconds old. The measurement comes from `runs` and
+the api holds no scan state, so a two-minute rollout cannot have produced a
+7-day gap — the first post-restart `/health` read `ok` only because the endpoint
+omits the tier-3 component until its 60-second refresh loop has run once. The
+alert for this (`StarGateTier3SweepStale`, 7200s for 30m) has presumably been
+firing for days. Not investigated here.

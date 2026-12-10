@@ -42,11 +42,14 @@
 > the pods' inherited ones: `api` and `frontend` rolled, `postgres` did not, and
 > the eleven-key Secret survived a second time. Six seconds end to end.
 >
-> **`--take-ownership` is still required on every future upgrade.** The two
-> adopted objects carry no `meta.helm.sh/*` annotations after rev 8 — checked
-> directly — which is exactly what §1.1 predicts from `performUpgrade`
-> appending the target object to the "current" list. Adoption is bookkeeping
-> for one run; it is not a one-time fix.
+> **Correction (2026-12-10 21:13Z, after rev 11): `--take-ownership` is no
+> longer required.** The claim below — that the two adopted objects carry no
+> `meta.helm.sh/*` annotations — held on rev 8 only. They now carry
+> `meta.helm.sh/release-name`, `meta.helm.sh/release-namespace` and
+> `app.kubernetes.io/managed-by: Helm`, which means Helm owns them and the
+> conflict check that made the flag necessary no longer fires. §1.1 has the
+> mechanism and the evidence. The flag is still harmless and still correct to
+> pass, but it is no longer load-bearing.
 >
 > One thing this release exposed that the document did not predict: the
 > `postgres` Deployment had no `strategy`, so it inherited `RollingUpdate` on a
@@ -157,15 +160,19 @@ The hand-made `ServiceMonitor` is byte-identical to the chart's (labels and spec
 so adopting it is a no-op. The `PrometheusRule` is not identical — see §3 — and
 that is a live bug independent of the upgrade.
 
-`--take-ownership` is the documented escape hatch, and it is weaker than the
-name suggests. `requireAdoption` (`pkg/action/validate.go`) only checks that the
-object exists; `performUpgrade` then appends those **same target objects** to the
-"current" list (`upgrade.go:356–362`). The update diff is old-manifest →
-new-render, so appending the new object as the old one makes the patch `{}`:
-Helm logs "no changes" and writes nothing. The two objects are neither patched
-nor stamped with this release's ownership. The flag has to be repeated on every
-future upgrade until they are adopted for real, and it silently skips the
-`PrometheusRule` correction the upgrade was supposed to carry.
+`--take-ownership` is the documented escape hatch, and on the adopting revision
+it is weaker than the name suggests. `requireAdoption`
+(`pkg/action/validate.go`) only checks that the object exists; `performUpgrade`
+then appends those **same target objects** to the "current" list
+(`upgrade.go:356–362`). The update diff is old-manifest → new-render, so
+appending the new object as the old one makes the patch `{}`: Helm logs "no
+changes" and writes nothing. On that run the two objects are neither patched nor
+stamped with the release's ownership.
+
+The adoption does land on the **next** upgrade, though — see "Adoption is
+deferred, not skipped" below. It also silently skips the `PrometheusRule`
+correction the upgrade was supposed to carry; that correction was made by hand
+instead (§3).
 
 **Confirmed on rev 8 (2026-12-10).** After a successful upgrade that used the
 flag, both objects still carry no `meta.helm.sh/release-name`,
@@ -180,9 +187,62 @@ oc -n stargate get prometheusrule  stargate-alerts -o jsonpath='{.metadata.annot
 The `PrometheusRule`'s `last-applied` blob is a stale record of the 24 November
 `kubectl apply` and still shows the old `< 5` threshold; the live `.spec` is
 `< 8`, corrected by hand on 10 December (see `docs/config-log.md`). Do not read
-that annotation as current state. The practical consequence stands: the next
-upgrade without `--take-ownership` aborts on these two objects, and with it they
-are still neither corrected nor owned.
+that annotation as current state.
+
+#### Adoption is deferred, not skipped (corrected 2026-12-10 21:13Z)
+
+The rev-8 reading above was right about rev 8 and wrong as a general rule. The
+adoption does happen, one revision later, and nothing about the flag changes
+between them. The reason is ordering inside `performUpgrade`:
+
+1. `upgrade.go:328` runs `target.Visit(setMetadataVisitor(release, namespace,
+   true))` on the **new render**, before any diff. That is where the
+   `meta.helm.sh/*` annotations and the `app.kubernetes.io/managed-by: Helm`
+   label come from on everything the chart creates.
+2. Rev 8: the objects were absent from the rev-7 manifest, so they went through
+   the `--take-ownership` path, were appended to "current" **with the
+   annotations already set on them**, and the patch was `{}`.
+3. Rev 9 is the first upgrade where the objects sit in the previous manifest.
+   `current` is built from the rev-8 manifest, which has no annotations, while
+   `target` carries them, so the ordinary three-way patch adds exactly those two
+   annotations and one label. Nothing else differs.
+
+Observed on the live cluster after rev 11 (`21:13Z`), i.e. after the deferred
+patch had been applied:
+
+```
+$ oc -n stargate get servicemonitor stargate-api \
+    -o jsonpath='{.metadata.annotations}{"\n"}{.metadata.labels}{"\n"}'
+{"kubectl.kubernetes.io/last-applied-configuration":"…","meta.helm.sh/release-name":"stargate","meta.helm.sh/release-namespace":"stargate"}
+{"app":"stargate-api","app.kubernetes.io/managed-by":"Helm"}
+```
+
+`PrometheusRule/stargate-alerts` carries the identical trio. The live
+`PrometheusRule` `.spec` is `< 8`, matching the chart, so the deferred patch
+changed metadata only — it introduced no alert-threshold drift.
+
+Two consequences, and one limit on the evidence:
+
+- **`--take-ownership` is not required for these two objects any more.**
+  `existingResourceConflict`/`requireAdoption` only examine objects that are
+  *absent from the previous release manifest*; once owned, they are ordinary
+  updated resources. Rev 10 and rev 11 would have succeeded without the flag.
+  Keep passing it: it is the flag that would be needed the next time a pre-chart
+  object enters the render, and it costs nothing when there is none.
+- **The chart now owns their spec.** A hand edit to either object is reverted by
+  the next upgrade. That is the normal chart contract, and it is a change from
+  the "adopted for one run" state the rest of this section describes.
+- **Limit:** no annotation capture exists between rev 8 and rev 11, so rev 9 is
+  named as the stamping revision from `upgrade.go:328` plus the verified-clean
+  rev-8 state, not from a direct observation on rev 9. Rev 11's own dry-run and
+  pod-spec diff confirm it changed nothing here (the only pod-template delta
+  between rev 10 and rev 11 is one env value).
+
+The practical warning that used to close this section — "the next upgrade
+without `--take-ownership` aborts on these two objects" — no longer applies to
+them. It applies to any future object that predates the chart and enters the
+render without ownership metadata.
+
 
 ### 1.2 The postgres PVC (a shrink, and a weak brake)
 
