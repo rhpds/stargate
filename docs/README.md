@@ -79,4 +79,5 @@
 | [Incident Validation (Oct 2026)](incident-validation-2026-10.md) | Retrospective accuracy audit: detection 4/4, attribution gaps quantified |
 | [Status Update (Nov 2026)](status-update-2026-11.md) | The November platform status |
 | [Summary Refresh Release](summary-refresh-release.md) | The summary-refresh release procedure and writer handoff |
-| [Handoff (19 Nov 2026)](handoff-2026-11-19.md) | One page of context for whoever picks the platform up next |
+| [Handoff (9 Dec 2026)](handoff-2026-12-09.md) | Where the platform stands after the 9 December release: live digests, the open Helm reconciliation, and the next work in order |
+| [Handoff (19 Nov 2026)](handoff-2026-11-19.md) | Superseded: the November handoff, kept as history |
