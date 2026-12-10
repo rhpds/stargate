@@ -140,7 +140,7 @@ helm so it cannot skip.
 | fleet in the scheduler env | a fourth hand-maintained copy (`STARGATE_CLUSTERS` JSON map) | **derived** from `scanner.clusters` in the template |
 | `imagePullPolicy` | omitted on scheduler, frontend, both oauth-proxies | `Always` everywhere the live pods use it; postgres keeps `IfNotPresent` |
 | postgres | no `PGDATA`, no pull policy | `PGDATA=/var/lib/postgresql/data/pgdata`, `IfNotPresent` |
-| PVC | 40Gi | 80Gi (the bound claim; a smaller request fails the shrink check) |
+| PVC | 40Gi | 80Gi in values, live **300Gi** since 2026-11-30 — the patch is a rejected shrink, so the value is deliberately left low until the Secret is un-deletable |
 | duplicate `stargate-frontend` ServiceAccount | rendered twice, the second pointing at a Route that does not exist | once |
 | oauth-proxy | no skip-auth | `--skip-auth-regex=^/mcp` (live has it; MCP clients otherwise get login redirects) |
 | `stargate-secrets` | chart rendered three of the eleven keys | gated on `secrets.create`, `false` on infra01 |

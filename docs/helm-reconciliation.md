@@ -12,11 +12,12 @@ Deployments have been changed out of band ever since.
 >
 > The bad news is what the 21 November edition of this document could not see.
 > A plain `helm upgrade` today fails immediately on an ownership conflict; the
-> obvious flag to get past it (`--take-ownership`) then walks into two immutable
-> PVCs; and clearing those PVCs is precisely what removes the last obstacle
-> between the release and a **silent deletion of `Secret/stargate-secrets`**.
-> The upgrade also rolls `api` and `scheduler` *before* it reports failure, so
-> "the upgrade failed, therefore nothing changed" is not true either.
+> obvious flag to get past it (`--take-ownership`) then walks into a PVC whose
+> request would **shrink** 300Gi to 80Gi; and correcting that one value — which
+> looks like the harmless fix — removes the last obstacle between the release and
+> a **silent deletion of `Secret/stargate-secrets`**. The upgrade also rolls `api`
+> and `scheduler` *before* it reports failure, so "the upgrade failed, therefore
+> nothing changed" is not true either.
 >
 > That Secret deletion is not hypothetical. The live `stargate-secrets` was
 > created **2026-07-17T23:05:03Z — 34 minutes after revision 7 was marked
@@ -46,7 +47,7 @@ That gives four surprises, in this order:
 | # | Object | Pass | Result |
 |---|---|---|---|
 | 1 | `ServiceMonitor/stargate-api`, `PrometheusRule/stargate-alerts` | ownership | upgrade aborts, nothing written |
-| 2 | `PVC/stargate-postgres-pvc` | update | patch rejected (`spec is immutable`), **pass continues** |
+| 2 | `PVC/stargate-postgres-pvc` | update | patch rejected (it asks for a **shrink**), **pass continues** |
 | 3 | `Deployment/stargate-api`, `Deployment/stargate-scheduler` | update | patched and **rolled**, even though the upgrade is then reported failed |
 | 4 | `Secret/stargate-secrets` | delete | deleted, **silently**, and only if passes 1–3 all succeed |
 
@@ -60,8 +61,18 @@ The consequences are counter-intuitive and worth stating plainly:
   whatever sorted after the failing object. A `failed` release status does not
   mean nothing was written. Revisions 1 and 7 failed with `context deadline
   exceeded`, which says nothing about what ran.
-- Consequently the PVC rejection is the only thing currently preventing the
-  Secret deletion, and "fix the PVCs" is the action that arms it.
+- Revisions 3, 5 and 6 are **not** evidence that a plain upgrade hits the PVC.
+  All three say `failed to replace object`, which Helm 3.17 emits only from the
+  `--force` branch of `updateResource` (`helper.Replace`, a full PUT); a patch
+  failure reads `cannot patch "x" with kind Y`. All seven revisions store the
+  same 20Gi PVC in their manifests, so a patch between any two of them is empty
+  and is skipped — which is what revision 7 did. The PVC brake is therefore
+  **new**, created on 2026-11-30 when the live claim grew to 300Gi, and it is a
+  shrink rejection, not an immutable-field rejection (§1.2).
+- The only thing that fires today, on a plain upgrade, is the ownership conflict
+  (§1.1), and it writes nothing. The PVC stack comes *after* someone gets past it
+  with `--take-ownership`. But that PVC brake is one value away from being
+  removed (see §1.2), so it is not a control anyone should rely on.
 
 ### 1.1 The ownership conflict (fires first, writes nothing)
 
@@ -88,33 +99,54 @@ The hand-made `ServiceMonitor` is byte-identical to the chart's (labels and spec
 so adopting it is a no-op. The `PrometheusRule` is not identical — see §3 — and
 that is a live bug independent of the upgrade.
 
-`--take-ownership` is the documented escape hatch and it is weaker than it
-looks: `pkg/action/validate.go: requireAdoption` only checks that the object
-exists. It requires no pre-existing helm metadata, so it will adopt both objects
-and stamp them with this release's ownership as part of the patch.
+`--take-ownership` is the documented escape hatch, and it is weaker than the
+name suggests. `requireAdoption` (`pkg/action/validate.go`) only checks that the
+object exists; `performUpgrade` then appends those **same target objects** to the
+"current" list (`upgrade.go:356–362`). The update diff is old-manifest →
+new-render, so appending the new object as the old one makes the patch `{}`:
+Helm logs "no changes" and writes nothing. The two objects are neither patched
+nor stamped with this release's ownership. The flag has to be repeated on every
+future upgrade until they are adopted for real, and it silently skips the
+`PrometheusRule` correction the upgrade was supposed to carry.
 
-### 1.2 The two PVCs (fails safely, but does not stop anything else)
+### 1.2 The postgres PVC (a shrink, and a weak brake)
 
-Both PVCs predate the chart. The chart renders them unconditionally from
-`postgres.storage` and `scanHistory.storage`, with no `storageClassName`:
+Both PVCs predate the chart, which renders them unconditionally from
+`postgres.storage` and `scanHistory.storage`, with no `storageClassName` in
+either manifest:
 
-| PVC | Chart | Live | Immutable field that differs |
-|---|---|---|---|
-| `stargate-postgres-pvc` | 80Gi, RWO, no class | 300Gi, RWO, `ocs-storagecluster-ceph-rbd` | size (a shrink) and `storageClassName` |
-| `stargate-scan-history-pvc` | 10Gi, RWX, no class | 10Gi, RWX, `ocs-storagecluster-cephfs` | `storageClassName` |
+| PVC | Old manifest (rev 7) | New render (`values-infra01`) | Live | Patch Helm sends |
+|---|---|---|---|---|
+| `stargate-postgres-pvc` | 20Gi, RWO, no class | 80Gi, RWO, no class | 300Gi, RWO, `ocs-storagecluster-ceph-rbd` | `storage: 20Gi → 80Gi` |
+| `stargate-scan-history-pvc` | 10Gi, RWX, no class | 10Gi, RWX, no class | 10Gi, RWX, `ocs-storagecluster-cephfs` | `{}` — "no changes", skipped |
 
-The API server names the rule: *"spec is immutable after creation except
-resources.requests and volumeAttributesClassName for bound claims"*.
-`resources.requests` may grow, never shrink; `storageClassName` may not change at
-all. Matching the numbers would fix the first field and not the second — the
-StorageClass only compares equal if the template learns to set it, which means
-hardcoding infra01's storage classes into the chart.
+What Helm sends is a three-way merge patch between the **old release manifest
+and the new render** (`pkg/kube/client.go: createPatch` →
+`strategicpatch.CreateThreeWayMergePatch(oldData, newData, currentData, …)`), not
+between the render and live. A field absent from both manifests — here
+`storageClassName` — never enters the patch, so the live StorageClass is not
+changed and does not need to be. `stargate-scan-history-pvc` is byte-identical in
+the two manifests, so its patch is `{}`, Helm logs "no changes", and the object
+is not touched at all.
 
-Adopting the existing claims is the smaller change: render the PVCs only when
-`postgres.existingClaim` / `scanHistory.existingClaim` are unset, and take the
-claim names from values. `values-infra01.yaml` sets both, and the upgrade becomes
-a no-op on the two objects instead of a rejection. Neither PVC is managed by the
-chart today in any meaningful sense — it has never successfully written to either.
+That leaves one field on one object: the postgres claim asks to go from 20Gi to
+80Gi while the live claim is 300Gi. It was expanded on 2026-11-30 (see
+`docs/config-log.md`) because the 90-day window did not fit in 80Gi. A bound
+claim may grow and may not shrink, so the patch is rejected as a decrease and
+pass 2 collects it. **This brake did not exist at revision 7**: the claim was
+still 80Gi then, so the same patch would have been accepted as a grow.
+
+The consequence is the part that matters. `postgres.storage: 300Gi` in
+`values-infra01.yaml` — which the file's own comment at line 43 already says is
+the right number — makes this object a no-op and removes the brake entirely.
+That is a one-line, obviously-correct-looking change, and it is the change that
+arms the delete pass. So the `keep` annotation (§5 step 3) has to land **before**
+anyone corrects that value, not in the same window.
+
+Adopting the claims is still the right chart change, but for a different reason:
+`postgres.existingClaim` / `scanHistory.existingClaim`, rendered only when unset,
+keep production's 300Gi and its StorageClass out of the chart's control instead
+of hardcoding infra01 into it. It is not a workaround for an unchangeable field.
 
 ### 1.3 The Deployments roll anyway
 
@@ -252,7 +284,7 @@ of them was described as "the single most dangerous line in the diff":
 | `STARGATE_DRY_RUN` is dropped, silently enabling execution | rendered with `value: "true"`, identical to live |
 | images in stored values are `:latest` | stored values are `:latest`, but the render pins all four digests — they match the running pods once #250 is applied |
 | `ServiceAccount/stargate-frontend` is rendered twice, with an oauth annotation pointing at a non-existent Route | rendered once, no annotation (revision 7's stored manifest does contain the duplicate — the chart has since been fixed) |
-| `stargate-postgres-pvc`: chart asks 40Gi, live 80Gi | chart asks 80Gi, live **300Gi** — and the deciding field is `storageClassName`, not size |
+| `stargate-postgres-pvc`: chart asks 40Gi, live 80Gi | chart asks 80Gi, live **300Gi** — the patch is a rejected **shrink**, not a StorageClass change; `stargate-scan-history-pvc` is not patched at all |
 
 The structural blocker the document named — `api.env` being a literal map with
 no way to express `valueFrom` — is also fixed: `api.extraEnv` exists and the
@@ -264,8 +296,9 @@ deletes, and it does not abort the Deployments.
 
 ## 3. If it went through
 
-After the ownership conflict and both PVCs are cleared (§5), and with #250
-applied so the image pins match production, a successful upgrade would do:
+After the ownership conflict is cleared and the one PVC that differs is dealt
+with (§5), and with #250 applied so the image pins match production, a
+successful upgrade would do:
 
 - **`api` rolls** (2 replicas): ten env entries appear, two refs become
   optional. Same image either way, so the restart is cosmetic. **Without #250**
@@ -353,8 +386,10 @@ need approval.
 4. **Adopt the PVCs rather than resize them.** Add `postgres.existingClaim` and
    `scanHistory.existingClaim` to the templates, default them empty (so
    greenfield installs still get PVCs), and set both to the live claim names in
-   `values-infra01.yaml`. Setting `postgres.storage: 300Gi` alone does not work:
-   `storageClassName` is the field that cannot change.
+   `values-infra01.yaml`. Do this for control, not because the PVC cannot be
+   fixed: `postgres.storage: 300Gi` alone *would* work (the patch is a size
+   change, and `storageClassName` is in neither manifest), and that is exactly
+   why it must not be done before step 3.
 
 5. **Correct the live `PrometheusRule` in the meantime**, since it is a real
    silent alert and a one-line change that needs no upgrade — but it *is* a
