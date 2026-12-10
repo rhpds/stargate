@@ -1,7 +1,10 @@
 # Classification accuracy: the measured errors, and the plan
 
-**Status:** proposal. Nothing in this document has been implemented. It is a
-plan for work that has not started.
+**Status:** proposal, partly implemented. C1 is live in production (PR #247,
+bridged by #248). C3's inputs merged on 10 December (#254, #255, #257, #258)
+but it still has no reason code. C2, C4, C5, C6 and C7 are plan. The
+[10 December review](classification-roadmap-review-2026-12-10.html) records
+what is code, what is deployed, and which numbers those merges move.
 **Measured:** 9 December 2026, one read-only pull against production. Window is
 the preceding 7 days (2–9 Dec) unless a line says 30 days.
 **Companion documents:** [Top failures, 8 Dec](top-failures-2026-12-08.md)
