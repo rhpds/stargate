@@ -3,11 +3,11 @@
 **Status:** proposal, partly implemented. C1 is live in production (PR #247,
 bridged by #248). C3's inputs merged on 10 December (#254, #255, #257, #258)
 but it still has no reason code. C2, C4, C5, C6 and C7 are plan. The
-[10 December review](classification-roadmap-review-2026-12-10.html) records
+[10 December review](../reports/classification-roadmap-review-2026-12-10.html) records
 what is code, what is deployed, and which numbers those merges move.
 **Measured:** 9 December 2026, one read-only pull against production. Window is
 the preceding 7 days (2–9 Dec) unless a line says 30 days.
-**Companion documents:** [Top failures, 8 Dec](top-failures-2026-12-08.md)
+**Companion documents:** [Top failures, 8 Dec](../reports/top-failures-2026-12-08.md)
 answers *what breaks*. This document answers *why the label we attach to it is
 sometimes wrong* — and, for E7, *what that label authorizes*. [Taxonomy registry
 gap](taxonomy-registry-gap.md) covers the
@@ -756,7 +756,7 @@ C6 sets the precision baseline that would make such a claim meaningful.
 
 ## 8. Reproducing the measurements
 
-All read-only. See [Read-only DB Access](read-only-db-access.md); the queries
+All read-only. See [Read-only DB Access](../operating/read-only-db-access.md); the queries
 below were run through `oc exec deploy/stargate-postgres -- psql`.
 
 ```sql

@@ -3,7 +3,7 @@
  *
  * ONE question: "Is anything on fire right now?" — answered in headlines,
  * every number drills to its evidence, RAG is consistent and labeled.
- * Per docs/frontend-redesign-plan.md §2/§3/§5.
+ * Per docs/intelligence/frontend-redesign-plan.md §2/§3/§5.
  */
 
 import { Link } from 'react-router-dom';

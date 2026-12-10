@@ -5,7 +5,7 @@ Every example response below came from a real call against production
 (Nov 6 2026). Copy the questions into your agent as-is — that's the
 point.
 
-This is the companion to `docs/stargate-mcp-agent-guide.md` (connection
+This is the companion to `docs/agents/stargate-mcp-agent-guide.md` (connection
 setup, security model). This doc answers: *"I have a key — now what do
 I actually ask?"*
 

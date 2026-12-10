@@ -365,7 +365,7 @@ def _with_route_probes(collected: List[CollectedEvidence], quiet: bool) -> List[
     request, and collection has always been read-only topology. When enabled,
     the probe result becomes the sole source for ``health_endpoint_returns_200``;
     without it that criterion stays unobserved and route-ready resolves
-    indeterminate (see docs/evidence-observation-semantics.md).
+    indeterminate (see docs/intelligence/evidence-observation-semantics.md).
 
     Routes with no ready endpoints are skipped — the request would only burn the
     timeout, and ``service_has_no_endpoints`` is already the observed failure.

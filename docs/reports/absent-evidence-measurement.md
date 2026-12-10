@@ -105,7 +105,7 @@ with the sign flipped, and it means "make missing keys true" is not a fix.
   both the same way. **P0.3 must be paired with explicit negative observations**
   (e.g. `namespace_exists: false` with a reason for a 404, versus a
   `resource_observed: false` for a timeout/permission error). Otherwise a deleted
-  namespace stops failing and no one can tell why. `docs/evidence-observation-semantics.md`
+  namespace stops failing and no one can tell why. `docs/intelligence/evidence-observation-semantics.md`
   already states this contract; production collectors do not meet it.
 - Reclamation handling (`engine/lifecycle.py`) only covers `namespace_missing`.
   The vm/storage/deployment absence failures above are the same teardown signal

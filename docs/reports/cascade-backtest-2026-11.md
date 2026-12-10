@@ -1,7 +1,7 @@
 # Cascade Backtest — Phase 0, Round 1 (Nov 12 2026)
 
 **First offline validation of Cascade's compression decisions against
-StarGate's ground truth.** Implements [cascade-shadow-validation-plan.md](cascade-shadow-validation-plan.md)
+StarGate's ground truth.** Implements [cascade-shadow-validation-plan.md](../strategy/cascade-shadow-validation-plan.md)
 Phase 0 against the production proof engine (`cascade-compression` 0.1.0 —
 the artifact deployed on infra01). Harness: `scripts/cascade_backtest.py`
 (stdlib-only, runs under Cascade's own venv; corpus extracted read-only

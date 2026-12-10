@@ -10,7 +10,7 @@ A rendered reading view lives beside this file —
 table, the environment variables and the numbers of record per stage. That page
 was generated at a point in time and keeps its own diagram markup; this markdown
 file is the source of truth, and its diagrams are the Graphviz sources in
-[`docs/diagrams/`](diagrams/) rendered to committed SVG. When a stage changes,
+[`docs/diagrams/`](../diagrams/) rendered to committed SVG. When a stage changes,
 edit the `.dot` and regenerate — do not treat the HTML as the diagram source.
 
 The stages, in the order evidence travels:
@@ -39,7 +39,7 @@ treat one as a rename of the other.
 
 ## 0. The whole loop
 
-![The whole loop, stage 1 through 8](diagrams/stage-00-loop.svg)
+![The whole loop, stage 1 through 8](../diagrams/stage-00-loop.svg)
 
 The loop is deliberately **not** a straight line: a pass exits at Evaluate, and a
 failed verification re-enters Investigate rather than looping through
@@ -55,7 +55,7 @@ Two collectors with different clocks and different failure modes: the scanner
 (workload clusters, tiered) and the control-plane workers (AAP, Babylon,
 Poolboy, Sandbox API, Showroom, Tekton, Labagator, Demolition, Zerotouch).
 
-![Stage 1 Discover — scheduler threads, the scanner worker, and the API write path](diagrams/stage-01-discover.svg)
+![Stage 1 Discover — scheduler threads, the scanner worker, and the API write path](../diagrams/stage-01-discover.svg)
 
 **What it produces.** `runs` (one row per scan of one namespace, or per cluster
 for a tier-1 stage), `stages`, `evidence`, and a scan-history snapshot per tick
@@ -82,7 +82,7 @@ the control-plane REST collectors, and the two self-observation jobs.
 The place where tri-state lives. A criterion is `pass`, `fail`, or *not known*,
 and "not known" is never silently converted into either of the others.
 
-![Stage 2 Evaluate — entry and exit criteria, tri-state outcomes](diagrams/stage-02-evaluate.svg)
+![Stage 2 Evaluate — entry and exit criteria, tri-state outcomes](../diagrams/stage-02-evaluate.svg)
 
 **Rubrics, not code.** `rubrics/platform/*.yaml` — fourteen files: `namespace-ready`,
 `deployment-ready`, `route-ready`, `smoke-test-ready`, `showroom-healthy`,
@@ -105,7 +105,7 @@ distinction expressible in the first place.
 The smallest stage and the one that decides how much the rest costs. Three
 different correlations run at three different timescales.
 
-![Stage 3 Correlate — identity, event correlation, cross-source joins](diagrams/stage-03-correlate.svg)
+![Stage 3 Correlate — identity, event correlation, cross-source joins](../diagrams/stage-03-correlate.svg)
 
 **Identity is a join, not a guess.** `lab_mapper.refresh_lab_mappings()` runs in
 the API refresh loop and fills `lab_mappings` (catalog item, base type,
@@ -138,7 +138,7 @@ table on purpose.
 Deterministic first, model second, and the model is not allowed to invent a
 class that the taxonomy does not have.
 
-![Stage 4 Classify — deterministic taxonomy first, quality-gated LLM second](diagrams/stage-04-classify.svg)
+![Stage 4 Classify — deterministic taxonomy first, quality-gated LLM second](../diagrams/stage-04-classify.svg)
 
 **Where the taxonomy lives.** `failure-classes/*.yaml` — nine files, one per
 source family (`infrastructure`, `k8s-events`, `aap`, `alertmanager`,
@@ -165,7 +165,7 @@ class is a lie that propagates into every aggregate downstream.
 The only stage that spends money, so it is the only stage with an admission
 controller.
 
-![Stage 5 Investigate — nine admission checks, then the read-only agent](diagrams/stage-05-investigate.svg)
+![Stage 5 Investigate — nine admission checks, then the read-only agent](../diagrams/stage-05-investigate.svg)
 
 **Admission is the architecture.** `attention_classifier.should_auto_investigate`
 is a ladder of nine checks, laid out as steps 0–9 in the code (1 and 2 are one
@@ -205,7 +205,7 @@ disagrees with its own evidence is worse than an admitted gap.
 The investigation produces a diagnosis; this stage decides whether to believe it
 and whether it is the same problem somebody already knows about.
 
-![Stage 6 RCA and review — adjudication, known issues, causal chain](diagrams/stage-06-rca.svg)
+![Stage 6 RCA and review — adjudication, known issues, causal chain](../diagrams/stage-06-rca.svg)
 
 **Grading the grader.** Adjudication runs two blind reviewers and a judge only
 when enabled (`STARGATE_ADJUDICATION_REVIEWERS` / `_JUDGE`, plus a
@@ -242,7 +242,7 @@ cannot quietly become "we review these".
 Six independent checks across four numbered gates, in the order that fails
 cheapest first.
 
-![Stage 7 Remediate — six checks across four numbered gates](diagrams/stage-07-remediate.svg)
+![Stage 7 Remediate — six checks across four numbered gates](../diagrams/stage-07-remediate.svg)
 
 **Two tiers of remediation.** Kubernetes-native actions run against the workload
 cluster; RHDP-managed actions go through Anarchy/Poolboy. The lab's
@@ -271,7 +271,7 @@ than a postmortem.
 
 ## 8. Verify and publish
 
-![Stage 8 Verify and publish — the proof join and the event bus](diagrams/stage-08-verify.svg)
+![Stage 8 Verify and publish — the proof join and the event bus](../diagrams/stage-08-verify.svg)
 
 **Verification is a database join, not a promise.** `remediations.verification_eval_id`
 points at the evaluation that passed afterwards; if none does, the row says so.
@@ -300,7 +300,7 @@ has the freshness measurement this rule refers to.
 Several independent jobs share the same database and the same refresh loop. They
 are not stages of the above and should not be read as such.
 
-![The refresh-loop jobs that are not stages of the pipeline](diagrams/stage-09-loops.svg)
+![The refresh-loop jobs that are not stages of the pipeline](../diagrams/stage-09-loops.svg)
 
 Two of these deserve their own sentence because they are easy to mistake for the
 main pipeline:
@@ -332,7 +332,7 @@ main pipeline:
 ## 11. The invariants
 
 These are the rules that hold across every stage, and each one has a scar behind
-it in `docs/config-log.md`:
+it in `docs/operating/config-log.md`:
 
 1. **Unknown is not failure and not success.** Tri-state everywhere; optional
    criteria failing is `warn`, and `warn` is not a fault.
@@ -353,5 +353,5 @@ it in `docs/config-log.md`:
 - [diagrams.md](diagrams.md) — the same system at a coarser grain
 - [workflows.md](workflows.md) — provisioning and reclamation lifecycles
 - [investigation-workflow.md](investigation-workflow.md) — the agent in depth
-- [evidence-observation-semantics.md](evidence-observation-semantics.md) — why
+- [evidence-observation-semantics.md](../intelligence/evidence-observation-semantics.md) — why
   "not observed" is a first-class answer

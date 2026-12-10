@@ -5,7 +5,7 @@ Measured 2026-12-09 against production: 1,251 of 3,537 failing labs (35%) fail
 group. The most common recovery the platform records is the lab being reclaimed
 (24,480 of 35,804 fail→pass resolutions in 90 days), which is the same event
 `namespace_missing` scores as a defect. E1 in
-`docs/classification-roadmap.md` is exactly this: a reclaimed lab is not a
+`docs/intelligence/classification-roadmap.md` is exactly this: a reclaimed lab is not a
 broken lab, and calling it one inflates the failing-lab count every dashboard
 inherits.
 

@@ -160,7 +160,7 @@ class TestHelmMonitoring:
     def test_alert_thresholds_match_the_values_and_the_runbook(self):
         monitoring = (self.TEMPLATES / "monitoring.yaml").read_text()
         values = self._values("values.yaml")["monitoring"]
-        runbook = (PROJECT_DIR / "docs" / "runbook.md").read_text()
+        runbook = (PROJECT_DIR / "docs" / "operating" / "runbook.md").read_text()
         stale = values["tier3StaleSeconds"]
         never = values["tier3NeverScannedThreshold"]
         assert "{{ .Values.monitoring.tier3StaleSeconds }}" in monitoring
@@ -171,7 +171,7 @@ class TestHelmMonitoring:
     def test_every_alert_is_documented(self):
         import re
         monitoring = (self.TEMPLATES / "monitoring.yaml").read_text()
-        runbook = (PROJECT_DIR / "docs" / "runbook.md").read_text()
+        runbook = (PROJECT_DIR / "docs" / "operating" / "runbook.md").read_text()
         alerts = re.findall(r"- alert: (\w+)", monitoring)
         assert alerts, "no alerts found — the rule file or its indentation changed"
         missing = [a for a in alerts if f"`{a}`" not in runbook]

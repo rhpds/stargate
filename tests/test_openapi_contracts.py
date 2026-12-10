@@ -1,6 +1,6 @@
 """OpenAPI contract tests — the document must be true.
 
-Phase 1 of the frontend redesign (docs/frontend-redesign-plan.md §4):
+Phase 1 of the frontend redesign (docs/intelligence/frontend-redesign-plan.md §4):
 every endpoint the frontend consumes declares a response model, the
 OpenAPI spec becomes the single source of truth, and TS types generate
 from it. These tests pin the first family (capacity) and fail any

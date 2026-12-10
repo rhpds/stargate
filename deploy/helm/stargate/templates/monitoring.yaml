@@ -111,7 +111,7 @@ spec:
               cluster is labelled on the alert. A starved namespace is invisible
               to the aggregate scan rate — the batch stays full while one lab is
               skipped — which is exactly why this is measured per namespace. See
-              docs/cluster-fleet.md, "How the sweep is watched".
+              docs/operating/cluster-fleet.md, "How the sweep is watched".
 
         - alert: StarGateTier3NeverScanned
           expr: max by (cluster) (stargate_tier3_never_scanned) > {{ .Values.monitoring.tier3NeverScannedThreshold }}

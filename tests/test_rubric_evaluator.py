@@ -101,7 +101,7 @@ class TestEvaluateFail:
 
     def test_namespace_absent_evidence_is_indeterminate(self):
         # "Not observed" is not "failed": an empty evidence set cannot prove
-        # the namespace is gone (docs/evidence-observation-semantics.md).
+        # the namespace is gone (docs/intelligence/evidence-observation-semantics.md).
         result = evaluate_rubric(make_namespace_rubric(), {})
         assert result.outcome == StageOutcome.INDETERMINATE
         assert result.failure_class is None

@@ -23,7 +23,7 @@ scanned; the gap detectors query them directly instead.
 
 ## Component Diagram
 
-![StarGate component diagram](diagrams/architecture.svg)
+![StarGate component diagram](../diagrams/architecture.svg)
 
 Full set, including the event workflow and identity model:
 [diagrams.md](diagrams.md).
@@ -354,7 +354,7 @@ Live but **not** scanned — no credentials exist for them (measured 2026-11-23)
 
 `ocpv01` is the busiest provisioning cluster in the platform. Roughly a quarter
 of running labs are unscored as a result. The full inventory, method and
-caveats are in [`docs/cluster-fleet.md`](cluster-fleet.md); read that before
+caveats are in [`docs/operating/cluster-fleet.md`](cluster-fleet.md); read that before
 changing any cluster list.
 
 `ocpv05` no longer resolves (`api.ocpv05.dal10.infra.demo.redhat.com` is

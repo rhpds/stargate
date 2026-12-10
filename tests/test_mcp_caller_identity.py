@@ -1,6 +1,6 @@
 """MCP caller identity must belong to the request, not the process (P0.2).
 
-docs/review-2026-11-23.md P0.2: the key that authenticated an /mcp request
+docs/reports/review-2026-11-23.md P0.2: the key that authenticated an /mcp request
 was copied into ``os.environ["_MCP_CALLER_KEY"]`` so tool functions could
 attribute their work to the caller. A process global carries no request
 scope: concurrent callers overwrote each other, so a review could be signed

@@ -1,6 +1,6 @@
 # Helm values classification: the 43 differences, and where each one belongs
 
-`docs/helm-reconciliation.md` measured the gap between the chart and production
+`docs/operating/helm-reconciliation.md` measured the gap between the chart and production
 as of 2026-11-21 and recommended posture (c): *make the chart correct for fresh
 installs; never blind-upgrade production*. This document is the execution of
 that recommendation's values half. It classifies every difference found by

@@ -251,7 +251,7 @@ Same unit as the baseline: distinct failing labs per week.
 - Six clusters scanned; ocpv01 (244 labs) and ocpv02 (77) are absent.
   *(Update, later on 8 Dec: both clusters were onboarded after this measurement
   — durable scanner service accounts and the roster updated in all three
-  places; see `docs/config-log.md`. Their labs are in none of the numbers
+  places; see `docs/operating/config-log.md`. Their labs are in none of the numbers
   above, and will appear in the next window's measurement.)*
 - Warn is excluded throughout: 70,333 warn evaluations across 3,551 labs, led
   by `guest_agent_not_connected` at 3,521 labs / 64,805 warns — that criterion

@@ -1,6 +1,6 @@
 """Tag lifecycle rows: `evaluations.lifecycle_state`.
 
-Decision D1 (2026-12-09, docs/classification-roadmap.md) made teardown a
+Decision D1 (2026-12-09, docs/intelligence/classification-roadmap.md) made teardown a
 lifecycle outcome rather than a failure: a lab reclaimed by its owner
 evaluates `pass` with `lifecycle_state = 'reclaimed'` instead of failing
 `namespace_missing`. The tag is what separates "the lab is gone on purpose"

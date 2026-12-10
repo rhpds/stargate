@@ -4,8 +4,8 @@
 **Author: drafted Nov 12 2026; grounded in the live code audit (projector,
 collectors, constraint loader) and the documented capacity incidents**
 
-Related: [cascade-shadow-validation-plan.md](cascade-shadow-validation-plan.md)
-(signal-quality input), [incident-validation-2026-10.md](incident-validation-2026-10.md)
+Related: [cascade-shadow-validation-plan.md](../strategy/cascade-shadow-validation-plan.md)
+(signal-quality input), [incident-validation-2026-10.md](../reports/incident-validation-2026-10.md)
 (validation methodology), Friday's retention release (Phase 3 rides it).
 
 ---

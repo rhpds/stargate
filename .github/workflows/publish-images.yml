@@ -1,7 +1,7 @@
 name: Publish Images
 
 # The chart is installable only if the images are pullable. Until this existed,
-# `docs/install.md` began with "the chart does not build or publish images" and
+# `docs/operating/install.md` began with "the chart does not build or publish images" and
 # told the reader to run three `podman build` commands — which makes an install a
 # build-from-source project, not an install.
 #

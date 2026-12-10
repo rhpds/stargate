@@ -1,7 +1,7 @@
 # StarGate — diagrams
 
 Canonical, renderable diagrams. Every diagram is Graphviz DOT in
-[`docs/diagrams/`](diagrams/), rendered to a committed SVG that GitHub and
+[`docs/diagrams/`](../diagrams/), rendered to a committed SVG that GitHub and
 Confluence both display. The `.dot` file is the source of truth — edit it, then
 regenerate:
 
@@ -9,7 +9,7 @@ regenerate:
 cd frontend && npm run diagrams
 ```
 
-`docs/architecture.md`, `docs/workflows.md` and `docs/workflow-architecture.md`
+`docs/operating/architecture.md`, `docs/operating/workflows.md` and `docs/operating/workflow-architecture.md`
 embed the same SVGs; this file holds the full set at a coarser grain, plus the
 subsystems that are not stages of the failure pipeline.
 
@@ -17,7 +17,7 @@ subsystems that are not stages of the failure pipeline.
 
 ## 1. Architecture
 
-![StarGate fleet architecture — sources, collection, engine, surfaces, consumers](diagrams/fleet-architecture.svg)
+![StarGate fleet architecture — sources, collection, engine, surfaces, consumers](../diagrams/fleet-architecture.svg)
 
 **Boundary:** StarGate holds a read-only `cluster-reader` credential and never
 reads Secrets. Credential verification is an external, time-boxed audit that
@@ -27,7 +27,7 @@ posts counts and hashes only.
 
 ## 2. Event workflow — detect → classify → investigate → verify
 
-![Event workflow — detect, classify, investigate, adjudicate, remediate, verify](diagrams/event-workflow.svg)
+![Event workflow — detect, classify, investigate, adjudicate, remediate, verify](../diagrams/event-workflow.svg)
 
 ---
 
@@ -36,7 +36,7 @@ posts counts and hashes only.
 The three identifiers that make cross-source questions possible — and the
 reason lab-level features need `lab_code` rather than run namespace.
 
-![Identity and joins — guid to namespace to run to evidence to evaluation](diagrams/identity-joins.svg)
+![Identity and joins — guid to namespace to run to evidence to evaluation](../diagrams/identity-joins.svg)
 
 **Join keys:** `lab_code` (property), `run_id` (scan), `evidence.run_id`
 (observations), `credential sha256[:16]` (values, never stored), `guid`
@@ -46,7 +46,7 @@ reason lab-level features need `lab_code` rather than run namespace.
 
 ## 4. Deployment topology
 
-![Deployment topology — namespace stargate on infra01](diagrams/deployment.svg)
+![Deployment topology — namespace stargate on infra01](../diagrams/deployment.svg)
 
 **Where the write path is:** the API is the only writer. Collectors hand
 normalized evidence to `POST /runs/{id}/stages/{stage}/evidence`; nothing in
@@ -63,7 +63,7 @@ The stage diagrams draw "collectors" as a box. They are nine read-only
 collectors with different clocks, different credentials, and different failure
 modes, and none of them writes to the database directly.
 
-![Collectors — workload cluster tiers, OpenShift probes, control-plane REST collectors, and the self-observation jobs](diagrams/collectors.svg)
+![Collectors — workload cluster tiers, OpenShift probes, control-plane REST collectors, and the self-observation jobs](../diagrams/collectors.svg)
 
 **Reader, not writer.** Every collector ends at `normalized evidence`
 (`CollectedEvidence`, tri-state keys) which travels the API write path. The two
@@ -78,7 +78,7 @@ fetches the route once and records `health_endpoint_returns_200` as
 probing the nested cluster's own `/readyz` on 6443 — the only observation that
 does not need credentials StarGate does not have. Both are the difference
 between `INDETERMINATE` and a real answer; see
-[evidence-observation-semantics.md](evidence-observation-semantics.md).
+[evidence-observation-semantics.md](../intelligence/evidence-observation-semantics.md).
 
 **`collectors/tekton/pipeline_simulator.py` is not a collector.** It runs the
 SDF pipeline in-process against fixtures, with no cluster and no API server.
@@ -90,7 +90,7 @@ SDF pipeline in-process against fixtures, with no cluster and no API server.
 The write path waits for nobody. That sentence is the whole design, and the
 diagram is what it costs.
 
-![Event bus — emit, nanoagent pipeline, synchronous persist, off-thread dispatch to five consumers](diagrams/event-bus.svg)
+![Event bus — emit, nanoagent pipeline, synchronous persist, off-thread dispatch to five consumers](../diagrams/event-bus.svg)
 
 **Two different guarantees.** The event row in `source_events` is written on the
 caller's thread, before dispatch — so an event that was emitted is always
@@ -117,7 +117,7 @@ the caller while it happens.
 vocabulary. Two resolvers, two closed enums, one rule: observed failure wins,
 and everything unobserved is `INDETERMINATE` rather than `False`.
 
-![Outcome contracts — tri-state evidence keys resolved into ProvisionOutcome and ReclamationOutcome](diagrams/outcome-contracts.svg)
+![Outcome contracts — tri-state evidence keys resolved into ProvisionOutcome and ReclamationOutcome](../diagrams/outcome-contracts.svg)
 
 **Disappearance is not a verdict.** `RECLAIMED` requires either an explicit
 destroy-job success or the full corroborated set — subject gone *and* namespace
@@ -141,7 +141,7 @@ guess at a vocabulary change.
 `api/mcp_server.py` exposes the platform's read surfaces to any agent over
 Streamable HTTP at `/mcp`. It is stateless — any replica serves any call.
 
-![MCP request path — agent to oauth route to API key to stateless MCP server to read-only tools to the database](diagrams/mcp-request-path.svg)
+![MCP request path — agent to oauth route to API key to stateless MCP server to read-only tools to the database](../diagrams/mcp-request-path.svg)
 
 **Read-only by construction.** No tool mutates. There is no remediation, no
 executor, no write verb on the surface. `oc_read` is not exposed here at all:
@@ -156,8 +156,8 @@ wide query cannot blow an agent's context. `ask()` is the one natural-language
 tool — grounded in live data with cited sources, and it says when it does not
 know rather than synthesising.
 
-See [stargate-mcp-agent-guide.md](stargate-mcp-agent-guide.md) and
-[mcp-tool-cookbook.md](mcp-tool-cookbook.md) for the tool catalog.
+See [stargate-mcp-agent-guide.md](../agents/stargate-mcp-agent-guide.md) and
+[mcp-tool-cookbook.md](../agents/mcp-tool-cookbook.md) for the tool catalog.
 
 ---
 
@@ -167,7 +167,7 @@ See [stargate-mcp-agent-guide.md](stargate-mcp-agent-guide.md) and
 answers a different question: *is tier 1 alive*. `api/tier3_freshness.py`
 answers the expensive one, per namespace.
 
-![Tier-3 freshness — live namespace set, max started_at per namespace, per-cluster sweep age, published gauges and the warning threshold](diagrams/tier3-freshness.svg)
+![Tier-3 freshness — live namespace set, max started_at per namespace, per-cluster sweep age, published gauges and the warning threshold](../diagrams/tier3-freshness.svg)
 
 **The definition, and why it is phrased that way.**
 

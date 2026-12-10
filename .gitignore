@@ -59,6 +59,7 @@ podman-compose.local.yml
 fixtures/live-*/
 runs/
 docs/archive/
-docs/pitch-kit.md
+# Pitch kit is a local draft: internal positioning and pricing, not published.
+docs/strategy/pitch-kit.md
 docs/confluence/
 openapi.json

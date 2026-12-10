@@ -56,7 +56,7 @@ chart now requests 1 and limits 3.
 The interval is a target, not the achieved rate. One tier-3 batch costs
 tens of seconds per namespace and five workers share a single-CPU-limited pod,
 so a full sweep measured 0.5 h on ocpv03 to 4.2 h on ocpv07 (2026-11-23). See
-`docs/cluster-fleet.md` for the measurements and `docs/configuration.md` for
+`docs/operating/cluster-fleet.md` for the measurements and `docs/operating/configuration.md` for
 the knobs.
 | Babylon control plane | 3m | worker → AnarchySubjects, ResourcePools, lab mappings | continuous |
 | Labagator | 60s cache | REST | catalog + sessions |
@@ -254,4 +254,4 @@ currently reach nobody (the known operational gap).
   any day
 - Post-release: `scripts/confluence_sync.py` refreshes the doc mirror
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for the full working rules.
+See [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full working rules.

@@ -171,7 +171,7 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
 </aside>
 <main>
   <p class="meta"><strong>Reviewed:</strong> 10 December 2026 ·
-  <strong>Against:</strong> <code>docs/classification-roadmap.md</code> at <code>5a8909d</code> ·
+  <strong>Against:</strong> <code>docs/intelligence/classification-roadmap.md</code> at <code>5a8909d</code> ·
   <strong>Production:</strong> image built 09 Dec 21:12Z, pods started 21:20Z ·
   read-only queries against the evidence store</p>
   <h1>The classification roadmap, reviewed</h1>
@@ -381,7 +381,7 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
   </svg></div>
   <figcaption>The three exits from a stored failure. Sizes: the 24 h census (8,001 failures), the
   lifecycle tag count observed today, and the absent-evidence estimate from
-  <code>docs/absent-evidence-measurement.md</code> (96 of 399, 95% interval 19.9–28.3%). Click to zoom.</figcaption>
+  <code>docs/reports/absent-evidence-measurement.md</code> (96 of 399, 95% interval 19.9–28.3%). Click to zoom.</figcaption>
 </figure>
 
     <figure data-diagram="manufactured-by-stage">
@@ -431,7 +431,7 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
   <figcaption>Absent-derived share of sampled failures by stage, 24 h to 2026-12-09 22:46 UTC, with the
   stage&rsquo;s failing evaluations per day. The defect is concentrated exactly in the stages C1 does
   <em>not</em> tag today — which is why the two fixes overlap and why neither one&rsquo;s metric is
-  clean on its own. Source: <code>docs/absent-evidence-measurement.md</code>.</figcaption>
+  clean on its own. Source: <code>docs/reports/absent-evidence-measurement.md</code>.</figcaption>
 </figure>
   </section>
 
@@ -488,7 +488,7 @@ footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1rem;color
   <section id="repro">
     <h2>Reproducing</h2>
 <pre><code># the document under review, and what changed since it was written
-git log --oneline -- docs/classification-roadmap.md
+git log --oneline -- docs/intelligence/classification-roadmap.md
 git show --stat 5a8909d
 
 # C2: the one line that names 100% of the largest class
@@ -513,7 +513,7 @@ oc exec deploy/stargate-postgres -- psql -U stargate -d stargate -c \
   </section>
 
   <footer>
-    Source: <code>docs/classification-roadmap.md</code>, <code>docs/absent-evidence-measurement.md</code>,
+    Source: <code>docs/intelligence/classification-roadmap.md</code>, <code>docs/reports/absent-evidence-measurement.md</code>,
     <code>evaluations</code> (read-only, 10 December 2026) ·
     the markdown roadmap remains the source of truth; this page is a review of it, not a replacement ·
     production at <code>stargate-api-368-build</code> (09 Dec 21:12Z) ·

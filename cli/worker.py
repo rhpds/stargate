@@ -187,7 +187,7 @@ def select_namespace_batch(
     the wrong side of the cursor is skipped indefinitely, and nothing in the
     aggregate scan rate shows it — measured 2026-11-23 22:45Z, nine live
     namespaces were 5–6 h old on clusters whose throughput implied a one-hour
-    sweep (docs/cluster-fleet.md).
+    sweep (docs/operating/cluster-fleet.md).
 
     Ordering by the attempt timestamp instead of by position removes the
     whole class: the next batch is the least recently attempted namespaces,

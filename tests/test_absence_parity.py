@@ -9,7 +9,7 @@ message, criteria results and the normalized evidence dict.
 One deliberate present-only difference is pinned below rather than fuzzed:
 main's normalizer emitted ``clone_duration_acceptable`` and
 ``inference_latency_acceptable`` as ``True`` constants for criteria no
-collector observes. Those keys are deleted (docs/evidence-observation-semantics.md,
+collector observes. Those keys are deleted (docs/intelligence/evidence-observation-semantics.md,
 "Synthesized criteria"). The exclusion is asserted explicitly, so it cannot
 mask any other divergence.
 

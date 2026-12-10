@@ -3,7 +3,7 @@
 `oc get route` proves a Route exists and is admitted. It cannot prove the
 application answers. `health_endpoint_returns_200` therefore stays unobserved,
 and the rubric resolves the stage INDETERMINATE — correctly, because nothing
-ever checked (see docs/evidence-observation-semantics.md, "Corrected evidence
+ever checked (see docs/intelligence/evidence-observation-semantics.md, "Corrected evidence
 boundaries"). This module is the approved probe collector that closes that gap.
 
 Result contract, one CollectedEvidence per probe, ``resource_kind="HttpProbe"``:

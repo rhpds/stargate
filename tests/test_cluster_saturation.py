@@ -1,6 +1,6 @@
 """Tests for cluster saturation correlation (engine/cluster_saturation.py).
 
-Scenarios mirror the documented incidents in docs/incident-validation-2026-10.md:
+Scenarios mirror the documented incidents in docs/reports/incident-validation-2026-10.md:
 - SATURATED cluster: rate spike + diverse classes + lab differential (ocpv08, Oct 13-14)
 - HEALTHY cluster: no signals
 - CONTENT BUG: one lab failing on every cluster — must NOT fire (no differential)

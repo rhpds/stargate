@@ -20,8 +20,8 @@ Continuous operations platform for Red Hat Demo Platform (RHDP) — watches the 
 - **Control-Plane Monitoring** — Babylon WorkshopProvision conditions distinguish failed/stalled provisions from successful empty results; all 4 AAP controllers collected
 - **Outcome Contracts** — `provisioning-outcome/v1` and `reclamation-outcome/v1`: explicit, evidence-verified lifecycle outcomes with tri-state evidence semantics (observed/unobserved/indeterminate)
 - **Causal Chains** — symptom → evidence → diagnosis → adjudication → action → remediation → verification eval, with `missing_legs` reporting what is not yet proven
-- **Diagrams** — architecture, event workflow, identity/joins, deployment topology: [docs/diagrams.md](docs/diagrams.md)
-- **MCP Server** — 29 tools (27 query + 2 review) including natural-language `ask` (hybrid retrieval over the indexed docs tree, the failure taxonomy, and live operational surfaces) at `/mcp`; any MCP-compatible agent can query the platform in plain English — including the discovery tools (`list_investigations`, `list_pending_actions`, `get_provisioning_summary`) so an agent can find what needs attention without knowing IDs first; see [docs/stargate-mcp-agent-guide.md](docs/stargate-mcp-agent-guide.md)
+- **Diagrams** — architecture, event workflow, identity/joins, deployment topology: [docs/operating/diagrams.md](docs/operating/diagrams.md)
+- **MCP Server** — 29 tools (27 query + 2 review) including natural-language `ask` (hybrid retrieval over the indexed docs tree, the failure taxonomy, and live operational surfaces) at `/mcp`; any MCP-compatible agent can query the platform in plain English — including the discovery tools (`list_investigations`, `list_pending_actions`, `get_provisioning_summary`) so an agent can find what needs attention without knowing IDs first; see [docs/agents/stargate-mcp-agent-guide.md](docs/agents/stargate-mcp-agent-guide.md)
 - **Change Correlation** — RHDP has no formal change management, so StarGate is the change record: GitHub PRs (merged + in review) and Jira tickets correlated against failure onset, path-matched to each lab's AgnosticV files
 - **Saturation Correlation** — the capacity-saturation signature (rate spike vs the cluster's own baseline + diverse symptom classes + labs failing here while passing elsewhere); validated against the documented Oct 13–14 2026 ocpv08 incident
 - **Platform Health Monitoring** — four loops watching what the platform depends on: LLM gateway model endpoints (15m), external dependencies (SSO/api.openshift.com/registry, 5m), storage headroom + OLM catalog freshness (5m), and saturation correlation. All persist as evaluations so degradation is a trend
@@ -146,7 +146,7 @@ All configuration via environment variables:
 
 The complete configuration reference, including investigation budgets, retention,
 WorkshopProvision collection, and functional-alignment feature gates, is in
-[docs/configuration.md](docs/configuration.md).
+[docs/operating/configuration.md](docs/operating/configuration.md).
 
 ## Data Sources
 
@@ -246,8 +246,8 @@ The triage pattern — discovery first, then drill, then act:
 4. list_pending_actions()                              # what awaits approval
 ```
 
-See [docs/stargate-mcp-agent-guide.md](docs/stargate-mcp-agent-guide.md) for
-the full guide, and [docs/mcp-tool-cookbook.md](docs/mcp-tool-cookbook.md)
+See [docs/agents/stargate-mcp-agent-guide.md](docs/agents/stargate-mcp-agent-guide.md) for
+the full guide, and [docs/agents/mcp-tool-cookbook.md](docs/agents/mcp-tool-cookbook.md)
 for per-tool examples — what to ask, what each tool returns.
 
 ## Roadmap
@@ -255,7 +255,7 @@ for per-tool examples — what to ask, what each tool returns.
 ### Done (Oct–Nov 2026)
 
 - [x] **Outcome contracts** — `provisioning-outcome/v1`, `reclamation-outcome/v1` with tri-state evidence.
-- [x] **Incident validation** — retrospective accuracy audits against documented incidents: detection 4/4, attribution gaps quantified honestly (`docs/incident-validation-2026-10.md`).
+- [x] **Incident validation** — retrospective accuracy audits against documented incidents: detection 4/4, attribution gaps quantified honestly (`docs/reports/incident-validation-2026-10.md`).
 - [x] **Saturation correlation** — rate-spike + symptom-diversity + lab-differential detector, validated on the documented Oct 13–14 ocpv08 incident.
 - [x] **Change correlation** — GitHub PRs (merged + in review) and Jira tickets vs failure onset. RHDP has no formal change management; this is the change record.
 - [x] **Platform health monitoring** — LLM gateway endpoints (15m), external dependencies (SSO/api/registry, 5m), storage headroom + OLM catalog freshness (5m), all persisted as evaluations.
@@ -267,8 +267,8 @@ for per-tool examples — what to ask, what each tool returns.
 - [x] **Evidence pipeline integrity** — fixed the silent ~1.6% evidence loss to random-ID collisions (56k dropped items) and the dead run-create race; both TDD'd and verified live.
 - [x] **Data retention** — run-detail cascade (90d), GeoLux streams (60d), DB size budget with warn events; the previously unbounded 43GB database now drains.
 - [x] **Revived snapshot persistence** — `scan_snapshots` sat empty (no DB URL, silent `except: pass`, no driver in the scanner image); all three fixed, history accumulating.
-- [x] **Advisory capacity forecaster** — resource profiles from AgnosticV specs, per-hour demand projection, `capacity-forecast/v1` contract (tri-state, RAG, advisory by construction), fleet supply from observed peak density, per-pool demand join with roadshow-cohort semantics, event-grouped demand (the Summit/RH1-scale view: cohort and summed bounds, peak concurrent from real session times), and the **authority gate** — which refused promotion on its first real evaluation (false greens), flagged the documented event-pool exhaustion with 34 days of knowable lead time on its second, and now reads PASS/eligible under the evidence-based scope declaration: demand-shock authority to the forecaster, supply-degradation to the saturation detector (`docs/capacity-forecaster-plan.md`).
-- [x] **Cascade Phase 0 backtest** — 2×2 engine matrix (both corpora × proof/OSS): hard gate PASS six times, compression 46.8–84.7%, the pin question answered empirically (`docs/cascade-backtest-2026-11.md`).
+- [x] **Advisory capacity forecaster** — resource profiles from AgnosticV specs, per-hour demand projection, `capacity-forecast/v1` contract (tri-state, RAG, advisory by construction), fleet supply from observed peak density, per-pool demand join with roadshow-cohort semantics, event-grouped demand (the Summit/RH1-scale view: cohort and summed bounds, peak concurrent from real session times), and the **authority gate** — which refused promotion on its first real evaluation (false greens), flagged the documented event-pool exhaustion with 34 days of knowable lead time on its second, and now reads PASS/eligible under the evidence-based scope declaration: demand-shock authority to the forecaster, supply-degradation to the saturation detector (`docs/intelligence/capacity-forecaster-plan.md`).
+- [x] **Cascade Phase 0 backtest** — 2×2 engine matrix (both corpora × proof/OSS): hard gate PASS six times, compression 46.8–84.7%, the pin question answered empirically (`docs/reports/cascade-backtest-2026-11.md`).
 - [x] **Frontend redesign** — the question-first IA: six primary pages (Overview / Provisioning / Capacity / Investigations / Reclamation / Knowledge), a Platform dropdown for StarGate's own machinery, verdict banners and tri-state strips on every page, rich hover on the capacity strip, and drawers for all click-in detail. The link audit checked every link against every route.
 - [x] **Investigations workflow** — the review queue works end-to-end: full diagnoses render from the list response (the expansion was fetching a non-existent endpoint), counts and load-more, newest-first sort, the approval queue loads (was timing out on 10,871 unbounded rows), and known-issue cards open a drawer with the full root cause and the affected-namespace list.
 - [x] **The knowledge loop is turning** — the first-ever human reviews produced 9 knowledge entries; approved diagnoses publish to the versioned knowledge base keyed `{catalog_item}:{failure_class}`, so an ephemeral sandbox no longer strands the entry. Retrieval is wired behind `STARGATE_GATE_KNOWLEDGE_RETRIEVAL` (on in production), and the agent prompt does not yet consume the match.
@@ -282,10 +282,10 @@ for per-tool examples — what to ask, what each tool returns.
 - [ ] **Adoption** — the platform works; usage is the remaining feature. MCP calls by the team, reviews flowing through the queue, knowledge compounding.
 - [ ] **Alert wiring** — `SlackConsumer` exists but no webhook is configured; monitors emit events nobody receives. One env var.
 - [ ] **Monitoring-gaps async** — the endpoint runs synchronous `oc` calls against the Babylon control-plane and times out (>120s); needs a kick-off-and-poll pattern.
-- [ ] **Three provisioning clusters have no scanner credentials** — ocpv01, ocpv02 and ocpv04 are live with 329 started labs between them and have never been scanned; see `docs/cluster-fleet.md`.
+- [ ] **Three provisioning clusters have no scanner credentials** — ocpv01, ocpv02 and ocpv04 are live with 329 started labs between them and have never been scanned; see `docs/operating/cluster-fleet.md`.
 - [ ] **Replay the remaining controllers** — prod0 in progress; event0 next; prod1/event1 behind bastion auth. Includes the deeper `archive/` directories (19GB on prod0 alone).
 - [ ] **Partner controller in live collection** — the replay exposed that the partner AAP is not among the 4 live-collected controllers.
-- [ ] **Cascade integration decision** — Monday Nov 16: OSS as shadow subject, proof as control (`docs/cascade-integration-design.md`).
+- [ ] **Cascade integration decision** — Monday Nov 16: OSS as shadow subject, proof as control (`docs/strategy/cascade-integration-design.md`).
 - [ ] **LLM model fleet** — ~10 models with 167 failed health checks each; verify it's the real issue before touching production.
 
 ### Medium-Term

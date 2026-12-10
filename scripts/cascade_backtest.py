@@ -2,7 +2,7 @@
 """Cascade Phase 0 backtest — run the replay corpus through Cascade's nano
 pipeline offline and audit the decisions against known outcomes.
 
-Implements docs/cascade-shadow-validation-plan.md Phase 0:
+Implements docs/strategy/cascade-shadow-validation-plan.md Phase 0:
   - suppression safety on the documented-incident hold-out set (HARD GATE:
     zero suppressions, at least one survivor per incident)
   - suppression rate on self-resolved patterns (ground truth from
@@ -43,7 +43,7 @@ def wilson(k, n, z=1.96):
 SEVERITY_MAP = {"critical": "critical", "high": "high", "medium": "medium",
                 "warning": "medium", "low": "low", "info": "info"}
 
-# Documented-incident hold-out windows (docs/incident-validation-2026-10.md).
+# Documented-incident hold-out windows (docs/reports/incident-validation-2026-10.md).
 # A suppression here is a finding, not a statistic.
 INCIDENT_WINDOWS = [
     ("sso_5xx_json_decode", "2026-10-21", "2026-10-23"),

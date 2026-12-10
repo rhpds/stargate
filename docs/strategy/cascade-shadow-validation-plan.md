@@ -7,7 +7,7 @@
 footprints, incident-validation precedent); requires review by Kershaw**
 
 Related: [cascade-integration-design.md](cascade-integration-design.md) §6
-gate 4; [incident-validation-2026-10.md](incident-validation-2026-10.md)
+gate 4; [incident-validation-2026-10.md](../reports/incident-validation-2026-10.md)
 (methodology this plan reuses).
 
 ---
