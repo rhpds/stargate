@@ -62,10 +62,12 @@ api:
     # states explicitly as its safe default.
     STARGATE_GATE_SOURCE_INGESTION: "true"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
-    # The investigation feed only. It posts one message per diagnosed finding
-    # (~5/day) with a root cause and a remediation, and the raw evaluation
-    # stream stays off on purpose: that path would be ~3,400 messages a day.
-    STARGATE_GATE_SLACK_DELIVERY: "true"
+    # Parked on 2026-12-11: the workspace does not allow creating incoming
+    # webhooks, so there is no URL to point this at. The plumbing below
+    # (Secret key, dedup, retry) is merged and inert; flip this to "true" the
+    # day a webhook exists. With no webhook every row would fail permanently
+    # at delivery, which is why the gate stays off rather than on.
+    STARGATE_GATE_SLACK_DELIVERY: "false"
     STARGATE_GATE_JIRA_DRAFTING: "false"
     STARGATE_GATE_JIRA_EXECUTION: "false"
     STARGATE_GATE_KNOWLEDGE_RETRIEVAL: "true"

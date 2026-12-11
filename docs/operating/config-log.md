@@ -2125,3 +2125,18 @@ Until this ships, the running worker image still gates its own queueing, so
 enabling the feed on the current release also needs
 `STARGATE_GATE_SLACK_DELIVERY=true` on `stargate-worker`, not just the api.
 That is a config change (`oc set env`), not a release.
+
+**16:40, parked.** The workspace does not allow members to create incoming
+webhooks, so there is no URL to point the feed at. `values-infra01.yaml` keeps
+`STARGATE_GATE_SLACK_DELIVERY: "false"` and the rest of this entry stands as
+plumbing that is merged and inert: the Secret key is optional, queueing is
+ungated and cheap (~5 rows/day), and delivery does nothing while the gate is
+off. Flipping the gate to `"true"` is the whole enablement step, and it should
+only be flipped once `stargate-secrets`/`slack-webhook-url` exists — with no
+webhook every row fails permanently at delivery instead of waiting.
+
+The measurement above is still the reason to be careful when it does get
+enabled: the investigation feed is ~5/day, the raw event feed would be ~3,400.
+If a workspace ever allows only bot tokens, `deliver_slack` posts to a webhook
+URL as-is and would need a `chat.postMessage` path instead; nothing was built
+for that.
