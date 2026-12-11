@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
+import json
+
 import pytest
 
-from db.models import InvestigationRecord, SourceEvent
+from db.models import InvestigationRecord, NotificationDelivery, SourceEvent
 from engine.functional_alignment import (
     bounded_evidence, claim_source_events, create_jira_draft, detect_trends,
     evidence_hash, ingest_aap_failures, publish_reviewed_knowledge,
@@ -272,6 +274,152 @@ def test_notification_delivery_deduplicates(db):
 def test_transient_diagnosis_does_not_notify(db):
     inv = investigation(db, trust_dimensions={"verdict": "TRANSIENT"})
     assert queue_slack_delivery(db, inv) is None
+
+
+class _SlackResponse:
+    headers = {"x-slack-req-id": "req-test-1"}
+
+
+def _capture_slack(monkeypatch, *, raises=None):
+    """Point the webhook at a lambda and return the dict it fills in."""
+    from engine.functional_alignment import urllib
+    captured = {}
+
+    def fake_urlopen(request, timeout=0):
+        captured["payload"] = json.loads(request.data)
+        captured["timeout"] = timeout
+        if raises is not None:
+            raise raises
+        return _SlackResponse()
+
+    monkeypatch.setenv("STARGATE_SLACK_WEBHOOK_URL", "https://hooks.slack.test/services/x")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return captured
+
+
+def test_deliver_slack_posts_the_diagnosis_and_marks_sent(db, monkeypatch):
+    from engine.functional_alignment import deliver_slack
+    captured = _capture_slack(monkeypatch)
+    inv = investigation(db)
+    row = queue_slack_delivery(db, inv)
+
+    assert deliver_slack(db, row.id) == {"sent": True}
+
+    db.refresh(row)
+    assert row.status == "sent" and row.sent_at is not None
+    assert row.next_attempt_at is None
+    assert row.external_message_id == "req-test-1"
+    text = captured["payload"]["blocks"][0]["text"]["text"]
+    # The message has to carry the things a human acts on: what broke, where,
+    # why, and what to do about it.
+    assert "route53_failed" in text
+    assert "guid-abc" in text and "ocpv09" in text
+    assert "DNS quota" in text and "Increase quota" in text
+
+
+def test_deliver_slack_is_idempotent(db, monkeypatch):
+    from engine.functional_alignment import deliver_slack
+    _capture_slack(monkeypatch)
+    row = queue_slack_delivery(db, investigation(db))
+
+    assert deliver_slack(db, row.id)["sent"] is True
+    assert deliver_slack(db, row.id)["deduplicated"] is True
+
+
+def test_deliver_slack_without_a_webhook_fails_permanently(db, monkeypatch):
+    from engine.functional_alignment import deliver_slack
+    monkeypatch.delenv("STARGATE_SLACK_WEBHOOK_URL", raising=False)
+    row = queue_slack_delivery(db, investigation(db))
+
+    assert deliver_slack(db, row.id) == {"sent": False, "permanent": True}
+    db.refresh(row)
+    assert row.status == "failed_permanent" and "not configured" in row.last_error
+
+
+def test_failed_send_schedules_a_retry(db, monkeypatch):
+    from engine.functional_alignment import deliver_slack
+    _capture_slack(monkeypatch, raises=urllib_error())
+    row = queue_slack_delivery(db, investigation(db))
+
+    assert deliver_slack(db, row.id)["status"] == "retry"
+    db.refresh(row)
+    assert row.status == "retry" and row.next_attempt_at is not None
+
+
+def test_a_row_stuck_in_sending_is_still_deliverable(db, monkeypatch):
+    from engine.functional_alignment import deliver_slack
+    _capture_slack(monkeypatch)
+    row = queue_slack_delivery(db, investigation(db))
+    # What a pod killed mid-POST leaves behind: status "sending" forever.
+    row.status, row.attempt_count = "sending", 1
+    row.next_attempt_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db.commit()
+
+    assert deliver_slack(db, row.id)["sent"] is True
+    db.refresh(row)
+    assert row.status == "sent"
+
+
+def test_repeated_signature_is_suppressed_for_twelve_hours(db):
+    first = investigation(db, job_id="flap-1")
+    row = queue_slack_delivery(db, first)
+    row.status, row.sent_at = "sent", datetime.now(timezone.utc)
+    db.commit()
+
+    same_lab_and_class = investigation(db, job_id="flap-2")
+    assert queue_slack_delivery(db, same_lab_and_class) is None
+
+    row.sent_at = datetime.now(timezone.utc) - timedelta(hours=13)
+    db.commit()
+    assert queue_slack_delivery(db, same_lab_and_class) is not None
+
+
+def test_different_failure_class_is_not_suppressed(db):
+    row = queue_slack_delivery(db, investigation(db, job_id="a"))
+    row.status, row.sent_at = "sent", datetime.now(timezone.utc)
+    db.commit()
+
+    other = investigation(db, job_id="b", failure_class="namespace_missing")
+    assert queue_slack_delivery(db, other) is not None
+
+
+def test_the_raw_event_slack_consumer_stays_unregistered():
+    """The investigation feed is the only Slack path on purpose.
+
+    SlackConsumer posts one message per raw evaluation failure, which measured
+    24,004 events against a priority >= 4.0 bar in seven days. Enabling it
+    instead of, or alongside, the diagnosis feed turns the channel into a
+    firehose; this test makes that a deliberate decision rather than a
+    registration nobody noticed.
+    """
+    from api.routers import _shared
+    assert [c.name for c in _shared._event_bus.consumers if c.name == "slack"] == []
+
+
+def test_the_completion_path_queues_even_when_the_delivery_gate_is_off(db, monkeypatch):
+    """Delivery and queueing are separate decisions.
+
+    An investigation completes in the worker; delivery runs in the api. Gating
+    the queue on the delivery gate meant disabling Slack discarded findings
+    instead of parking them.
+    """
+    from db.repository import complete_investigation, create_investigation
+    monkeypatch.delenv("STARGATE_GATE_SLACK_DELIVERY", raising=False)
+    create_investigation(db, job_id="inv-queue", lab_code="sandbox-q-ocp4-cluster",
+                         cluster="ocpv09", failure_class="route53_failed")
+
+    complete_investigation(db, "inv-queue", analysis="Tenant DNS quota exhausted",
+                           root_cause="DNS quota",
+                           trust_dimensions={"verdict": "ACTIONABLE"})
+
+    rows = db.query(NotificationDelivery).all()
+    assert len(rows) == 1
+    assert rows[0].status == "pending"
+
+
+def urllib_error():
+    import urllib.error
+    return urllib.error.URLError("connection reset")
 
 
 def test_only_reviewed_diagnosis_can_publish_knowledge(db):

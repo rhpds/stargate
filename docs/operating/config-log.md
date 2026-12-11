@@ -2063,3 +2063,65 @@ release form already prevents that — images are built from the merge commit an
 `values-infra01.yaml` pins them in the same commit — but a chart-only
 `helm upgrade` from a checkout whose image is older than this commit would
 break production, so it is written down rather than assumed.
+
+## 2026-12-11 ~16:05 — the Slack channel opens, and only diagnoses may speak in it
+
+Not a release. The gate flips in the chart; the webhook is a Secret, created
+when the channel's incoming webhook exists. Nothing posts until both are done.
+
+The StarGate Slack channel is live. Before enabling anything, three senders were
+measured against production data, and only one of them is fit for a channel with
+a human in it:
+
+| Sender | Trigger | 7-day volume |
+|---|---|---|
+| `SlackConsumer` (events bus) | raw `evaluation.failed` etc. at `priority >= 4.0` | 24,004 |
+| `deliver_slack` (investigations) | diagnosed finding, verdict not TRANSIENT/UNKNOWN | 31 |
+| `_notify_pending_approval` (actions) | remediation awaiting approval | ~0 |
+
+**The priority bar is not a filter.** Severity is a score with a default of 5
+for an unrecognised class, and a systemic event is `5 × 1.5 = 7.5`. Over the
+last seven days the failures split 10,379 at 5, 8,627 at 7.5, 1,816 at 6, and
+1,678 at 7 — nearly all of it above the 4.0 threshold. Enabling `SlackConsumer`
+would post roughly 3,400 messages a day.
+
+**The investigation path is a different population.** 106 investigations were
+created in the window: 70 TRANSIENT and 5 UNKNOWN are already suppressed by the
+existing verdict filter, leaving 31 that qualify — about five messages a day,
+each carrying a root cause and a remediation. That is the feed production now
+enables.
+
+Changed:
+
+- `api/templates/api.yaml` reads `STARGATE_SLACK_WEBHOOK_URL` from
+  `stargate-secrets`/`slack-webhook-url` with `optional: true`, so installs
+  without the Secret still render. The URL is a credential; it does not go in
+  values.
+- `values-infra01.yaml` sets `STARGATE_GATE_SLACK_DELIVERY: "true"`. The global
+  default in `values.yaml` stays `"false"`.
+- `queue_slack_delivery` now suppresses a repeat of the same
+  `(lab_code, failure_class)` for 12 hours. A flapping lab re-runs the
+  investigation and gets a new id, so per-investigation dedup alone would have
+  posted the same finding again every cycle.
+- Queueing is no longer gated; only delivery is. An investigation completes in
+  `stargate-worker` and delivery runs in `stargate-api`, and `db/repository.py`
+  used to require `STARGATE_GATE_SLACK_DELIVERY` in *both*. Turning the gate off
+  discarded the finding rather than holding it. Rows now accumulate in
+  `notification_deliveries` regardless, and the gate stops the POST.
+- `deliver_slack` parks a row ten minutes out before the POST and clears it on
+  success. A pod killed mid-send used to leave the row in `sending`, which no
+  query collected, losing the message permanently; the loop now treats
+  `sending` as retryable once that timestamp is due.
+- The message gained `cluster` and `stage`, and drops the `?` placeholders when
+  the source event is missing.
+
+Deliberately **not** done: per-message approval. At five messages a day the
+volume is already reviewable, and a `pending_approval` queue in front of it
+would add a step without changing what reaches the channel. If the volume grows,
+the gate is the place to stop it — and because queueing is ungated, stopping
+delivery leaves the findings on disk rather than losing them.
+
+Until this ships, the running worker image still gates its own queueing, so
+enabling the feed on the current release also needs
+`STARGATE_GATE_SLACK_DELIVERY=true` on `stargate-worker`, not just the api.
+That is a config change (`oc set env`), not a release.

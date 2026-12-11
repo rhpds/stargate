@@ -1028,8 +1028,21 @@ Example: `secrets/kubeconfig-executor`
 | Property    | Value                                                      |
 |-------------|-------------------------------------------------------------|
 | Default     | Not set (Slack notifications disabled)                      |
-| Description | Slack incoming webhook URL for action notifications         |
-| When to change | Set to receive Slack notifications when remediation actions are proposed, approved, or executed. |
+| Description | Slack incoming webhook URL                                 |
+| When to change | Set to receive StarGate messages in a Slack channel. In the chart it is read from the `stargate-secrets` Secret, key `slack-webhook-url` — never from values. |
+
+Two senders can use this webhook, and they are not equivalent:
+
+| Sender | What it posts | Rate on production data |
+|---|---|---|
+| Investigation feed (`deliver_slack`) | One message per diagnosed finding: failure class, lab, cluster, task, stage, controller job link, root cause, remediation | ~5/day; one message per `(lab, failure_class)` per 12 h |
+| Raw event feed (`SlackConsumer`) | One message per raw `evaluation.failed` / `failure.unclassified` / `environment.degraded` above `priority >= 4.0` | 24,004 events in 7 days (~3,400/day) |
+
+Production enables **only** the investigation feed (`STARGATE_GATE_SLACK_DELIVERY=true`
+in `values-infra01.yaml`). The raw event consumer is deliberately not registered;
+`test_the_raw_event_slack_consumer_stays_unregistered` keeps it that way. The
+priority bar is not a noise control — the default severity for an unknown class
+is 5 and a systemic event is 7.5, so almost every failure clears it.
 
 ### STARGATE_WEBHOOK_URL
 

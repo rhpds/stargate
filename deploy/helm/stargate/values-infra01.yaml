@@ -62,7 +62,10 @@ api:
     # states explicitly as its safe default.
     STARGATE_GATE_SOURCE_INGESTION: "true"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
-    STARGATE_GATE_SLACK_DELIVERY: "false"
+    # The investigation feed only. It posts one message per diagnosed finding
+    # (~5/day) with a root cause and a remediation, and the raw evaluation
+    # stream stays off on purpose: that path would be ~3,400 messages a day.
+    STARGATE_GATE_SLACK_DELIVERY: "true"
     STARGATE_GATE_JIRA_DRAFTING: "false"
     STARGATE_GATE_JIRA_EXECUTION: "false"
     STARGATE_GATE_KNOWLEDGE_RETRIEVAL: "true"
