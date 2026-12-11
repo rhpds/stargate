@@ -2464,3 +2464,68 @@ started at 19:37:52 and the first tier-3 reading landed at 19:43:46, ~6 min
 later; nothing was wrong, and both replicas then agreed to the second
 (`computed_at` 19:45:06 / 19:45:14, measurement age 48 s / 42 s). Same code as
 rev 15; the ordering is the loop's, not this release's.
+
+## 2026-12-11 ~21:09 — revision 17: pending actions open, and a frontend-only build that proves it
+
+One PR, one image. `#303` merged at 20:58 (`c54c955`) and touches exactly two
+files, both under `frontend/`, so this revision rebuilds the frontend and
+carries the api and scanner digests over from revision 16.
+
+| PR | Merge | Head | What |
+|---|---|---|---|
+| **#303** | `c54c955` | `603b7ca` | Pending actions rows on Investigations expand into the full diagnosis; the collapsed row reads `parameters.root_cause` |
+| **#304** | `176b6d1` | `f1329ce` | the revision-17 frontend digest pin and the header rewrite in `values-infra01.yaml` |
+
+**The row was a dead end, and what it showed was the wrong field.** Pending
+actions rendered a two-line clamp of one value and the two decision buttons:
+nothing expanded, and nothing linked to the investigation or namespace behind
+the action. Worse, the component only read `parameters.rca_output`, the
+wrapper the proof system writes. Investigation-sourced actions keep the
+diagnosis in `parameters.root_cause` as a plain string, so the fallback chain
+dropped through to `remediation_suggestion` — the row printed the fix where
+the cause belonged. In the live table, 523 of the 1,052 pending rows carry
+`root_cause` and no `rca_output`, so this was the majority shape, not an edge.
+
+The row now toggles open (the review-queue pattern): full root cause,
+proposed remediation, the whole evidence chain, provenance (action id,
+investigation id, job id, cluster, the catalog action that would run) and
+**Open <namespace> in drawer**, which is the same `LabDrawerContent` the queue
+rows use. Acknowledge and Dismiss stay one click and are siblings of the
+toggle, not nested inside it.
+
+| Time (UTC) | Object | Change | Source | Undo |
+|---|---|---|---|---|
+| 20:58:38 | `main` | `#303` merged onto `69bdd98` (`c54c955`); CI on `c54c955` green (Tests + Lint, Secret Scan, Build API Image) | `git diff --name-only 69bdd98..c54c955` is the page and its test — nothing else | Revert the merge commit |
+| 21:03:12 → 21:03:49 | build `stargate-frontend-139` | frontend `sha256:386f55dffe4a3dd7b689f262bc4380e57b431e0e5a9d8e449287203d9a12f897` | `git archive c54c955 \| tar -x -C <dir>` then `oc start-build --from-dir=<dir>`, same form as rev 16 | Rebuild from `c54c955`; previous digest `7d4e9de8…` (build 138) |
+| — | api, scanner, **not rebuilt** | api stays `b80e2e3e…` (376), scanner stays `588c7724…` (62) | No commit in `c54c955` touches anything outside `frontend/` | n/a |
+| 21:07 | `deploy/helm/stargate/values-infra01.yaml` | frontend digest re-pinned; header now separates rev 16's digests from rev 17's | the build above | Restore `7d4e9de8…` |
+| 21:09:15 | `helm` release `stargate` | Rev 16 → rev 17, `--take-ownership --wait --timeout 300s`, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11–16 | **No rollback path.** Forward-fix only |
+| 21:09:2x | `deploy/stargate-frontend` | RS `8555c97476` → `7bcb96d446`, deployment revision 159, pod 2/2 ready, 0 restarts | the digest above | Same. api, scheduler, babylon-worker, worker and beat did **not** roll |
+
+No schema change; Alembic stays at `v3e4f5a6b7c8`. Worker and beat needed no
+hand-pin this time: they run the api image, and that image did not change.
+
+**Verified by asking the pod what it serves, not by reading the digest back.**
+The route sits behind the oauth proxy, so an unauthenticated `curl` of the SPA
+host answers 403 and proves nothing. Inside `stargate-frontend-7bcb96d446-9f44m`
+the nginx root holds exactly `index-B_oEVDIm.js` and `index-Bcu1pP2_.css`,
+`curl localhost:3000/` references that same bundle, and the bundle matches the
+new UI:
+
+| Check | Result |
+|---|---|
+| `grep -rlo 'click a row for the full diagnosis' /usr/share/nginx/html/assets` | `index-B_oEVDIm.js` |
+| `grep -rlo 'investigation #' …` | same bundle — the provenance line is in the shipped JS |
+| container `imageID` of the frontend container | `…@sha256:386f55df…` |
+| `stargate-api-7654bb45b6-*`, `stargate-scheduler-f48c66f94-*` | unchanged, 92 min old, 0 restarts |
+
+The first two checks were run against the image itself before it was pinned
+(`oc run frontend-verify-139 --image=…@sha256:386f55df…`), then again inside
+the rolled pod, so the pin cannot silently point at a build that predates the
+change.
+
+**What this revision does not do:** it does not touch the API. The pending
+queue is still capped at 50 rows server-side, `proof_system` proposals still
+make up 529 of the 1,052 pending rows (they are old and mostly stale), and the
+approval semantics are unchanged — Acknowledge still executes nothing. Those
+are queue-shape questions, not frontend ones.
