@@ -4,7 +4,7 @@ import json
 import re
 import time
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_
@@ -187,6 +187,93 @@ Respond in this exact JSON format:
     }
 
 
+#: Approving a proposal is a decision about a message, and one message can
+#: cover hundreds of polls. Measured 2026-12-11: `Unknown error` alone was 702
+#: failed polls in seven days. Above this many rows the API refuses a bare
+#: approve and asks for the count to be confirmed, so a click cannot get wider
+#: than the reviewer was shown.
+WIDE_APPROVAL_ROWS = 100
+
+#: The list endpoint reports the reach of every proposal, which means one
+#: grouped scan of the classless rows: 70,416 lifetime on 2026-12-11, and 8.4 s
+#: against an unindexed 8.7M-row table. `idx_eval_classless_stage_msg`
+#: (v3e4f5a6b7c8) exists for exactly this filter, so keep the predicate spelled
+#: the same way here and in `_classless_query` or the planner will not use it.
+#: Cached briefly: the count is not needed on every keystroke, and approving
+#: changes the data it describes.
+_impact_cache: Dict[str, Any] = {"data": None, "ts": 0.0}
+_IMPACT_TTL = 30
+
+
+def _message_prefix():
+    """`substr(coalesce(message, ''), 1, 100)` as a literal SQL expression.
+
+    Every constant here has to render literally, not as a bind parameter: the
+    partial index `idx_eval_classless_stage_msg` is defined on exactly this
+    expression, and `coalesce(message, $1)` is a different expression to the
+    planner, so the index would be silently ignored.
+    """
+    from sqlalchemy import literal_column
+
+    from db.models import EvaluationRecord
+
+    return func.substr(
+        func.coalesce(EvaluationRecord.message, literal_column("''")),
+        literal_column("1"),
+        literal_column("100"),
+    )
+
+
+def _message_query(db: Session, stage_id: str, prefix: str):
+    """Failed polls at one stage carrying one message, whatever their class."""
+    from db.models import EvaluationRecord
+
+    return db.query(EvaluationRecord).filter(
+        EvaluationRecord.stage_id == stage_id,
+        EvaluationRecord.outcome == "fail",
+        _message_prefix() == prefix,
+    )
+
+
+def _classless_query(db: Session, stage_id: str, prefix: str):
+    """Failed polls at one stage carrying one message, still without a class."""
+    from db.models import EvaluationRecord
+
+    return _message_query(db, stage_id, prefix).filter(
+        or_(
+            EvaluationRecord.failure_class.is_(None),
+            EvaluationRecord.failure_class == "unclassified",
+        ),
+    )
+
+
+def _classless_counts(db: Session) -> Dict[tuple, int]:
+    """How many classless polls each `(stage_id, message[:100])` key covers."""
+    from db.models import EvaluationRecord
+
+    now = time.time()
+    if _impact_cache["data"] is not None and now - _impact_cache["ts"] < _IMPACT_TTL:
+        return _impact_cache["data"]
+
+    msg = _message_prefix()
+    rows = (
+        db.query(EvaluationRecord.stage_id, msg.label("prefix"), func.count().label("n"))
+        .filter(
+            EvaluationRecord.outcome == "fail",
+            or_(
+                EvaluationRecord.failure_class.is_(None),
+                EvaluationRecord.failure_class == "unclassified",
+            ),
+        )
+        .group_by(EvaluationRecord.stage_id, msg)
+        .all()
+    )
+    counts = {(r.stage_id, r.prefix): r.n for r in rows}
+    _impact_cache["data"] = counts
+    _impact_cache["ts"] = now
+    return counts
+
+
 @router.post("/dashboard/propose-classification/{proposal_id}/review")
 def review_classification(proposal_id: int, req: dict, db: Session = Depends(get_db), _auth=Depends(require_admin)):
     """Approve or reject a proposed classification, and apply it when approved.
@@ -207,35 +294,76 @@ def review_classification(proposal_id: int, req: dict, db: Session = Depends(get
         raise HTTPException(404, "Proposal not found")
 
     action = req.get("action", "")
+    # The dashboard client shipped `{approved: true}` while this endpoint has
+    # always required `action`, so every click from that code path was a 422.
+    # Accept both spellings rather than leave a dead control behind.
+    if not action and isinstance(req.get("approved"), bool):
+        action = "approve" if req["approved"] else "reject"
     if action not in ("approve", "reject"):
         raise HTTPException(422, "action must be 'approve' or 'reject'")
+
+    applied_to = 0
+    matching_rows = 0
+    if action == "approve":
+        # An empty original_message would otherwise match every classless
+        # failure at that stage, which is a blast radius nobody approved.
+        if not proposal.proposed_class:
+            raise HTTPException(422, "proposal has no proposed_class to apply")
+        if not (proposal.original_message or "").strip():
+            raise HTTPException(422, "proposal has no original_message; there is no message to apply it to")
+
+        prefix = proposal.original_message[:100]
+        matches = _classless_query(db, proposal.stage_id, prefix)
+        matching_rows = matches.count()
+
+        # A proposal can outlive the text it was written for: the evidence
+        # backfill rewrote 666 messages on 2026-12-11, and 10 stored proposals
+        # were keyed on the old boilerplate. Approving one of those would flip
+        # the flags and apply nothing — the same silent no-op the empty-message
+        # guard above exists to prevent. Refuse only when the message is gone
+        # entirely; if the polls are still there but already classified, the
+        # scanner got there first and the approval is a harmless no-op (it must
+        # never overwrite the scanner's class).
+        if matching_rows == 0 and _message_query(db, proposal.stage_id, prefix).count() == 0:
+            raise HTTPException(
+                409,
+                "this proposal now matches 0 classless polls; the message it was written "
+                "for no longer exists — reject it or re-propose from the current text",
+            )
+
+        # Two ways to be surprised by the size of a click, both refused before
+        # anything is written. `expected_rows` catches data that moved between
+        # the review page and the click; the threshold catches a proposal that
+        # was always this wide, so applying it has to be deliberate.
+        expected = req.get("expected_rows")
+        if expected is not None:
+            try:
+                expected = int(expected)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "expected_rows must be an integer")
+            if expected != matching_rows:
+                raise HTTPException(
+                    409,
+                    f"proposal now covers {matching_rows} classless polls, not the {expected} "
+                    "that was reviewed; re-review before approving",
+                )
+        elif matching_rows > WIDE_APPROVAL_ROWS:
+            raise HTTPException(
+                409,
+                f"approval would relabel {matching_rows} classless polls; re-send with "
+                f"expected_rows={matching_rows} to confirm that reach",
+            )
+
+        applied_to = matches.update(
+            {EvaluationRecord.failure_class: proposal.proposed_class},
+            synchronize_session=False,
+        )
+        _impact_cache["ts"] = 0.0
 
     proposal.reviewed = True
     proposal.approved = action == "approve"
     proposal.reviewed_by = req.get("reviewed_by", "ops")
     proposal.reviewed_at = datetime.now(timezone.utc)
-
-    applied_to = 0
-    # An empty original_message would otherwise match every classless failure
-    # at that stage, which is a blast radius nobody approved.
-    if proposal.approved and proposal.proposed_class and proposal.original_message:
-        prefix = proposal.original_message[:100]
-        applied_to = (
-            db.query(EvaluationRecord)
-            .filter(
-                EvaluationRecord.stage_id == proposal.stage_id,
-                EvaluationRecord.outcome == "fail",
-                func.substr(func.coalesce(EvaluationRecord.message, ""), 1, 100) == prefix,
-                or_(
-                    EvaluationRecord.failure_class.is_(None),
-                    EvaluationRecord.failure_class == "unclassified",
-                ),
-            )
-            # Never overwrite a class the scanner already assigned; this only
-            # fills the gap it left.
-            .update({EvaluationRecord.failure_class: proposal.proposed_class},
-                    synchronize_session=False)
-        )
     db.commit()
 
     return {
@@ -244,15 +372,22 @@ def review_classification(proposal_id: int, req: dict, db: Session = Depends(get
         "action": action,
         "status": "approved" if proposal.approved else "rejected",
         "applied_to": applied_to,
+        "matching_rows": matching_rows,
     }
 
 
 @router.get("/dashboard/proposed-classifications")
 def list_proposed_classifications(db: Session = Depends(get_db)):
-    """List all proposed classifications."""
+    """List proposals, each with the number of polls approving it would relabel.
+
+    The queue is a list of *messages*, not of individual failures, so the row
+    count is the only thing that tells a reviewer what a decision costs. It is
+    reported here rather than discovered afterwards in `applied_to`.
+    """
     from db.models import ProposedClassification
 
     proposals = db.query(ProposedClassification).order_by(ProposedClassification.id.desc()).limit(50).all()
+    counts = _classless_counts(db)
     return [
         {
             "id": p.id,
@@ -262,6 +397,7 @@ def list_proposed_classifications(db: Session = Depends(get_db)):
             "proposed_class": p.proposed_class,
             "conditions": p.proposed_conditions,
             "confidence": p.confidence,
+            "matching_rows": counts.get((p.stage_id, (p.original_message or "")[:100]), 0),
             "llm_model": p.llm_model,
             "proposed_at": p.proposed_at.isoformat() if p.proposed_at else None,
             "reviewed": p.reviewed,

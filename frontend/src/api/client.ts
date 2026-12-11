@@ -224,11 +224,11 @@ export const api = {
   getLLMABTest: () => request<LLMABTest>('/admin/llm/ab-test'),
   getLLMGroundTruth: () => request<LLMGroundTruth>('/admin/llm/ground-truth'),
   getLLMAccuracy: () => request<LLMAccuracy>('/admin/llm/accuracy'),
-  getProposedClassifications: () => request<{ proposals: Array<{ id: number; run_id: string; stage_id: string; proposed_class: string; confidence: number | null; reviewed: boolean; approved: boolean | null; original_message: string | null; proposed_at: string | null }> }>('/dashboard/proposed-classifications'),
-  reviewClassification: (id: number, approved: boolean) =>
-    request<{ id: number; status: string }>(`/dashboard/propose-classification/${id}/review`, {
+  getProposedClassifications: () => request<{ proposals: Array<{ id: number; run_id: string; stage_id: string; proposed_class: string; confidence: number | null; matching_rows: number; reviewed: boolean; approved: boolean | null; original_message: string | null; proposed_at: string | null }> }>('/dashboard/proposed-classifications'),
+  reviewClassification: (id: number, approved: boolean, expectedRows?: number) =>
+    request<{ proposal_id: number; status: string; applied_to: number; matching_rows: number }>(`/dashboard/propose-classification/${id}/review`, {
       method: 'POST',
-      body: JSON.stringify({ approved }),
+      body: JSON.stringify({ action: approved ? 'approve' : 'reject', expected_rows: expectedRows }),
     }),
   submitLLMFeedback: (body: LLMFeedbackRequest) =>
     request<{ id: number; status: string }>('/admin/llm/feedback', {
