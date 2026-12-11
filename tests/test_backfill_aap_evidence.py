@@ -158,6 +158,18 @@ class TestTheUndoLog:
         }
 
 
+class TestTheRawEvidenceWrite:
+    def test_the_write_casts_through_jsonb_and_back_to_json(self):
+        # `raw_evidence` is a `json` column: no `||` operator, and coalesce
+        # against `'{}'::jsonb` cannot coerce. This pin exists because the first
+        # production run failed exactly here.
+        sql = " ".join(bf.SOURCE_UPDATE_SQL.split())
+
+        assert "coalesce(raw_evidence::jsonb, '{}'::jsonb)" in sql
+        assert "|| %s::jsonb" in sql
+        assert ")::json" in sql
+
+
 class TestApplyNeedsABackup:
     def test_apply_without_backup_exits_before_connecting(self):
         with pytest.raises(SystemExit) as err:

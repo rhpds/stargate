@@ -223,6 +223,18 @@ def write_backup(entries: Sequence[Dict], path: str) -> None:
             }) + "\n")
 
 
+#: `raw_evidence` is a `json` column, not `jsonb`: it has no `||` operator, and
+#: `coalesce(json, '{}'::jsonb)` refuses to coerce. Cast through jsonb to merge
+#: and back to json to store. (First production run of this script failed here,
+#: before the first commit, so nothing was written.)
+SOURCE_UPDATE_SQL = """
+UPDATE source_events
+   SET normalized_error = %s,
+       raw_evidence = (coalesce(raw_evidence::jsonb, '{}'::jsonb) || %s::jsonb)::json
+ WHERE id = %s
+"""
+
+
 def apply_enrichment(conn, entries: Sequence[Dict]) -> Tuple[int, int]:
     """Write the recovered text. Returns (source events, evaluations) updated."""
     stamp = datetime.now(timezone.utc).isoformat()
@@ -234,10 +246,7 @@ def apply_enrichment(conn, entries: Sequence[Dict]) -> Tuple[int, int]:
             old = entry["old"]
             new = entry["new"]
             cur.execute(
-                """UPDATE source_events
-                      SET normalized_error = %s,
-                          raw_evidence = coalesce(raw_evidence, '{}'::jsonb) || %s::jsonb
-                    WHERE id = %s""",
+                SOURCE_UPDATE_SQL,
                 (new, json.dumps({
                     "_backfilled_at": stamp,
                     "_previous_normalized_error": old,
