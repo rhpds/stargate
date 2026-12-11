@@ -265,19 +265,23 @@ fi
 
 # Create app secrets
 echo "4. Creating app secrets..."
-PG_PASS=$(openssl rand -hex 16)
-ADMIN_KEY=$(openssl rand -hex 24)
-
 if oc get secret stargate-secrets -n "$NAMESPACE" &>/dev/null; then
   echo "   Secret exists — keeping existing values"
 else
+  # Generated only when they are about to be stored. Both used to be created
+  # unconditionally, which is how a re-run ended up printing a fresh random
+  # `Admin API Key:` that was not the key in the secret.
+  PG_PASS=$(openssl rand -hex 16)
+  ADMIN_KEY=$(openssl rand -hex 24)
   echo "   Enter LiteLLM API key (or press Enter to skip LLM features):"
   read -r LITELLM_KEY
   oc create secret generic stargate-secrets -n "$NAMESPACE" \
     --from-literal=postgres-password="$PG_PASS" \
     --from-literal=litellm-api-key="${LITELLM_KEY:-none}" \
     --from-literal=admin-api-key="$ADMIN_KEY"
-  echo "   Admin API key: $ADMIN_KEY (save this!)"
+  # Deliberately not echoed. This script's output lands in terminals, scrollback
+  # and CI transcripts, and the key is one command away whenever it is needed:
+  echo "   Admin API key written to secret/stargate-secrets (key admin-api-key)"
 fi
 
 # OAuth setup
@@ -289,9 +293,13 @@ if [ "$BUILD" = true ]; then
   echo "6. Building and pushing images..."
   oc registry login
 
-  podman build -t "${REGISTRY}/stargate-api:latest" -f "${PROJECT_DIR}/Containerfile" "${PROJECT_DIR}"
-  podman build -t "${REGISTRY}/stargate-scanner:latest" -f "${PROJECT_DIR}/Containerfile.scanner" "${PROJECT_DIR}"
-  podman build -t "${REGISTRY}/stargate-frontend:latest" -f "${PROJECT_DIR}/Containerfile.frontend" "${PROJECT_DIR}"
+  # The cluster is amd64. Without --platform a build on an arm64 workstation
+  # (this script's usual home) produces arm64 images that pass every check and
+  # then fail to start with `exec format error`. scripts/build-and-tag.sh and
+  # scripts/deploy.sh already pin it; these three did not.
+  podman build --platform linux/amd64 -t "${REGISTRY}/stargate-api:latest" -f "${PROJECT_DIR}/Containerfile" "${PROJECT_DIR}"
+  podman build --platform linux/amd64 -t "${REGISTRY}/stargate-scanner:latest" -f "${PROJECT_DIR}/Containerfile.scanner" "${PROJECT_DIR}"
+  podman build --platform linux/amd64 -t "${REGISTRY}/stargate-frontend:latest" -f "${PROJECT_DIR}/Containerfile.frontend" "${PROJECT_DIR}"
 
   podman push "${REGISTRY}/stargate-api:latest"
   podman push "${REGISTRY}/stargate-scanner:latest"
@@ -342,7 +350,5 @@ echo "  Health:    https://stargate-api.apps.cluster.example.com/health"
 echo "  Metrics:   https://stargate-api.apps.cluster.example.com/metrics"
 echo "  LLM Admin: https://stargate.apps.cluster.example.com/llm"
 echo ""
-if [ -n "${ADMIN_KEY:-}" ]; then
-  echo "Admin API Key: $ADMIN_KEY"
-  echo "(Use with: curl -H 'X-API-Key: $ADMIN_KEY' ...)"
-fi
+echo "Admin API key (never printed here — it ends up in logs):"
+echo "  oc get secret stargate-secrets -n $NAMESPACE -o jsonpath='{.data.admin-api-key}' | base64 -d"
