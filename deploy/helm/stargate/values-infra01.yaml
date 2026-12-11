@@ -3,9 +3,24 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones built for revision 16 at
-# 2026-12-11 from merge commit a3a7fa6: api build 376, scanner build 62,
-# frontend build 138 (unchanged — none of the four commits touch `frontend/`).
+# rendered. The digests below are the ones built for revision 17 at
+# 2026-12-11 from merge commit c54c955: frontend build 139, and api build 376
+# / scanner build 62 carried over from revision 16 (nothing outside
+# `frontend/` changed between a3a7fa6 and c54c955).
+#
+# Revision 17 rebuilds the frontend only: #303 makes the Pending actions rows
+# on Investigations expand into the full diagnosis (root cause, remediation,
+# evidence chain, investigation/job provenance, a drawer link to the
+# namespace) instead of stopping at a two-line clamp. It also fixes what that
+# clamp said — investigation-sourced actions keep the diagnosis in
+# `parameters.root_cause`, not the `rca_output` wrapper the proof system
+# writes, so 523 of the 1,052 pending rows rendered their remediation text
+# where the cause belonged. The api and scanner digests are unchanged from
+# revision 16 on purpose: a frontend-only tree does not earn two more builds.
+#
+# The digests for revision 16, built at 2026-12-11 from merge commit a3a7fa6:
+# api build 376, scanner build 62, frontend build 138 (unchanged — none of
+# the four commits touch `frontend/`).
 #
 # Revision 16 exists mostly for the scanner. #297 stopped leaving the failure
 # registry out of the images: `Containerfile.scanner` and
@@ -254,7 +269,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:7d4e9de8ea05e1a91142c7f74e99066d36971d5ca2d3749c7577155882e35f05
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:386f55dffe4a3dd7b689f262bc4380e57b431e0e5a9d8e449287203d9a12f897
   replicas: 1
 
 postgres:
