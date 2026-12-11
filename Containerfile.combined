@@ -30,6 +30,7 @@ COPY events/ events/
 COPY constraints/ constraints/
 COPY db/ db/
 COPY rubrics/ rubrics/
+COPY failure-classes/ failure-classes/
 COPY remediations/ remediations/
 COPY evidence-schemas/ evidence-schemas/
 COPY prompts/ prompts/

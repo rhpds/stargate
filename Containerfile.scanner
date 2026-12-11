@@ -21,6 +21,7 @@ COPY contracts/ contracts/
 COPY constraints/ constraints/
 COPY db/ db/
 COPY rubrics/ rubrics/
+COPY failure-classes/ failure-classes/
 COPY evidence-schemas/ evidence-schemas/
 COPY scripts/ scripts/
 COPY data/ data/

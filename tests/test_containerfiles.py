@@ -90,3 +90,42 @@ def test_scanner_default_matches_the_chart():
 
     chart = (PROJECT_DIR / "deploy" / "helm" / "stargate" / "templates" / "scanner.yaml").read_text()
     assert '"cli.scheduler"' in chart
+
+
+def _copied_directories(name):
+    """Top-level context directories a Containerfile copies, without trailing slashes."""
+    copied = set()
+    for verb, args in _instructions(name):
+        if verb != "COPY":
+            continue
+        from_stage, sources = _copy_sources(args)
+        if from_stage:
+            continue
+        for source in sources:
+            if any(char in source for char in "*?["):
+                continue
+            copied.add(source.rstrip("/"))
+    return copied
+
+
+@pytest.mark.parametrize("name", _containerfile_ids())
+def test_failure_registry_travels_with_the_engine(name):
+    """`engine/` without `failure-classes/` is an image that silently knows nothing.
+
+    `engine/sub_classifier.py` opens `../failure-classes/sub-classes.yaml`
+    next to the package and `engine/failure_class_loader.py` reads the class
+    files beside it. Neither raises when the directory is missing: the loader
+    returns an empty registry and `sub_classify()` returns `{}`, so every
+    lookup just misses. That is how the scanner image shipped — it copied
+    `engine/` but not `failure-classes/`, and the scheduler pod answered
+    `len(get_all_classes()) == 0` for as long as it existed, because nothing
+    that runs there failed loudly.
+    """
+    copied = _copied_directories(name)
+    if "engine" not in copied:
+        pytest.skip(f"{name} does not ship engine/")
+    assert "failure-classes" in copied, (
+        f"{name} copies engine/ but not failure-classes/: the failure registry "
+        "would be empty at runtime and every lookup would silently miss"
+    )
+
