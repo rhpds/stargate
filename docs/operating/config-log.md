@@ -2254,3 +2254,127 @@ Verified by asking the running pods:
    plus the gate (see the 16:05 entry). The Confluence mirror was again **not**
    re-synced: `STARGATE_CONFLUENCE_USER` and `STARGATE_CONFLUENCE_TOKEN` are
    still absent.
+
+## 2026-12-11 ~17:24 — the evidence backfill: 666 stored AAP failures get their `rc` and `stderr`
+
+Before revision 15 there was no way to know whether the new classifier could
+have classified the stored `unclassified` tail, because the stored evidence
+was AAP's wrapper text and nothing else. `#291` fixed the *collection*
+path, which is forward-only. This entry is the one-time repair of what was
+already stored.
+
+The collector keeps `job_id` and `controller_url` on a failed AAP event, so
+the missing evidence could be fetched rather than inferred: for every stored
+`aap` event that failed and was still classless, the job's own event feed
+was re-read and the failing runner's `rc` and `stderr` were written into
+`normalized_error` — the field the classifier actually reads — in the same
+shape ingest now produces.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~17:24 | `source_events.normalized_error` | 666 rows rewritten from AAP's wrapper text (`non-zero return code`, `One or more items failed`) to the failing runner's line, e.g. `non-zero return code (rc=2 \| stderr=Unable to use a TTY …)` | The stored text named no cause; the job feed still had the cause | Load `aap-evidence-20261211.jsonl` (one line per row: `source_event_id`, `job_id`, `old`, `new`; sha256 `7748dc6f…`) and restore `old` |
+| same | `source_events.raw_evidence` | added `_backfilled_at`, `_previous_normalized_error` (and `controller_url`/`duration_minutes` where absent) | Audit trail on the row itself; additive keys only | Delete the `_`-prefixed keys |
+
+Measured after the write: **456 of 666** now carry a `rc=` and **452** a
+`stderr=`; the remainder had no failing runner event in the feed, or one
+with no captured output. `failure_class` was **not** touched by this — all
+666 were still classless afterwards, which is the point: evidence first,
+classification later, and never a class in the same write.
+
+The 666 are **not** the 9 Dec incident. They are a different population
+(mostly `Step 004 Software` / `ocp4_workload_redhat_developer_hub_bootstrap`,
+vault authentication), which is why the re-classification below finds
+nothing new in most of them.
+
+## 2026-12-11 ~18:47 — revision 15: an approval shows its reach, and a broken pin gets a name
+
+Three PRs merged on the Friday release day, then built and rolled out from
+`82c05a8`:
+
+| PR | Merge | Head | What |
+|---|---|---|---|
+| **#293** | `05202c0` | `f382091` | an approval shows its blast radius before the click (`matching_rows` per proposal, `WIDE_APPROVAL_ROWS` = 100, a 409 until `expected_rows` is re-sent, 30 s impact cache, a 409 instead of approving into nothing when the message is gone); `scripts/backfill_aap_evidence.py`; the partial index that makes the count cheap |
+| **#294** | `82c05a8` | `fe3e7ed` | `git_revision_not_found` — a content pin pointing at a ref git does not have |
+| **#295** | `6d07e42` | `fafb272` | the revision-15 digest pins and the rewritten header block in `values-infra01.yaml` |
+
+**Why `git_revision_not_found` exists.** On 9 Dec, 411 polls went
+`unclassified` in one stage, one lab code, one day. All 411 died in
+`Step 0000 Install Galaxy roles and collections`, task `Install collections
+from requirements.yml`, in `rhpds/assisted_installer` pinned to
+`fix/wait-for-hosts-create-cluster-safe-json` — a branch that does not exist
+upstream. 352 were destroy jobs, 59 provision. The class is placed **ahead
+of** `assisted_installer_failed` in `aap.yaml` because the more specific
+cause wins: the installer never ran.
+
+The blast radius was measured over all 8.7M evaluations before the pattern
+was written: it matched the 411 classless rows and **zero** rows in any
+other class.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~18:40 | `evaluations` index | alembic `u2d3e4f5a6b7` → `v3e4f5a6b7c8`; `idx_eval_classless_stage_msg` created on `(stage_id, substr(coalesce(message,''),1,100)) WHERE outcome='fail' AND (failure_class IS NULL OR failure_class='unclassified')` | The proposal list and the approve guard both filter that way; it was 8.4 s to count 70,416 classless rows out of 8.7M | `DROP INDEX idx_eval_classless_stage_msg; UPDATE alembic_version SET version_num='u2d3e4f5a6b7';` |
+| 18:41:19 → 18:43:20 | build `stargate-api-375` | api `sha256:c35fb09032d2b19ec26e016f3686a463bb1436c71c74442494e58b99b062345f` (121 s) | `git archive 82c05a8 \| tar -x -C <dir>` (13 MB) then `oc start-build --from-dir=<dir>` — the recorded form, not `--from-dir=.` | Rebuild from `82c05a8`; previous digest `f146c25e…` (build 374) |
+| 18:41:23 → 18:41:58 | build `stargate-frontend-138` | frontend `sha256:7d4e9de8ea05e1a91142c7f74e99066d36971d5ca2d3749c7577155882e35f05` (35 s) | Same export; `frontend/` only gained the client change for `matching_rows` | `673f0694…` (build 137) |
+| — | scanner, **not rebuilt** | stays `sha256:0f2ffd924bcd…` (build 61) | Nothing that runs in that image changed: `failure-classes/`, the dashboard classification router, `alembic/`, two backfill scripts and the frontend client. The scanner copies `scripts/`, so a rebuild would ship two scripts nothing invokes there | n/a |
+| 18:47:05 | `deploy/helm/stargate/values-infra01.yaml` | two digests re-pinned, header rewritten; scanner digest unchanged | The builds above | Restore `f146c25e…` / `673f0694…` |
+| 18:47:06 | `helm` release `stargate` | Rev 14 → rev 15, `--take-ownership`, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11–14 | **No rollback path.** Forward-fix only |
+| 18:47:12 → 18:47:33 | `deploy/stargate-api`, `-frontend` | RS `687f959666` → `86c9468fbb`, `f4ff7f777` → `8555c97476` | The digests above | Same. `stargate-scheduler` did **not** roll: its digest is unchanged |
+| 18:48 | `deploy/stargate-worker`, `deploy/stargate-beat` | api image `f146c25e…` → `c35fb090…`, by hand | Not in the chart manifest (see the rev-13 entry); 0 replicas either way | `oc set image` back to `f146c25e…` |
+
+**The migration went in before the code, by hand, for the reason recorded
+at 21:14 on 9 Dec:** `init_db()` swallows migration errors and falls back to
+`create_all()`, so a failure inside pod startup is invisible. It ran from the
+export over a port-forward with `PGOPTIONS="-c lock_timeout=3000"`. The index
+is valid at 1,072 kB. The stage-filtered guard lookup — the shape a single
+approve click runs — measured **0.082 ms / 3 shared buffers**, against
+**10.9 s / 37,478 buffers** before.
+
+**Verified by asking the running pods:** api 2/2 ready, 0 restarts, digest
+`c35fb090…`; frontend 1/1 on `7d4e9de8…`; scheduler still on scanner build
+61. `curl` inside the api pod returns `200` on `/health`; from the routes,
+both return **403 with the oAuth proxy's sign-in page** (`_stargate_oauth`
+cleared, `oauth-proxy` logging `mapping path "/" => upstream
+"http://localhost:8090/"`). That 403 is the normal pre-auth answer, not an
+app error.
+
+## 2026-12-11 ~18:52 — re-classification: 441 stored AAP failures move, 416 of them to the new class
+
+The class from `#294` only exists in the api image, and only the api image
+classified, so this could not run until rev 15 was live. Dry run first, then
+apply, from the api pod:
+
+| Class | Rows |
+|---|---|
+| `git_revision_not_found` | **416** |
+| `connection_refused` | 14 |
+| `wait_condition_timeout` | 6 |
+| `ec2_capacity_exhausted` | 2 |
+| `aap_job_timeout` | 2 |
+| `service_unavailable` | 1 |
+
+- **411 + 5.** The 411 are the 9 Dec incident and match the measurement
+  exactly. The other five are October rows that turn out to be the same
+  cause in a different repo: a Showroom `git-cloner` init container pinned
+  to branch `dev`, which the content repo does not have (`fatal: Remote
+  branch dev not found in upstream origin`). They were classless too, so
+  the "zero rows in any other class" measurement still holds.
+- **Both stores moved together:** 441 `source_events.failure_class` and the
+  441 linked `evaluations.failure_class`; zero of them are classless now and
+  none had a `human_corrected_class`.
+- The undo log is 441 lines (`id`, `old`, `new`, `state`), sha256
+  `504bbc92…`, copied out of the pod to
+  `~/…/opencode/aap_class_undo_20261211.jsonl`.
+
+**A standing defect found while doing this, not fixed here.**
+`Containerfile.scanner` never copies `failure-classes/`, and the scanner
+image is what runs the scheduler and the scans. Asked directly, the
+scheduler pod answers `len(get_all_classes()) == 0` and `sub_classify(...)
+== {}` — it has no failure classes at all. That has been true for every
+scanner build, so it changes nothing about **today's** output: AAP
+ingestion and `run_all_miners` run in the api image (118 classes load
+there), and across 40,266 failed evaluations in the last seven days
+**zero** carry a `sub_class`, while none of the 14 classes that have
+sub-rules fired at all. It is latent, not live — but it is wrong, it will
+bite the first time a k8s-event class fires in a scan, and it wants a
+forward-fix PR with a `tests/test_containerfiles.py` assertion rather than
+a rebuild of a digest that was deliberately left alone today.
