@@ -16,6 +16,25 @@ def test_build_context_excludes_historical_receipts():
     assert "receipts/" in ignore.read_text().splitlines()
 
 
+def test_build_context_excludes_the_virtualenv():
+    """The developer virtualenv is 113 MB of a 293 MB tree.
+
+    `podman build` sends the whole directory as context, so without this entry a
+    local build ships the developer's interpreter — and `.venv` is gitignored,
+    not secret-excluded, so nothing else stops it.
+
+    It is worth being precise about what this does not fix: `oc start-build
+    --from-dir` streams the tree with its own `--exclude` regex (default:
+    `.git`) and never reads `.dockerignore`. Build 372 uploaded `.venv` that
+    way and died `FetchSourceFailed` after 15 minutes. The exclusion here and
+    the failure there are related but not the same line, and a test that
+    implied otherwise would be the exact kind of guard that passes while the
+    thing it guards is broken.
+    """
+    ignore = Path(__file__).resolve().parents[1] / ".dockerignore"
+    assert ".venv/" in ignore.read_text().splitlines()
+
+
 @pytest.mark.parametrize("report", [None, {"evaluations": {"total": 1}}])
 def test_summit_report_without_packaged_history(monkeypatch, tmp_path, report):
     from api.routers.dashboard import infra
