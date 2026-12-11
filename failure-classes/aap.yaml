@@ -82,6 +82,18 @@ classes:
       - "oc get crd | grep <resource>"
       - Retry provisioning — API server may recover
 
+  git_revision_not_found:
+    pattern: "(did not match any file\\(s\\) known to git|Failed to switch a cloned Git repo|Remote branch .* not found in upstream)"
+    description: "A playbook pinned a Git repository to a revision that does not exist in that repo. The clone succeeds and the checkout/switch fails, so the job dies before it touches any infrastructure — the typical shape is a helper cloning a repo then switching it to a branch that was never pushed, was renamed, or was force-pushed away. Kept distinct from assisted_installer_failed (the installer actually ran and failed) and from missing_role_content (a role resolved to nothing): here nothing ran at all. Measured 9 Dec 2026 — 411 jobs for RHPDS agd-v2.ocp-cluster-cnv-pools (352 destroy, 59 provision) died in `Step 0000 Install Galaxy roles and collections` because assisted_installer was pinned to `fix/wait-for-hosts-create-cluster-safe-json`, a branch absent from rhpds/assisted_installer."
+    severity: high
+    team: lab-developer
+    remediation:
+      - "Read the ref and the repo URL out of the error — they name the pin and the repository"
+      - "Confirm the ref exists upstream: git ls-remote <repo> <ref>"
+      - "Patch the pin in the catalog item's AgnosticV config to a ref that exists (branch, tag, or commit SHA)"
+      - "Prefer a commit SHA — this class fires whenever a pin tracks a branch that was never merged, was renamed, or was force-pushed away"
+      - "Do NOT retry the job before the pin is fixed: every retry fails identically and burns a job slot"
+
   assisted_installer_failed:
     pattern: "(Assisted Installer|installer Pods in Error|Start cluster installation.*Timeout)"
     description: OpenShift Assisted Installer failed — cluster installation did not complete
