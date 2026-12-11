@@ -113,6 +113,80 @@ _LAB_CODE_PATTERN = re.compile(
 ) if _EVENT_PREFIX else re.compile(r'(?:\w+\.)(lb\d{4}|zt-[a-z-]+|launchpad-[a-z-]+)', re.IGNORECASE)
 
 
+#: AAP module messages that name no cause. They are the wrapper text of a
+#: failed shell, command or loop task, and they are why `unclassified` has a
+#: tail at all: in the week to 11 Dec 2026, 702 of 2,068 unclassified failures
+#: carried "Unknown error", 419 carried the non-zero-return-code line, and 305
+#: carried "One or more items failed". None of the three can be classified
+#: from the message alone, because the message is not evidence.
+GENERIC_AAP_MESSAGES = frozenset({
+    "unknown error",
+    "the command exited with a non-zero return code.",
+    "one or more items failed",
+    "non-zero return code",
+    "failed",
+})
+
+#: key=value pairs that must not reach the database verbatim. Job output is
+#: user-controlled and routinely contains credentials.
+_SECRET_IN_TEXT = re.compile(
+    r"(?i)\b(token|password|passwd|secret|api[_-]?key|authorization)\b(\s*[:=]\s*)\S+"
+)
+
+
+def _failure_detail(res: Dict, already: str = "", depth: int = 0) -> str:
+    """The part of a failed task's result that says what actually broke.
+
+    ``res.msg`` is whatever the module chose to summarise with; for shell,
+    command and loop failures that summary is boilerplate. The cause is in the
+    same dict — ``rc``, ``stderr``, ``stdout`` — and without it the classifier
+    is asked to name a fault from the sentence "Unknown error", which it
+    cannot do honestly. That is an evidence gap, not a model gap.
+
+    A looped task fails once per item and says only "One or more items failed";
+    the per-item results live in ``res.results``, so the failed entries are
+    described by their own ``item`` label and their own detail.
+    """
+    if not isinstance(res, dict):
+        return ""
+    parts = []
+    if depth > 0:
+        text = str(res.get("msg") or "").strip()
+        if text and not (already and text[:60] in already):
+            text = _SECRET_IN_TEXT.sub(r"\1\2<redacted>", " ".join(text.split()))
+            parts.append(f"msg={text[:300]}")
+    rc = res.get("rc")
+    if isinstance(rc, int) and rc != 0:
+        parts.append(f"rc={rc}")
+    for key in ("stderr", "stdout"):
+        text = str(res.get(key) or "").strip()
+        if not text:
+            continue
+        text = " ".join(text.split())
+        if already and text[:60] in already:
+            continue
+        text = _SECRET_IN_TEXT.sub(r"\1\2<redacted>", text)
+        parts.append(f"{key}={text[:400]}")
+
+    if depth == 0:
+        for item in (res.get("results") or [])[:3]:
+            if not isinstance(item, dict) or item.get("failed") is False:
+                continue
+            inner = _failure_detail(item, already=already, depth=1)
+            label = item.get("item")
+            if label is not None:
+                label_text = _SECRET_IN_TEXT.sub(r"\1\2<redacted>", str(label)[:80])
+                inner = f"item={label_text}" + (f" {inner}" if inner else "")
+            if inner:
+                parts.append(inner)
+
+    return " | ".join(parts)[:900]
+
+
+def _is_generic_failure_message(message: str) -> bool:
+    return (message or "").strip().lower() in GENERIC_AAP_MESSAGES
+
+
 def extract_lab_code(job_name: str) -> Optional[str]:
     """Extract lab code from AAP job name."""
     m = _LAB_CODE_PATTERN.search(job_name)
@@ -458,7 +532,13 @@ def _fetch_job_events(controller: Dict, job_id: int) -> List[Dict]:
         res = details.get("res") or {}
         # res.msg is the usual signal; shell/command tasks put it in stderr,
         # some modules raise an exception instead.
-        msg = str(res.get("msg") or res.get("stderr") or res.get("exception") or "")[:65536]
+        msg = str(res.get("msg") or res.get("stderr") or res.get("exception") or "")
+        detail = _failure_detail(res, already=msg)
+        # A generic summary — or none at all — plus the real rc/stderr is the
+        # difference between a classifiable failure and "Unknown error".
+        if detail and (not msg.strip() or _is_generic_failure_message(msg)):
+            msg = f"{msg.strip()} ({detail})" if msg.strip() else detail
+        msg = msg[:65536]
         return [{
             "id": identity.get("id"),
             "task": signal.get("task") or details.get("task"),
