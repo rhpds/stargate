@@ -118,3 +118,68 @@ class TestTheCollectorKeepsTheEvidence:
 
         msg = event["event_data"]["res"]["msg"]
         assert "rc=1" in msg and "host unreachable" in msg
+
+
+class TestLoopFailures:
+    """`One or more items failed` is a looped task: the evidence is per item.
+
+    It was 305 of the 2,068 unclassified failures in the week to 2026-12-11,
+    and the summary names no item and no cause. ``res.results`` holds one
+    entry per item, each with its own label, msg and rc.
+    """
+
+    def test_failed_items_are_named_with_their_own_error(self):
+        detail = _failure_detail({
+            "msg": "One or more items failed",
+            "results": [
+                {"item": "kubevirt-hyperconverged", "failed": True, "rc": 1,
+                 "msg": "CSV never reached Succeeded"},
+                {"item": "odf-operator", "failed": True,
+                 "msg": "subscription not found"},
+            ],
+        })
+
+        assert "item=kubevirt-hyperconverged" in detail
+        assert "CSV never reached Succeeded" in detail
+        assert "item=odf-operator" in detail
+
+    def test_successful_items_are_not_reported(self):
+        detail = _failure_detail({
+            "msg": "One or more items failed",
+            "results": [
+                {"item": "ok-one", "failed": False, "msg": "fine"},
+                {"item": "bad-one", "failed": True, "msg": "boom"},
+            ],
+        })
+
+        assert "ok-one" not in detail
+        assert "bad-one" in detail
+
+    def test_nested_results_do_not_recurse(self):
+        detail = _failure_detail({
+            "msg": "One or more items failed",
+            "results": [{"item": "outer", "failed": True,
+                         "results": [{"item": "inner", "failed": True, "msg": "deep"}]}],
+        })
+
+        assert "outer" in detail
+        assert "inner" not in detail
+
+    def test_loop_detail_is_bounded(self):
+        detail = _failure_detail({
+            "msg": "One or more items failed",
+            "results": [{"item": f"i{n}", "failed": True, "stderr": "e" * 4000}
+                        for n in range(10)],
+        })
+
+        assert len(detail) <= 900
+        # The first few failures are the useful ones; ten is noise.
+        assert "item=i3" not in detail
+
+    def test_loop_output_still_redacts_credentials(self):
+        detail = _failure_detail({
+            "msg": "One or more items failed",
+            "results": [{"item": "creds", "failed": True, "stderr": "export password=hunter2"}],
+        })
+
+        assert "hunter2" not in detail

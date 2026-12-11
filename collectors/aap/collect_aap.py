@@ -134,7 +134,7 @@ _SECRET_IN_TEXT = re.compile(
 )
 
 
-def _failure_detail(res: Dict, already: str = "") -> str:
+def _failure_detail(res: Dict, already: str = "", depth: int = 0) -> str:
     """The part of a failed task's result that says what actually broke.
 
     ``res.msg`` is whatever the module chose to summarise with; for shell,
@@ -142,10 +142,19 @@ def _failure_detail(res: Dict, already: str = "") -> str:
     same dict — ``rc``, ``stderr``, ``stdout`` — and without it the classifier
     is asked to name a fault from the sentence "Unknown error", which it
     cannot do honestly. That is an evidence gap, not a model gap.
+
+    A looped task fails once per item and says only "One or more items failed";
+    the per-item results live in ``res.results``, so the failed entries are
+    described by their own ``item`` label and their own detail.
     """
     if not isinstance(res, dict):
         return ""
     parts = []
+    if depth > 0:
+        text = str(res.get("msg") or "").strip()
+        if text and not (already and text[:60] in already):
+            text = _SECRET_IN_TEXT.sub(r"\1\2<redacted>", " ".join(text.split()))
+            parts.append(f"msg={text[:300]}")
     rc = res.get("rc")
     if isinstance(rc, int) and rc != 0:
         parts.append(f"rc={rc}")
@@ -158,7 +167,20 @@ def _failure_detail(res: Dict, already: str = "") -> str:
             continue
         text = _SECRET_IN_TEXT.sub(r"\1\2<redacted>", text)
         parts.append(f"{key}={text[:400]}")
-    return " | ".join(parts)
+
+    if depth == 0:
+        for item in (res.get("results") or [])[:3]:
+            if not isinstance(item, dict) or item.get("failed") is False:
+                continue
+            inner = _failure_detail(item, already=already, depth=1)
+            label = item.get("item")
+            if label is not None:
+                label_text = _SECRET_IN_TEXT.sub(r"\1\2<redacted>", str(label)[:80])
+                inner = f"item={label_text}" + (f" {inner}" if inner else "")
+            if inner:
+                parts.append(inner)
+
+    return " | ".join(parts)[:900]
 
 
 def _is_generic_failure_message(message: str) -> bool:
