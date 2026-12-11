@@ -210,6 +210,14 @@ app.add_middleware(
 )
 
 
+#: Endpoints hit on a timer by the kubelet and by Prometheus. Excluded from the
+#: request log and the latency metrics, so a 10-second readiness check does not
+#: dominate both.
+_QUIET_PATHS = frozenset({
+    "/health", "/healthz", "/docs", "/redoc", "/openapi.json", "/metrics",
+})
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     import uuid
@@ -226,7 +234,7 @@ async def request_id_middleware(request: Request, call_next):
     response.headers["X-XSS-Protection"] = "0"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     path = request.url.path
-    if path not in ("/health", "/docs", "/redoc", "/openapi.json", "/metrics"):
+    if path not in _QUIET_PATHS:
         logging.getLogger("stargate.http").info(
             f"{request.method} {path} → {response.status_code} ({duration_ms}ms) [{request_id}]"
         )
