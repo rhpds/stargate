@@ -192,6 +192,32 @@ class TestTheCountCanUseItsPartialIndex:
 
 
 class TestProposalsThatCannotBeApplied:
+    def test_a_proposal_that_matches_nothing_is_refused(self, db):
+        # The message was rewritten after the proposal was stored (the evidence
+        # backfill did this to 666 events on 2026-12-11).
+        _fails(db, "Unknown error (rc=1 | stderr=boom)", 2)
+        p = _proposal(db, "Unknown error")
+
+        with pytest.raises(HTTPException) as err:
+            cls.review_classification(p.id, {"action": "approve"}, db)
+
+        assert err.value.status_code == 409
+        assert "0 classless polls" in err.value.detail
+        db.expire_all()
+        assert db.query(ProposedClassification).filter_by(id=p.id).one().reviewed is False
+
+    def test_a_proposal_the_scanner_already_covered_still_approves(self, db):
+        # The message exists; every poll carrying it is already classified.
+        # Approving must not error and must not overwrite the scanner's class.
+        _fails(db, "Unknown error", 2, failure_class="pod_pending")
+        p = _proposal(db, "Unknown error")
+
+        result = cls.review_classification(p.id, {"action": "approve"}, db)
+
+        assert result["applied_to"] == 0
+        assert result["status"] == "approved"
+        assert db.query(EvaluationRecord).filter_by(failure_class="pod_pending").count() == 2
+
     def test_a_proposal_without_a_message_is_refused(self, db):
         _fails(db, "Unknown error", 2)
         p = _proposal(db, None)

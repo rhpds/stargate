@@ -224,14 +224,22 @@ def _message_prefix():
     )
 
 
-def _classless_query(db: Session, stage_id: str, prefix: str):
-    """Failed polls at one stage carrying one message, still without a class."""
+def _message_query(db: Session, stage_id: str, prefix: str):
+    """Failed polls at one stage carrying one message, whatever their class."""
     from db.models import EvaluationRecord
 
     return db.query(EvaluationRecord).filter(
         EvaluationRecord.stage_id == stage_id,
         EvaluationRecord.outcome == "fail",
         _message_prefix() == prefix,
+    )
+
+
+def _classless_query(db: Session, stage_id: str, prefix: str):
+    """Failed polls at one stage carrying one message, still without a class."""
+    from db.models import EvaluationRecord
+
+    return _message_query(db, stage_id, prefix).filter(
         or_(
             EvaluationRecord.failure_class.is_(None),
             EvaluationRecord.failure_class == "unclassified",
@@ -307,6 +315,21 @@ def review_classification(proposal_id: int, req: dict, db: Session = Depends(get
         prefix = proposal.original_message[:100]
         matches = _classless_query(db, proposal.stage_id, prefix)
         matching_rows = matches.count()
+
+        # A proposal can outlive the text it was written for: the evidence
+        # backfill rewrote 666 messages on 2026-12-11, and 10 stored proposals
+        # were keyed on the old boilerplate. Approving one of those would flip
+        # the flags and apply nothing — the same silent no-op the empty-message
+        # guard above exists to prevent. Refuse only when the message is gone
+        # entirely; if the polls are still there but already classified, the
+        # scanner got there first and the approval is a harmless no-op (it must
+        # never overwrite the scanner's class).
+        if matching_rows == 0 and _message_query(db, proposal.stage_id, prefix).count() == 0:
+            raise HTTPException(
+                409,
+                "this proposal now matches 0 classless polls; the message it was written "
+                "for no longer exists — reject it or re-propose from the current text",
+            )
 
         # Two ways to be surprised by the size of a click, both refused before
         # anything is written. `expected_rows` catches data that moved between
