@@ -62,6 +62,11 @@ api:
     # states explicitly as its safe default.
     STARGATE_GATE_SOURCE_INGESTION: "true"
     STARGATE_GATE_DIAGNOSIS_CLAIMS: "false"
+    # Parked on 2026-12-11: the workspace does not allow creating incoming
+    # webhooks, so there is no URL to point this at. The plumbing below
+    # (Secret key, dedup, retry) is merged and inert; flip this to "true" the
+    # day a webhook exists. With no webhook every row would fail permanently
+    # at delivery, which is why the gate stays off rather than on.
     STARGATE_GATE_SLACK_DELIVERY: "false"
     STARGATE_GATE_JIRA_DRAFTING: "false"
     STARGATE_GATE_JIRA_EXECUTION: "false"

@@ -85,6 +85,15 @@ spec:
               value: {{ .Values.api.env.STARGATE_GATE_DIAGNOSIS_CLAIMS | default "false" | quote }}
             - name: STARGATE_GATE_SLACK_DELIVERY
               value: {{ .Values.api.env.STARGATE_GATE_SLACK_DELIVERY | default "false" | quote }}
+            # The investigation feed, not the raw event feed: one message per
+            # diagnosed finding, deduped per signature for 12h. The webhook is
+            # optional so the chart renders on installs that have no secret.
+            - name: STARGATE_SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: stargate-secrets
+                  key: slack-webhook-url
+                  optional: true
             - name: STARGATE_GATE_JIRA_DRAFTING
               value: {{ .Values.api.env.STARGATE_GATE_JIRA_DRAFTING | default "false" | quote }}
             - name: STARGATE_GATE_JIRA_EXECUTION

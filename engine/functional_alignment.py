@@ -446,11 +446,38 @@ def publish_reviewed_knowledge(db: Session, investigation_id: int, reviewer: str
     return entry
 
 
+#: How long one (lab, failure class) signature stays quiet after it was
+#: announced. A flapping lab re-runs the investigation and gets a new id, so
+#: per-investigation dedup alone would post the same finding again every time;
+#: this is the difference between "a lab failed" and "a lab failed 40 times".
+SLACK_REPEAT_SUPPRESSION = timedelta(hours=12)
+
+
+def _announced_recently(db: Session, investigation: InvestigationRecord) -> bool:
+    """True when this exact signature was already posted inside the window."""
+    cutoff = _utcnow() - SLACK_REPEAT_SUPPRESSION
+    row = (
+        db.query(NotificationDelivery.id)
+        .join(InvestigationRecord, NotificationDelivery.investigation_id == InvestigationRecord.id)
+        .filter(
+            NotificationDelivery.channel == "slack",
+            NotificationDelivery.status == "sent",
+            NotificationDelivery.sent_at >= cutoff,
+            InvestigationRecord.lab_code == investigation.lab_code,
+            InvestigationRecord.failure_class == investigation.failure_class,
+        )
+        .first()
+    )
+    return row is not None
+
+
 def queue_slack_delivery(db: Session, investigation: InvestigationRecord) -> Optional[NotificationDelivery]:
     if investigation.review_state == "suppressed" or not investigation.analysis:
         return None
     verdict = ((investigation.trust_dimensions or {}).get("verdict") or "").upper()
     if verdict in ("TRANSIENT", "UNKNOWN"):
+        return None
+    if investigation.failure_class and _announced_recently(db, investigation):
         return None
     dedup_key = f"investigation:{investigation.id}:v{investigation.diagnosis_version}"
     payload_hash = hashlib.sha256((investigation.analysis or "").encode()).hexdigest()
@@ -468,26 +495,45 @@ def deliver_slack(db: Session, delivery_id: int) -> Dict:
     row = db.query(NotificationDelivery).filter_by(id=delivery_id).with_for_update().first()
     if not row or row.status == "sent":
         return {"sent": bool(row and row.status == "sent"), "deduplicated": True}
-    inv = db.query(InvestigationRecord).filter_by(id=row.investigation_id).one()
+    inv = db.query(InvestigationRecord).filter_by(id=row.investigation_id).first()
+    if inv is None:
+        row.status, row.last_error = "failed_permanent", "Investigation no longer exists"; db.commit()
+        return {"sent": False, "permanent": True}
     webhook = os.environ.get("STARGATE_SLACK_WEBHOOK_URL", "")
     if not webhook:
         row.status, row.last_error = "failed_permanent", "Slack webhook not configured"; db.commit()
         return {"sent": False, "permanent": True}
     links = db.query(InvestigationSourceEvent).filter_by(investigation_id=inv.id).all()
     source = db.query(SourceEvent).filter_by(id=links[0].source_event_id).first() if links else None
+    where = f"`{inv.lab_code}`" + (f" on `{inv.cluster}`" if inv.cluster else "")
+    lines = [f"*{inv.failure_class or 'unclassified failure'}* — {where}"]
+    if source is not None:
+        if source.task:
+            lines.append(f"*Task:* {source.task}")
+        if source.stage:
+            lines.append(f"*Stage:* {source.stage}")
+        if source.job_url:
+            lines.append(f"*Job:* <{source.job_url}|Open controller job>")
+    lines.append(f"*Root cause:* {inv.root_cause or 'See diagnosis'}")
+    lines.append(f"*Remediation:* {inv.remediation_suggestion or 'See finding'}")
     payload = {"text": f"StarGate actionable finding: {inv.failure_class}", "blocks": [
-        {"type": "section", "text": {"type": "mrkdwn", "text":
-            f"*{inv.failure_class}* — `{inv.lab_code}`\n*Task:* {(source.task if source else '?')}\n"
-            f"*Job:* <{(source.job_url if source else '')}|Open controller job>\n*Root cause:* {inv.root_cause or 'See diagnosis'}\n"
-            f"*Remediation:* {inv.remediation_suggestion or 'See finding'}"}},
+        {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}},
     ]}
-    row.status, row.attempt_count = "sending", row.attempt_count + 1; db.commit()
+    row.status, row.attempt_count = "sending", row.attempt_count + 1
+    # A pod that dies between this commit and the POST leaves the row stuck in
+    # "sending", which no query collects. Parking the attempt ten minutes out
+    # means a crashed send is retried instead of silently lost; a completed
+    # send clears it below.
+    row.next_attempt_at = _utcnow() + timedelta(minutes=10)
+    db.commit()
     try:
-        req = urllib.request.Request(webhook, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
-        response = urllib.request.urlopen(req, timeout=10)
+        request = urllib.request.Request(webhook, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
+        response = urllib.request.urlopen(request, timeout=10)
         row.status, row.sent_at = "sent", _utcnow()
         row.external_message_id = response.headers.get("x-slack-req-id")
-        row.last_error = None; db.commit()
+        row.last_error, row.next_attempt_at = None, None
+        db.commit()
         return {"sent": True}
     except urllib.error.HTTPError as exc:
         row.last_error = str(exc)[:1000]

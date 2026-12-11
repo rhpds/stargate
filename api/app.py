@@ -419,7 +419,7 @@ def _functional_alignment_loop():
                 logging.getLogger("stargate.functional").info("AAP source ingestion: %s", result)
             if gate_enabled("slack_delivery"):
                 due = db.query(NotificationDelivery).filter(
-                    NotificationDelivery.status.in_(("pending", "retry")),
+                    NotificationDelivery.status.in_(("pending", "retry", "sending")),
                     (NotificationDelivery.next_attempt_at.is_(None)) |
                     (NotificationDelivery.next_attempt_at <= datetime.now(timezone.utc)),
                 ).order_by(NotificationDelivery.id).limit(10).all()

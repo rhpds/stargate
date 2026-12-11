@@ -1661,7 +1661,11 @@ def complete_investigation(
         )
         finish_source_event_claims(db, record, success=bool(analysis) and not bool(error),
                                    reason=error or ("" if analysis else "empty diagnosis"))
-        if not error and gate_enabled("slack_delivery"):
+        # Queueing is not gated; only delivery is. An investigation completes
+        # in the worker, delivery runs in the api, and coupling the two meant a
+        # disabled gate threw the finding away instead of parking it. A row
+        # that is never delivered is still a record of what was found.
+        if not error:
             queue_slack_delivery(db, record)
         if not error and gate_enabled("jira_drafting"):
             create_jira_draft(db, record)
