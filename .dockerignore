@@ -9,6 +9,16 @@ stargate-synthetic-client-emulator/tests/
 __pycache__/
 *.pyc
 node_modules/
+# The virtualenv is 113 MB and is rebuilt inside the image by the Containerfile
+# anyway. `podman build` sends the whole directory as context, so without this
+# every local build ships a copy of the developer's interpreter.
+#
+# This does NOT shrink an `oc start-build --from-dir` upload: oc streams the
+# tree using its own `--exclude` regex (default: `.git` only) and never reads
+# this file. That is how build 372 spent 15 minutes uploading `.venv` and died
+# FetchSourceFailed. Use `--exclude='(^|/)\.venv(/|$)'` for that path, or the
+# `git archive` export the release log recommends.
+.venv/
 secrets/
 fixtures/
 # The Confluence mirror is gitignored for public-repo sanitisation, so CI never

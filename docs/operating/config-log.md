@@ -1992,3 +1992,23 @@ is still the `cluster_name` filter in `api/tier3_freshness.py:compute()`.
    with this release: `STARGATE_CONFLUENCE_USER` and `STARGATE_CONFLUENCE_TOKEN`
    are not present in this environment. The next sync should be run and
    checked, not assumed.
+
+## 2026-12-11 ~13:25 — the `.venv` line fixes the build context, not the upload
+
+A correction to the rev-13 entry, which says build 372's durable fix is "one
+line in `.dockerignore`". Adding `.venv/` there is right — a local build should
+not ship the developer's 113 MB interpreter — but it would not have saved build
+372, and saying so would leave the next person with a fix that does not fire.
+
+`.dockerignore` governs `podman build`. It does not govern
+`oc start-build --from-dir`, which streams the tree with its own `--exclude`
+regular expression, documented as defaulting to `.git` and nothing else. (The
+`oc` binary does contain `.dockerignore` strings, but they belong to its local
+docker client, not to that upload path.) The upload needs either
+`--exclude='(^|/)\.venv(/|$)'` or the `git archive` export already recorded in
+the values-file header.
+
+Measured both ways against this checkout, with a `COPY .venv/pyvenv.cfg` probe:
+under `main`'s `.dockerignore` the copy **succeeds**, so `.venv` really is in
+the context; under the new one it fails with "1 filtered out using
+.dockerignore". The line does what it says, and only what it says.
