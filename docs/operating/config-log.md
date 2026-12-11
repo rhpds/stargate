@@ -2378,3 +2378,89 @@ sub-rules fired at all. It is latent, not live — but it is wrong, it will
 bite the first time a k8s-event class fires in a scan, and it wants a
 forward-fix PR with a `tests/test_containerfiles.py` assertion rather than
 a rebuild of a digest that was deliberately left alone today.
+
+## 2026-12-11 ~19:37 — revision 16: the scanner gets the failure registry it has never had
+
+Four PRs merged and built from `a3a7fa6`, then pinned by `#301` and rolled out
+as helm revision 16:
+
+| PR | Merge | Head | What |
+|---|---|---|---|
+| **#297** | `55598ed` | `6cf2dae` | `COPY failure-classes/` in `Containerfile.scanner` and `Containerfile.combined`; `tests/test_containerfiles.py` grows `test_failure_registry_travels_with_the_engine` |
+| **#298** | `dd1e743` | `bfed4be` | tier-3 freshness pairs on `(namespace, cluster_name)` instead of namespace alone; three tests (another cluster's sweep, a shared name read by both clusters, a run with no `cluster_name`) |
+| **#299** | `564bfe9` | `72c60a6` | `scripts/deploy-infra01.sh` builds the three images `--platform linux/amd64`, generates the throwaway admin key only when absent, and stops echoing it |
+| **#300** | `a3a7fa6` | `2c1d387` | drops `tests/test_emulator_bundled.py`, which only passed on a workstation holding the emulator checkout; `test_the_emulator_is_never_a_build_context_path` replaces it |
+| **#301** | `eb59e3b` | `96ae355` | the revision-16 digest pins and the rewritten header in `values-infra01.yaml` |
+
+**#297 closes the standing defect recorded at 18:52 today.** The claim there
+was that the scanner image has no failure classes at all; the fix is one line
+per Containerfile and this is the first scanner image that carries them. Asked
+the same two questions in the same pod, before and after:
+
+| | build 61 (`0f2ffd92…`) | build 62 (`588c7724…`) |
+|---|---|---|
+| `len(get_all_classes())` | `0` | **118** |
+| `ls failure-classes` | no such directory | **9** yaml files |
+| `sub_classify("pods_crashlooping", "pod kubernetes-secret-generator-abc CrashLoopBackOff")` | `{}` | **`{'sub_class': 'crashloop_secret_generator', 'workload': 'infrastructure', 'auto_fix_confidence': 'high'}`** |
+
+**What that does and does not prove.** The function answers correctly in the
+image that runs the scans, which is the defect being fixed. It does not yet
+show a stored row: **0** of the 9,284 evaluations written in the 40 minutes
+after the rollout carry a `sub_class` (423 of them are classified at all). The
+classes with sub-rules are the k8s-event ones and none of them fired in that
+window, exactly as the 18:52 measurement (0 of 40,266 in seven days)
+predicted. The next k8s-event class that fires in a scan is the first real
+test.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 19:29:43 → 19:29:52 | `main` | `#298`, `#299`, `#300` merged onto `55598ed` (`dd1e743`, `564bfe9`, `a3a7fa6`); CI on `a3a7fa6` green (Tests + Lint 2m27s, both Containerfile jobs) | Disjoint files — `api/tier3_freshness.py`, `scripts/`, `tests/`, the two Containerfiles — so the merged tree is the union | Revert each merge commit |
+| 19:30:19 → 19:32:15 | build `stargate-api-376` | api `sha256:b80e2e3e2570745ef6d88d889e77fa0be705395f3e19891dd00a632c6800c94a` (116 s) | `git archive a3a7fa6 \| tar -x -C <dir>` (13 MB) then `oc start-build --from-dir=<dir>` — the recorded form, not `--from-dir=.` | Rebuild from `a3a7fa6`; previous digest `c35fb090…` (build 375) |
+| 19:30:23 → 19:31:22 | build `stargate-scanner-62` | scanner `sha256:588c7724f141912c6d212b0abe231ee752752a1b13c3994be22e318865e229aa` (59 s) | Same export. This is the point of the revision: first scanner image with `failure-classes/` | Previous digest `0f2ffd92…` (build 61) |
+| — | frontend, **not rebuilt** | stays `sha256:7d4e9de8…` (build 138) | No commit in `a3a7fa6` touches `frontend/` or `Containerfile.frontend` — `git diff --name-only 82c05a8..a3a7fa6 -- frontend/` is empty | n/a |
+| 19:37:26 | `deploy/helm/stargate/values-infra01.yaml` | api + scanner digests re-pinned; `babylonWorker.image` follows `scanner.image`; header rewritten to say what rev 16 changes at runtime | The builds above | Restore `c35fb090…` / `0f2ffd92…` |
+| 19:37:32 | `helm` release `stargate` | Rev 15 → rev 16, `--take-ownership --wait --timeout 300s`, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11–15 | **No rollback path.** Forward-fix only |
+| 19:37:37 → 19:37:38 | `deploy/stargate-api`, `-scheduler`, `-babylon-worker` | RS `86c9468fbb` → `7654bb45b6`, `68d849fcf9` → `f48c66f94`, `7c6d9b895c` → `868c8fc9b6` | The digests above | Same. `stargate-frontend` did **not** roll: its digest is unchanged, pod still the 18:47 rev-15 one |
+| 19:38:55 | `deploy/stargate-worker`, `deploy/stargate-beat` | api image `c35fb090…` → `b80e2e3e…`, by hand (`oc set image`, container names `worker` / `beat`) | Not in the chart manifest (see the rev-13 entry); 0 replicas either way | `oc set image` back to `c35fb090…` |
+
+No schema change; Alembic stays at `v3e4f5a6b7c8`.
+
+**Verified by asking the running pods:** api 2/2 ready, 0 restarts, digest
+`b80e2e3e…`; scheduler 1/1 on `588c7724…`; babylon-worker 1/1 on the same
+digest; frontend 1/1 on `7d4e9de8…`, unchanged since 18:47. The new scheduler
+starts with `Clusters: 8` and `Started: ocpv01, ocpv02, ocpv03, ocpv04, ocpv06,
+ocpv07, ocpv08, ocpv09`, and the snapshot under the new image was written at
+19:43:01 — scanning is not merely up, it is producing.
+
+`/health` returns `200` inside the api pod and reads `degraded` for one
+reason, and that reason predates this release: `tier3` is `stale` because
+**ocpv04** is 8.5–8.8 h into a sweep of ~600 live namespaces (598 scanned, 4
+never) against the 2 h target. Every other cluster sits under 1.1 h. That is
+the live signal recorded before the release, not something rev 16 introduced.
+
+**The freshness signal fired on its first afternoon, and the rotation closed
+it.** The 19:56 measurement called `ocpv01` stale at **20.81 h**, and it was
+not `ocpv04`-style lag but one namespace: `sandbox-b7pmj-ocp4-cluster` was
+last swept 2026-12-10 23:08 and then absent from every scan snapshot for
+20.5 h (0 of 12 per hour), so it was not in the rotation to be swept at all.
+It re-entered the live list around 19:47, and the 19:56 measurement reported
+its real last sweep. `/health` read `degraded` from 19:56 to 20:02 — the
+rotation swept it at 19:58:00 and the next measurement put `ocpv01` back at
+0.21 h. The cluster scanned throughout (~320 runs/h, 54–90 namespaces an
+hour), so this is one sandbox leaving and rejoining, not a stalled scanner.
+
+**#298 changes identity, not today's arithmetic.** The measurement after the
+rollout reads the same shape as before it — the pairing only matters for a
+name that is live on two clusters at once, and of the 16 names that appear
+under two clusters in `runs`, none is live on both today. What changed is that
+the query can no longer let one cluster's sweep make the other's lab look
+fresh, and three tests now fail if it regresses to namespace-only.
+
+**One behaviour worth knowing before it looks like a missing component:**
+`/health` omits `tier3` entirely until the first measurement exists, and the
+loop that measures it runs the whole MV refresh — including an auto-LLM
+classification pass of up to 20 calls — first. After this rollout the thread
+started at 19:37:52 and the first tier-3 reading landed at 19:43:46, ~6 min
+later; nothing was wrong, and both replicas then agreed to the second
+(`computed_at` 19:45:06 / 19:45:14, measurement age 48 s / 42 s). Same code as
+rev 15; the ordering is the loop's, not this release's.
