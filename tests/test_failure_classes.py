@@ -91,6 +91,9 @@ class TestFailureClassLoader:
             ("Task failed: Failed to connect to the host via ssh: "
              "Warning: Permanently added 'bastion.57jmq.s'", "",
              "ssh_connection_failed"),
+            ("error: pathspec 'fix/wait-for-hosts-create-cluster-safe-json' "
+             "did not match any file(s) known to git",
+             "Install collections from requirements.yml", "git_revision_not_found"),
         ]
         for error, task, expected in cases:
             cls, _ = classify_by_pattern(f"{error} {task}", source="aap2_grafana")
