@@ -31,9 +31,9 @@ class RunRecord(Base):
     __table_args__ = (
         # The tier-3 freshness probe (api/tier3_freshness.py, #177) runs every
         # 60 s:
-        #   SELECT namespace, max(started_at) FROM runs
+        #   SELECT namespace, cluster_name, max(started_at) FROM runs
         #    WHERE namespace IN (<every live namespace>)
-        #    GROUP BY namespace
+        #    GROUP BY namespace, cluster_name
         # No time cutoff — retention (STARGATE_RUN_RETENTION_DAYS) bounds the
         # table instead. Without this index the planner seq-scans the whole
         # table twice: measured 2026-11-23 at 608k rows / 323 MB, 1,501 ms,
@@ -42,6 +42,14 @@ class RunRecord(Base):
         # because the query probes one namespace at a time and only needs
         # started_at ordered within it; max() then reads the last entry of
         # each range.
+        #
+        # The cluster_name added in Dec 2026 is not in this index, so those
+        # probes fetch the heap for it: measured 2026-12-11 at 1.2M rows /
+        # 1,682 live namespaces, 0.31 s / 43k buffers for the namespace-only
+        # form against 0.70 s / 130k for the paired one. Acceptable for a
+        # background refresh; a (namespace, cluster_name, started_at) index
+        # would make it index-only again, but that is a concurrent build on
+        # the live table, not a comment change.
         Index('idx_runs_namespace_started_at', 'namespace', 'started_at'),
     )
 

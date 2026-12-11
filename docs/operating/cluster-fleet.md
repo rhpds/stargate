@@ -447,6 +447,14 @@ namespace destroyed by teardown leaves the live set within five minutes,
 whereas a minimum over raw `runs` keeps counting it until its last run falls
 out of retention, and reports teardown churn as scanner lag.
 
+A sweep is a *namespace on a cluster*, not a namespace name. Measured
+2026-12-11, 16 of 34,353 namespaces in `runs` appear under two clusters; the
+first version grouped by name alone, so a lab swept on `ocpv06` made the
+unrelated lab sharing that name look fresh on `ocpv07`. The `runs` lookup is
+paired on `(namespace, cluster_name)` for that reason, and a run written with
+no `cluster_name` matches nothing — reported as never scanned rather than as
+fresh, because a visible coverage gap is the safer error.
+
 The query has **no time cutoff**, on purpose. The first version of `#177` looked
 back 24 h, which inverted the alert it exists to raise: a lab swept three days
 ago became indistinguishable from one never touched, dropped out of

@@ -142,6 +142,53 @@ class TestCompute:
         assert by_name["ocpv06"]["sweep_age_seconds"] <= 11 * 60
         assert by_name["ocpv07"]["sweep_age_seconds"] >= 99 * 60
 
+    def test_a_sweep_on_another_cluster_does_not_count_as_this_one(self, db):
+        # A namespace name is not a global identity: measured 2026-12-11, 16
+        # of 34,353 namespaces in `runs` appear under two clusters. The run of
+        # the ocpv06 lab that happens to share this name must not make the
+        # ocpv07 one look fresh — that was the reported false green.
+        _run(db, "sandbox-shared", 5, cluster="ocpv06")
+
+        [cluster] = tier3_freshness.compute(db, _scan("ocpv07", ["sandbox-shared"]))
+
+        assert cluster["live"] == 1
+        assert cluster["scanned"] == 0
+        assert cluster["never_scanned"] == 1
+        assert cluster["sweep_age_seconds"] is None
+        assert cluster["unseen_sample"] == ["sandbox-shared"]
+
+    def test_each_cluster_reads_its_own_last_run_of_a_shared_name(self, db):
+        _run(db, "sandbox-shared", 5, cluster="ocpv06")
+        _run(db, "sandbox-shared", 300, cluster="ocpv07")
+
+        by_name = {c["cluster"]: c for c in tier3_freshness.compute(
+            db,
+            _scan("ocpv06", ["sandbox-shared"]) + _scan("ocpv07", ["sandbox-shared"]),
+        )}
+
+        assert by_name["ocpv06"]["sweep_age_seconds"] <= 6 * 60
+        assert by_name["ocpv07"]["sweep_age_seconds"] >= 299 * 60
+        assert by_name["ocpv07"]["stalest"] == ["sandbox-shared"]
+
+    def test_a_run_without_a_cluster_name_is_not_evidence_of_a_sweep(self, db):
+        # Three rows in the whole production table, all attributed to no
+        # cluster. Unknown provenance is reported as a coverage gap, not as
+        # freshness: the safe direction is the loud one.
+        from db.models import RunRecord
+
+        db.add(RunRecord(
+            run_id="run-unattributed", demo_id="d", namespace="sandbox-orphan",
+            requested_by="scanner", status="completed", rubric_version="v",
+            cluster_name=None,
+            started_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+        ))
+        db.commit()
+
+        [cluster] = tier3_freshness.compute(db, _scan("ocpv07", ["sandbox-orphan"]))
+
+        assert cluster["never_scanned"] == 1
+        assert cluster["sweep_age_seconds"] is None
+
     def test_snapshot_without_namespaces_yields_nothing(self, db):
         assert tier3_freshness.compute(db, _scan("ocpv07", [])) == []
         assert tier3_freshness.compute(db, []) == []
