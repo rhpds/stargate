@@ -3,14 +3,16 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones running at 2026-12-10 23:31 UTC:
-# api build 373, scanner build 60, frontend build 136, all built from merge
-# commit c820f28 — the rev-12 record (#283), Graphviz diagrams (#284) and the
-# docs reorganisation (#285); #286 is tests-only. This release changes no
-# behaviour: the only code edits are path strings. The api image moves because
-# `docs/` is copied into it and `_DOC_FILES` in `engine/stargate_qa.py` was
-# repathed with the move; the scanner moves for `cli/` and `collectors/`
-# docstring paths; the frontend is a rebuild of an unchanged tree.
+# rendered. The digests below are the ones built for revision 14 at
+# 2026-12-11 from merge commit dda69aa: api build 374, scanner build 61,
+# frontend build 137. That tree carries #291 (a failed AAP task keeps its
+# `rc`/`stderr`/`stdout` and its per-item results instead of only AAP's
+# wrapper text, so the classifier has evidence to read), #292 (approving a
+# proposed classification writes it back to `evaluations.failure_class` for
+# every classless poll carrying that text, and the candidate query groups by
+# message instead of taking the newest 60 rows) and #290 (Slack investigation
+# delivery plumbing; the gate stays "false" because no webhook Secret exists,
+# so nothing posts). The frontend is a rebuild of an unchanged tree.
 #
 # Build 372 was the same tree and **failed (FetchSourceFailed)** after 15 min:
 # `oc start-build --from-dir=.` from this checkout shipped `.venv` (113 MB),
@@ -38,7 +40,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:d3090af0e99aae0706d24f1e0f6ac8694a478a803719568dbb0a237dc8b8c17b
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:f146c25e85fac41c8d6c10f278b6784de7e52889cb4e787b647617ff7f59407c
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -177,7 +179,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:06dda470c7256d2d398e41e40c19eab9f6f57465d766f80f8d6b4971eb0e3024
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:0f2ffd924bcd5f2748a6c1b999c7d80d1e056588a7d9b2c8e2e497d156e9ebcf
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -202,7 +204,7 @@ scanner:
   batch: 25
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:06dda470c7256d2d398e41e40c19eab9f6f57465d766f80f8d6b4971eb0e3024
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:0f2ffd924bcd5f2748a6c1b999c7d80d1e056588a7d9b2c8e2e497d156e9ebcf
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -219,7 +221,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:138ae491301a7632d73c01bec0e153b8f0d786165d05308b26a99638bf82768d
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:673f0694c85c870ea456ee6b7d3f577509e7f89971fd8009819b9614ab93036f
   replicas: 1
 
 postgres:

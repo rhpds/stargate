@@ -2140,3 +2140,117 @@ enabled: the investigation feed is ~5/day, the raw event feed would be ~3,400.
 If a workspace ever allows only bot tokens, `deliver_slack` posts to a webhook
 URL as-is and would need a `chat.postMessage` path instead; nothing was built
 for that.
+
+## 2026-12-11 ~16:54 — revision 14: a failed poll keeps its evidence, and an approval lands
+
+Three PRs merged on the Friday release day, then built and rolled out from
+`dda69aa`:
+
+| PR | Merge | Head | What |
+|---|---|---|---|
+| **#291** | `e18f24a` | `3c49776` | a failed AAP task keeps `rc`, `stderr`, `stdout` and its failed loop items, not just AAP's summary |
+| **#292** | `9b294ef` | `ad4a9d8` | approving a proposed classification writes it back to `evaluations.failure_class`; the auto-LLM candidate query groups by message instead of taking the newest 60 rows |
+| **#290** | `dda69aa` | `e198dd9` | Slack investigation delivery: optional webhook `secretKeyRef`, ungated queueing, 12 h per-signature dedup, `sending`-row retry. **Gate stays `"false"`** — no webhook exists |
+
+All three were green in CI before merge (Tests + Lint, Secret Scan, Build API
+Image), each on its own branch head.
+
+**Why #291 and #292 exist.** Measured against production in the seven days to
+2026-12-11: 2,068 of 39,966 failed polls were `failure_class = 'unclassified'`
+(5.2%), **all of them at `aap-provisioning`**, over **344 distinct texts**. 70%
+of that volume was three AAP wrapper strings that name no cause:
+
+| Message | Rows (7d) |
+|---|---|
+| `Unknown error` | 702 |
+| `The command exited with a non-zero return code.` | 419 |
+| `One or more items failed` | 305 |
+
+And the review queue was write-only: **1,618 proposals lifetime, 0 approved,
+0 rejected**, 452 created in the last seven days. Even a perfect review shift
+would have changed nothing downstream, because nothing wrote a proposed class
+back to the evaluation.
+
+The tail was also ongoing, not pre-fix backlog: `Unknown error` was 197 on
+9 Dec, 112 on 10 Dec and 20 (partial) on 11 Dec.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 16:50:40 → 16:52:48 | build `stargate-api-374` | api `sha256:f146c25e85fac41c8d6c10f278b6784de7e52889cb4e787b647617ff7f59407c` (128 s) | `git archive dda69aa \| tar -x -C <dir>` (13 MB) then `oc start-build --from-dir=<dir>` — the recorded form, not `--from-dir=.` | Rebuild from `dda69aa`; previous digest `d3090af0…` |
+| 16:50:40 → 16:51:43 | build `stargate-scanner-61` | scanner `sha256:0f2ffd924bcd5f2748a6c1b999c7d80d1e056588a7d9b2c8e2e497d156e9ebcf` (63 s) | Same export. The collector change is scanner code | `06dda470…` |
+| 16:50:42 → 16:51:27 | build `stargate-frontend-137` | frontend `sha256:673f0694c85c870ea456ee6b7d3f577509e7f89971fd8009819b9614ab93036f` (45 s) | Same export; `frontend/` unchanged, so a rebuild | `138ae491…` |
+| 16:54:05 | `deploy/helm/stargate/values-infra01.yaml` | three digests re-pinned, header rewritten | The builds above | Restore the three previous digests |
+| 16:54:31 | `helm` release `stargate` | Rev 13 → rev 14, `--dry-run=server` first, `--take-ownership`, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11–13 | **No rollback path.** Forward-fix only |
+| 16:54:38 → 16:54:39 | `deploy/stargate-api`, `-scheduler`, `-frontend`, `-babylon-worker` | RS `74ccb79d8b`→`687f959666`, `99898bf8c`→`68d849fcf9`, `6675ffbcd8`→`f4ff7f777`, `799fb999c`→`7c6d9b895c` | The digests above | Same |
+| 16:54:48 | `deploy/stargate-beat`, `deploy/stargate-worker` | api image `d3090af0…` → `f146c25e…`, by hand | Not in the chart manifest (see the rev-13 entry); 0 replicas either way | `oc set image` back to `d3090af0…` |
+
+**The chart diff is 48 lines and contains only the three things it should.**
+`helm get manifest --revision 13` vs the live manifest:
+
+- the api, scanner (scheduler + babylon-worker) and frontend digests
+- `STARGATE_SLACK_WEBHOOK_URL` as a `secretKeyRef` on
+  `stargate-secrets`/`slack-webhook-url`, `optional: true` — renders with no
+  Secret, so it is inert here
+- liveness and readiness move from `/health` to `/healthz`, `timeoutSeconds`
+  5/3 → **2**, with the comment explaining why
+
+No env var, command, arg or replica count changed for any other container.
+
+Verified by asking the running pods:
+
+- `GET /healthz` → **200** inside the api pod (the endpoint rev 13's chart was
+  prevented from probing; this release is the first where both sides exist).
+- `GET /health` → `status: ok`, every component `ok` (`api`, `database`,
+  `scanners`, `scanner_age_minutes` 1.9–2.0, `llm`, `executor_kubeconfig`,
+  `sandbox_api`). No `tier3` entry: the tier-3 block is deliberately omitted
+  until the first refresh after a rollout, so this reading was ~1 min too
+  early to say anything about the pre-existing `ocpv04` staleness either way.
+- api ×2 `2/2`, frontend `1/1`, scheduler, babylon-worker: all ready, **0
+  restarts**. beat and worker remain at 0 replicas, now on `f146c25e…`.
+- Gates: `STARGATE_GATE_SOURCE_INGESTION=true`,
+  `STARGATE_GATE_KNOWLEDGE_RETRIEVAL=true`, the other five `false`
+  (`DIAGNOSIS_CLAIMS`, `SLACK_DELIVERY`, `JIRA_DRAFTING`, `JIRA_EXECUTION`,
+  `TREND_DETECTION`).
+- The code that is now live, checked in the image rather than in the diff:
+  `engine.auto_llm._uncovered_groups` exists and `run_auto_analysis` uses it;
+  `collectors.aap.collect_aap._failure_detail` exists with five entries in
+  `GENERIC_AAP_MESSAGES`.
+- Alembic at head `u2d3e4f5a6b7` before and after. No migration in this release.
+- Tests on the tree that was built: `3487 passed, 17 skipped, 0 failed` locally
+  under CI's own selector (`-m "not integration"`). CI passed Tests + Lint on
+  all three PRs.
+
+**Four things worth writing down.**
+
+1. **The fix is forward-only, and the number will not move on its own.** The
+   2,068 rows already stored keep AAP's wrapper text; `_failure_detail` only
+   affects polls collected after the scanner rolls. And approval is still
+   manual: nothing auto-approves. Expect `unclassified` to keep landing, now
+   with evidence attached, until someone works the queue.
+2. **Approval now has a blast radius, deliberately.** It is a decision about a
+   *message*: one click on `Unknown error → <class>` labels every classless
+   poll carrying that text — 702 in the last seven days, and ~3,800 distinct
+   texts lifetime in total, so the queue is realistically ~20 pattern-level
+   decisions, not 344. It never overwrites a scanner-assigned class, and an
+   empty `original_message` applies to nothing. The response reports
+   `applied_to` so the size of a click is visible after the fact.
+3. **A bare `pytest tests/` on a workstation is not the release gate.** Run
+   without `-m "not integration"` it reports `11 failed, 12 errors`: the
+   Phase C executor tests and `tests/workflows/test_workflow_matrix.py` are
+   `pytest.mark.integration`, need a live cluster, and are stopped by
+   `conftest.py`'s subprocess guard ("Unit tests must mock subprocess
+   execution"). CI has always used the marker filter; use it locally too.
+   The one remaining local-only failure,
+   `tests/test_emulator_bundled.py::…::test_containerfile_includes_emulator`,
+   is stale rather than broken: `Containerfile.combined` stopped copying the
+   emulator in `8ec1a02` (9 Dec), and the module starts with
+   `pytest.importorskip("emulator")`, so it only runs where the sibling
+   checkout exists — which is why CI has never seen it. Worth fixing, not
+   worth blocking a release over.
+4. **Nothing was re-collected, and Slack is still parked.** Existing failure
+   rows were not rewritten and no backfill was run. `STARGATE_GATE_SLACK_DELIVERY`
+   stays `"false"` because the workspace still cannot create an incoming
+   webhook; the plumbing is merged and inert, and enabling it is the Secret
+   plus the gate (see the 16:05 entry). The Confluence mirror was again **not**
+   re-synced: `STARGATE_CONFLUENCE_USER` and `STARGATE_CONFLUENCE_TOKEN` are
+   still absent.
