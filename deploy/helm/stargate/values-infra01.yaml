@@ -3,16 +3,30 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones built for revision 14 at
-# 2026-12-11 from merge commit dda69aa: api build 374, scanner build 61,
-# frontend build 137. That tree carries #291 (a failed AAP task keeps its
-# `rc`/`stderr`/`stdout` and its per-item results instead of only AAP's
-# wrapper text, so the classifier has evidence to read), #292 (approving a
-# proposed classification writes it back to `evaluations.failure_class` for
-# every classless poll carrying that text, and the candidate query groups by
-# message instead of taking the newest 60 rows) and #290 (Slack investigation
-# delivery plumbing; the gate stays "false" because no webhook Secret exists,
-# so nothing posts). The frontend is a rebuild of an unchanged tree.
+# rendered. The digests below are the ones built for revision 15 at
+# 2026-12-11 from merge commit 82c05a8: api build 375, frontend build 138.
+#
+# The scanner digest is deliberately still revision 14's (build 61). Nothing
+# that runs in that image changed: #293 and #294 touch `failure-classes/`,
+# `api/routers/dashboard/classification.py`, `alembic/`, two scripts under
+# `scripts/backfill_aap_*` and the frontend client. The scanner copies
+# `scripts/`, so a rebuild would only ship two scripts nothing invokes there.
+#
+# That tree carries #293 (an approval shows its reach before the click:
+# `matching_rows` per proposal, `WIDE_APPROVAL_ROWS` = 100, a 409 until
+# `expected_rows` is re-sent, and the partial index that makes the count
+# cheap) and #294 (`git_revision_not_found`, the class for a content pin
+# pointing at a ref git does not have — measured against all 8.7M
+# evaluations before it was written: it matches the 411 unclassified rows of
+# the 2026-12-09 incident and not one row in any other class).
+#
+# Revision 14 carried #291 (a failed AAP task keeps its `rc`/`stderr`/`stdout`
+# and its per-item results instead of only AAP's wrapper text, so the
+# classifier has evidence to read), #292 (approving a proposed classification
+# writes it back to `evaluations.failure_class` for every classless poll
+# carrying that text) and #290 (Slack investigation delivery plumbing; the
+# gate stays "false" because no webhook Secret exists, so nothing posts). Its
+# digests were api 374 / scanner 61 / frontend 137.
 #
 # Build 372 was the same tree and **failed (FetchSourceFailed)** after 15 min:
 # `oc start-build --from-dir=.` from this checkout shipped `.venv` (113 MB),
@@ -40,7 +54,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:f146c25e85fac41c8d6c10f278b6784de7e52889cb4e787b647617ff7f59407c
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:c35fb09032d2b19ec26e016f3686a463bb1436c71c74442494e58b99b062345f
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -221,7 +235,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:673f0694c85c870ea456ee6b7d3f577509e7f89971fd8009819b9614ab93036f
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:7d4e9de8ea05e1a91142c7f74e99066d36971d5ca2d3749c7577155882e35f05
   replicas: 1
 
 postgres:
