@@ -3,20 +3,29 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones running at 2026-12-10 22:10 UTC:
-# api build 371, scanner build 59, frontend build 135, all built from merge
-# commit cadd588 (`oc start-build --from-dir=.` at the merge commit) —
-# the Overview cluster-health honesty (#281) and the known-issue count
-# (#282). scanner moved this time because the tier-1 verdict lives in
-# `cli/scheduler.py`.
+# rendered. The digests below are the ones running at 2026-12-10 23:31 UTC:
+# api build 373, scanner build 60, frontend build 136, all built from merge
+# commit c820f28 — the rev-12 record (#283), Graphviz diagrams (#284) and the
+# docs reorganisation (#285); #286 is tests-only. This release changes no
+# behaviour: the only code edits are path strings. The api image moves because
+# `docs/` is copied into it and `_DOC_FILES` in `engine/stargate_qa.py` was
+# repathed with the move; the scanner moves for `cli/` and `collectors/`
+# docstring paths; the frontend is a rebuild of an unchanged tree.
+#
+# Build 372 was the same tree and **failed (FetchSourceFailed)** after 15 min:
+# `oc start-build --from-dir=.` from this checkout shipped `.venv` (113 MB),
+# which `.dockerignore` does not exclude, and the upload gave out. The working
+# form is a clean export — `git archive c820f28 | tar -x -C <dir>` then
+# `--from-dir=<dir>` (13 MB, no secrets by construction). `git archive` +
+# `--from-file` still fails as recorded under build 363.
 #
 # `beat` and `worker` are NOT in this chart's manifest — `helm get manifest
 # stargate` lists neither. They are Deployments left over from an older chart
 # that still carry `meta.helm.sh/release-name`, so `helm upgrade` neither
 # renders nor prunes them. Each release they are pinned by hand with
 # `oc set image`, which is the only reason their image is current: on
-# 2026-12-10 they moved from api 416f8fc0… to build 371. Both stay at 0
-# replicas, so nothing runs differently today.
+# 2026-12-10 they moved from api 416f8fc0… to build 371, and again to build
+# 373 with this release. Both stay at 0 replicas, so nothing runs differently.
 #
 # This file's contract: rendering the chart with it produces exactly the live
 # pod templates. `tests/test_helm_values_fidelity.py` pins the parts that can
@@ -29,7 +38,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:3331f20dd27a3328f355f971772f72bfa7bdc05a57a52ca33e806caf321b7e83
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:d3090af0e99aae0706d24f1e0f6ac8694a478a803719568dbb0a237dc8b8c17b
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -163,7 +172,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:bfee1683337e688439e1e73d402c5dfbf2d058dc96ad6bf04344d4a5cd57c8d4
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:06dda470c7256d2d398e41e40c19eab9f6f57465d766f80f8d6b4971eb0e3024
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -188,7 +197,7 @@ scanner:
   batch: 25
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:bfee1683337e688439e1e73d402c5dfbf2d058dc96ad6bf04344d4a5cd57c8d4
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:06dda470c7256d2d398e41e40c19eab9f6f57465d766f80f8d6b4971eb0e3024
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -205,7 +214,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:71afce3453ed422a54f51d67ffd0037bd12e8a0acff7324907242e870352eaa4
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:138ae491301a7632d73c01bec0e153b8f0d786165d05308b26a99638bf82768d
   replicas: 1
 
 postgres:

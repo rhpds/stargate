@@ -1907,3 +1907,88 @@ seconds old). Unchanged by this release; the fix is a `cluster_name` filter in
    "render with api.image" — false, and now corrected. They were pinned by
    hand to build 371 so a future scale-up does not run a pre-#281 image; both
    remain at 0 replicas.
+
+## 2026-12-10 ~23:31 — revision 13: a documentation move, and a build that proved its own corpus
+
+Four PRs landed on `main` after revision 12: **#283** (`6f17494`, the rev-12
+record itself), **#284** (`2ecdf7f`, Mermaid → Graphviz DOT), **#285**
+(`9753eaf`, `docs/` reorganized into role directories) and **#286**
+(`c820f28`, the absence-parity test baseline). Merged and released on explicit
+approval, out of the Friday cadence.
+
+**This release changes no behaviour.** The only code touched by #285 is path
+strings: 50 comments and docstrings, `scripts/confluence_sync.py`'s mirror
+list, and `engine/stargate_qa.py`'s `_DOC_FILES`. Nothing in `api/`, `engine/`
+or `cli/` changed control flow — `git diff cadd588 c820f28 -- api/` is one
+comment line. #284 adds `.dot`/`.svg` under `docs/diagrams/`. #286 is tests
+only, and `tests/` never enters an image.
+
+That makes the interesting question not "does it work" but **"does the image
+still contain the corpus it claims to"** — `docs/` is copied wholesale into the
+api image and `_DOC_FILES` was repathed in the same commit that moved the
+files. A mismatch there fails silently: `ask` answers UNKNOWN instead of
+erroring.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 23:10:58 → 23:25:56 | build `stargate-api-372` | **failed**, `FetchSourceFailed`, 14m58s | `oc start-build --from-dir=.` on this checkout. The tree is 293 MB: `.venv` 113 MB, `frontend/node_modules` 139 MB. `.dockerignore` excludes `node_modules/` and `tests/` but **not `.venv`**, so the upload carried it and gave out | n/a — superseded |
+| 23:26:18 → 23:28:42 | build `stargate-api-373` | api `sha256:d3090af0e99aae0706d24f1e0f6ac8694a478a803719568dbb0a237dc8b8c17b` | Same tree, exported instead of copied: `git archive c820f28 \| tar -x -C <dir>` (13 MB) then `--from-dir=<dir>`. No secrets and no `.venv` by construction | Rebuild from `c820f28`; previous digest `3331f20d…` |
+| 23:28:46 → 23:29:55 | build `stargate-scanner-60` | scanner `sha256:06dda470c7256d2d398e41e40c19eab9f6f57465d766f80f8d6b4971eb0e3024` | Same export. Moves because `cli/` and `collectors/` docstrings changed, not because behaviour did | `bfee1683…` |
+| 23:29:56 → 23:30:52 | build `stargate-frontend-136` | frontend `sha256:138ae491301a7632d73c01bec0e153b8f0d786165d05308b26a99638bf82768d` | Same export; `frontend/` is unchanged since rev 12, so this is a rebuild, not a change | `71afce34…` |
+| 23:31:00 | `deploy/helm/stargate/values-infra01.yaml` | three digests re-pinned, header rewritten with the export rule | The builds above | Restore the three previous digests |
+| 23:31:44 | `helm` release `stargate` | Rev 12 → rev 13, `--take-ownership`, `--dry-run=server` first, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11/12 | **No rollback path.** Forward-fix only |
+| 23:31 → 23:32 | `deploy/stargate-api`, `-scheduler`, `-frontend`, `-babylon-worker` | RS `77cf5567d4`→`74ccb79d8b`, `69887fc769`→`99898bf8c`, `6fd64ddf65`→`6675ffbcd8`, `57c5c94867`→`799fb999c` | The digests above | Same |
+| 23:32 | `deploy/stargate-beat`, `deploy/stargate-worker` | api image `3331f20d…` → `d3090af0…`, by hand | Not in the chart manifest (see the rev-12 entry); 0 replicas either way | `oc set image` back to `3331f20d…` |
+
+Verified by asking the running pods, not the diff:
+
+- **Only the images changed.** `oc get deploy -o json` before and after, diffed
+  container by container: api, scheduler, frontend, babylon-worker, beat and
+  worker each changed exactly one image and **no env var**; `command` and
+  `args` identical on api and scheduler (the scheduler's cluster roster lives
+  in `args`); `stargate-demo` and `stargate-postgres` untouched at rev 9.
+- **The ask corpus survived the move.** In `stargate-api-74ccb79d8b-2nzn8`:
+  `_knowledge_corpus()` returns **498 chunks, 381 of them doc chunks from 19
+  files**. All 16 non-Confluence `_DOC_FILES` entries resolve — including
+  `operating/config-log.md`, `reports/incident-validation-2026-10.md` and
+  `rotation-page/METHOD.md` — plus two generated sources
+  (`platform-overview`, `precision-digest:2026-W47`). The 27 `confluence/`
+  entries are absent, which is correct: the mirror is gitignored and never
+  shipped. `reports/review-2026-11-23.md` is **not** retrievable, as asserted.
+  This is the check the release exists to prove: a stale `_DOC_FILES` path
+  would have made `ask` answer UNKNOWN with no error anywhere.
+- Pods: api ×2 `2/2`, scheduler, babylon-worker, frontend `1/1`, all
+  **0 restarts**, still 0 after 12 hours. Postgres did not roll (20h).
+- Gates survived: `STARGATE_GATE_KNOWLEDGE_RETRIEVAL=true`,
+  `STARGATE_GATE_SOURCE_INGESTION=true`, the other five `false`.
+- Tests on the tree that was built: `3286 passed, 20 skipped, 0 failed` in CI
+  for #286, including all three new parity tests. Locally `3450 passed,
+  1 failed` — the failure is
+  `tests/test_emulator_bundled.py::…::test_containerfile_includes_emulator`,
+  which asserts `emulator` appears in `Containerfile.combined`; it is absent on
+  `main` too, pre-existing and unrelated to this release.
+- Alembic is at head `u2d3e4f5a6b7` before and after. The only migration in the
+  diff is a one-line comment change, so no schema work was needed or done.
+
+**`/health` is `degraded`, same single pre-existing cause.** `tier3: stale`
+names only `ocpv04`, with `measurement_age_seconds` 48 — the
+cross-cluster `sandbox-p5hh2-zt-rhelbu` artifact recorded in the rev-11 entry.
+Everything else is `ok`; `scanner_age_minutes` 5.3. Not a regression; the fix
+is still the `cluster_name` filter in `api/tier3_freshness.py:compute()`.
+
+**Three observations:**
+
+1. `.dockerignore` does not exclude `.venv`. That is what turned a 2½-minute
+   build into a 15-minute failure, and it will do it again to the next person
+   who runs `--from-dir=.` from a developer checkout. The recorded working form
+   is now the `git archive` export in the values-file header; the durable fix
+   is one line in `.dockerignore`.
+2. `docs/operating/config-log.md` is now the live record. #283 wrote to
+   `docs/config-log.md`, and #285 moved it — this entry is the first written at
+   the new path. Anything pointing at the old path is stale.
+3. The Confluence mirror was repathed by #285 (18 entries, and
+   `confluence_sync.py` prints `SKIP` rather than failing on a missing file, so
+   the move would have silently stopped mirroring). It was **not** re-synced
+   with this release: `STARGATE_CONFLUENCE_USER` and `STARGATE_CONFLUENCE_TOKEN`
+   are not present in this environment. The next sync should be run and
+   checked, not assumed.
