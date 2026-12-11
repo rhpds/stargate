@@ -222,7 +222,7 @@ stargate-platform/
       dashboard/        Dashboard package (9 routers: deployments, infra, ops,
                         classification, llm, remediation, rotation,
                         credentials, views)
-      health.py         /health and /metrics
+      health.py         /healthz (probe target) and /health (diagnostics), /metrics
       integration.py    External evidence, HITL feedback, lab status
       runs.py           Run lifecycle: create, start stage, evidence, evaluate
       _shared.py        Shared state, caches, auth, config

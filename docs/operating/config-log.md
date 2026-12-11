@@ -2012,3 +2012,54 @@ Measured both ways against this checkout, with a `COPY .venv/pyvenv.cfg` probe:
 under `main`'s `.dockerignore` the copy **succeeds**, so `.venv` really is in
 the context; under the new one it fails with "1 filtered out using
 .dockerignore". The line does what it says, and only what it says.
+
+## 2026-12-11 ~13:28 — the probes were pointed at an endpoint that cannot fail
+
+Not a release. Known in the chart, shipped with the next one.
+
+On 2026-12-11 both api pods logged readiness-probe timeouts:
+
+| When | Pod | Probe | Count |
+|---|---|---|---|
+| 10:55 | `stargate-api-74ccb79d8b-2nzn8` | liveness | 4 |
+| 12:20 | `stargate-api-74ccb79d8b-2nzn8` | readiness | 21 |
+| 13:12 | `stargate-api-74ccb79d8b-ckjw6` | readiness | 16 |
+
+All `Get "http://…:8090/health": context deadline exceeded`. No restarts: with
+`failureThreshold: 3` they were never three-in-a-row.
+
+Two things were wrong, and only one is about timeouts.
+
+**The probe could not gate anything.** `api/routers/health.py:health()` has no
+`HTTPException`. It computes `degraded` and `error` into the response *body* and
+returns 200 either way — the kubelet reads the status code, not the JSON. So a
+readiness probe on `/health` was a process-liveness check wearing a health
+check's clothes. It could never have taken a sick pod out of the Service, which
+also means removing it costs no gating.
+
+**And it was expensive.** Per call: `SELECT 1`, `subprocess.run(["oc",
+"whoami"])`, and `urlopen` to the sandbox API with `timeout=3`. Measured in the
+pod: the subprocess is 0.09 s typical and **0.84 s at its tail**; the sandbox
+call has a 3 s internal timeout and the readiness budget is 3 s. Steady-state
+`/health` is 0.18–0.45 s, so the probe usually passed — and occasionally a slow
+dependency plus the rest of the handler crossed 3 s while the pod was fine.
+
+Fixed by giving the probe its own target: `/healthz`, no `Depends(get_db)`, no
+subprocess, no HTTP, returning a constant dict. Liveness and readiness both
+point at it, `timeoutSeconds` 2. `/health` is unchanged and stays the
+diagnostic surface. `/healthz` is also added to the request-log/metrics
+exclusion list, which is now a named `_QUIET_PATHS` so the next person finds it
+rather than discovering probe spam in the log.
+
+Deliberately **not** done: a `/readyz` that checks the database. That would make
+readiness meaningful, and would also de-register every pod during a database
+blip — turning a 500 that says what is wrong into a connection error that does
+not. That is a behaviour change worth its own decision, not a probe tidy-up.
+
+**This one is a code-and-chart change and must ship as one.** `/healthz` has to
+exist in the image *before* the chart points a probe at it; the other order
+gives every api pod a 404 on liveness and a restart loop every ~90 s. The
+release form already prevents that — images are built from the merge commit and
+`values-infra01.yaml` pins them in the same commit — but a chart-only
+`helm upgrade` from a checkout whose image is older than this commit would
+break production, so it is written down rather than assumed.

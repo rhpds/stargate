@@ -135,20 +135,25 @@ spec:
               readOnly: true
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
+          # Probes target /healthz, not /health. /health does a DB round-trip,
+          # spawns `oc whoami` (0.84 s observed in production) and calls the
+          # sandbox API with a 3 s timeout of its own — against a 3 s readiness
+          # budget. It also never returns non-200, so probing it bought no
+          # gating, only timeouts. /health stays the diagnostic surface.
           livenessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: {{ .Values.api.port }}
             initialDelaySeconds: 15
             periodSeconds: 30
-            timeoutSeconds: 5
+            timeoutSeconds: 2
           readinessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: {{ .Values.api.port }}
             initialDelaySeconds: 5
             periodSeconds: 10
-            timeoutSeconds: 3
+            timeoutSeconds: 2
         {{- if .Values.oauth.enabled }}
         - name: oauth-proxy
           imagePullPolicy: Always

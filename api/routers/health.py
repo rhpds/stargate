@@ -1,4 +1,22 @@
-"""Health and metrics endpoints."""
+"""Health and metrics endpoints.
+
+There are two, and they answer different questions on purpose:
+
+* `/healthz` — is this process alive? No database, no subprocess, no outbound
+  HTTP. It is what the kubelet probes, because a probe budget is measured in
+  seconds and must not be spent on dependencies.
+* `/health` — what does the platform see? Database, scanner snapshot age, LLM
+  circuit, executor kubeconfig, sandbox API, Tier-3 freshness. This one is
+  allowed to be slow and is read by humans and dashboards.
+
+The split exists because `/health` never sets a status code: it reports
+`degraded` and `error` in the body and returns 200 either way, so a probe
+pointed at it was a liveness check paying for a `SELECT 1`, an `oc whoami`
+subprocess and an HTTP call to the sandbox API. On 2026-12-11 both api pods
+logged `context deadline exceeded` from the readiness probe (3 s timeout)
+while healthy, because the subprocess alone reached 0.84 s and the sandbox
+call carries a 3 s timeout of its own.
+"""
 
 import logging
 import os
@@ -19,6 +37,18 @@ router = APIRouter()
 #: cached payload no longer describes the cluster, so report it as stale
 #: rather than repeating an old "ok".
 TIER3_MEASUREMENT_STALE_SECONDS = 900
+
+
+@router.get("/healthz")
+def healthz():
+    """Process liveness, and nothing else.
+
+    Deliberately dependency-free: no `Depends(get_db)`, no `subprocess`, no
+    `urllib`. Anything that can block belongs in `/health`, which is not a
+    probe target. Returning a plain dict means this cannot answer non-200 while
+    the process is up, which is exactly the contract a liveness probe needs.
+    """
+    return {"status": "ok", "service": "stargate"}
 
 
 @router.get("/metrics")
