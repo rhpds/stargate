@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from db.database import get_db
@@ -188,8 +189,18 @@ Respond in this exact JSON format:
 
 @router.post("/dashboard/propose-classification/{proposal_id}/review")
 def review_classification(proposal_id: int, req: dict, db: Session = Depends(get_db), _auth=Depends(require_admin)):
-    """Approve or reject a proposed classification."""
-    from db.models import ProposedClassification
+    """Approve or reject a proposed classification, and apply it when approved.
+
+    Approval is a statement about a *message*, not about one poll. The queue
+    dedups proposals on `(stage_id, message[:100])`, so the same approval has
+    to reach every evaluation carrying that text or the unclassified count
+    never moves.
+
+    Before this, reviewing only flipped flags on the proposal row: production
+    had 1,618 proposals and **0 approved**, and even a fully reviewed queue
+    would have left every `evaluations.failure_class` at `unclassified`.
+    """
+    from db.models import EvaluationRecord, ProposedClassification
 
     proposal = db.query(ProposedClassification).filter(ProposedClassification.id == proposal_id).first()
     if not proposal:
@@ -203,6 +214,28 @@ def review_classification(proposal_id: int, req: dict, db: Session = Depends(get
     proposal.approved = action == "approve"
     proposal.reviewed_by = req.get("reviewed_by", "ops")
     proposal.reviewed_at = datetime.now(timezone.utc)
+
+    applied_to = 0
+    # An empty original_message would otherwise match every classless failure
+    # at that stage, which is a blast radius nobody approved.
+    if proposal.approved and proposal.proposed_class and proposal.original_message:
+        prefix = proposal.original_message[:100]
+        applied_to = (
+            db.query(EvaluationRecord)
+            .filter(
+                EvaluationRecord.stage_id == proposal.stage_id,
+                EvaluationRecord.outcome == "fail",
+                func.substr(func.coalesce(EvaluationRecord.message, ""), 1, 100) == prefix,
+                or_(
+                    EvaluationRecord.failure_class.is_(None),
+                    EvaluationRecord.failure_class == "unclassified",
+                ),
+            )
+            # Never overwrite a class the scanner already assigned; this only
+            # fills the gap it left.
+            .update({EvaluationRecord.failure_class: proposal.proposed_class},
+                    synchronize_session=False)
+        )
     db.commit()
 
     return {
@@ -210,6 +243,7 @@ def review_classification(proposal_id: int, req: dict, db: Session = Depends(get
         "proposed_class": proposal.proposed_class,
         "action": action,
         "status": "approved" if proposal.approved else "rejected",
+        "applied_to": applied_to,
     }
 
 
