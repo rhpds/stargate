@@ -127,3 +127,151 @@ class TestAutoClassifyPromptContract:
             _json.dumps(proposal.quality_details)
             assert "timestamp" not in proposal.quality_details or isinstance(
                 proposal.quality_details.get("timestamp"), str)
+
+
+class TestUnclassifiedBacklog:
+    """The loop has to find unclassified work, not just the newest rows.
+
+    Production sat at 2,068 unclassified failures across 344 distinct texts,
+    every one already proposed, and run_auto_analysis returned "all failures
+    already classified" every cycle forever. The candidate query now groups by
+    the dedup key instead of ordering the newest 60 rows.
+    """
+
+    def test_a_new_text_is_found_even_when_the_newest_rows_are_covered(self, db, monkeypatch):
+        from datetime import timedelta
+        from engine import auto_llm
+
+        now = datetime.now(timezone.utc)
+        covered_text = "Unknown error"
+        for i in range(3):
+            db.add(EvaluationRecord(
+                run_id=f"run-new-{i}", stage_id="aap-provisioning", outcome="fail",
+                failure_class="unclassified", message=covered_text,
+                evaluated_at=now - timedelta(minutes=i),
+            ))
+            db.add(ProposedClassification(
+                run_id=f"run-new-{i}", stage_id="aap-provisioning",
+                original_message=covered_text, proposed_class="pod_pending",
+                confidence=0.7, proposed_at=now,
+            ))
+        db.add(EvaluationRecord(
+            run_id="run-old", stage_id="aap-provisioning", outcome="fail",
+            failure_class="unclassified", message="Could not find storagesystem.yaml.j2",
+            evaluated_at=now - timedelta(days=3),
+        ))
+        db.commit()
+
+        seen = []
+        monkeypatch.setattr(auto_llm, "_classify_failure",
+                            lambda db, ev: seen.append(ev.run_id) or {"proposed_class": "lab_content_missing"})
+
+        result = auto_llm.run_auto_analysis(db)
+
+        assert seen == ["run-old"]
+        assert result["classified"] == 1
+
+    def test_one_text_is_classified_once_even_with_many_rows(self, db, monkeypatch):
+        from engine import auto_llm
+
+        for i in range(5):
+            db.add(EvaluationRecord(
+                run_id=f"run-{i}", stage_id="aap-provisioning", outcome="fail",
+                failure_class="unclassified", message="One or more items failed",
+                evaluated_at=datetime.now(timezone.utc),
+            ))
+        db.commit()
+
+        seen = []
+        monkeypatch.setattr(auto_llm, "_classify_failure",
+                            lambda db, ev: seen.append(ev.run_id) or {"proposed_class": "pod_pending"})
+
+        auto_llm.run_auto_analysis(db)
+
+        # Five polls, one message, one decision.
+        assert len(seen) == 1
+
+
+class TestApprovalAppliesTheClass:
+    """Approving a proposal has to change the evaluations it was about.
+
+    Before this, review flipped reviewed/approved on the proposal row and
+    nothing else: 1,618 proposals, 0 approved, and every failure still
+    unclassified. Approval is a decision about a message, so it applies to
+    every poll carrying that text.
+    """
+
+    def test_approval_fills_every_classless_poll_with_that_text(self, db):
+        from api.routers.dashboard.classification import review_classification
+        from db.models import EvaluationRecord, ProposedClassification
+
+        now = datetime.now(timezone.utc)
+        message = "The command exited with a non-zero return code."
+        for i in range(3):
+            db.add(EvaluationRecord(
+                run_id=f"r{i}", stage_id="aap-provisioning", outcome="fail",
+                failure_class="unclassified", message=message, evaluated_at=now,
+            ))
+        # A different stage with the same text must not be touched.
+        db.add(EvaluationRecord(
+            run_id="other", stage_id="deployment-ready", outcome="fail",
+            failure_class="unclassified", message=message, evaluated_at=now,
+        ))
+        proposal = ProposedClassification(
+            run_id="r0", stage_id="aap-provisioning", original_message=message,
+            proposed_class="aap_job_failure", confidence=0.8, proposed_at=now,
+        )
+        db.add(proposal)
+        db.commit()
+
+        result = review_classification(proposal.id, {"action": "approve"}, db)
+
+        assert result["applied_to"] == 3
+        db.expire_all()
+        rows = db.query(EvaluationRecord).filter_by(stage_id="aap-provisioning").all()
+        assert {r.failure_class for r in rows} == {"aap_job_failure"}
+        assert db.query(EvaluationRecord).filter_by(run_id="other").one().failure_class == "unclassified"
+
+    def test_approval_never_overwrites_a_scanner_class(self, db):
+        from api.routers.dashboard.classification import review_classification
+        from db.models import EvaluationRecord, ProposedClassification
+
+        now = datetime.now(timezone.utc)
+        message = "Unknown error"
+        db.add(EvaluationRecord(
+            run_id="keep", stage_id="aap-provisioning", outcome="fail",
+            failure_class="pod_pending", message=message, evaluated_at=now,
+        ))
+        proposal = ProposedClassification(
+            run_id="keep", stage_id="aap-provisioning", original_message=message,
+            proposed_class="aap_job_timeout", confidence=0.7, proposed_at=now,
+        )
+        db.add(proposal)
+        db.commit()
+
+        assert review_classification(proposal.id, {"action": "approve"}, db)["applied_to"] == 0
+        db.expire_all()
+        assert db.query(EvaluationRecord).filter_by(run_id="keep").one().failure_class == "pod_pending"
+
+    def test_rejection_changes_no_evaluation(self, db):
+        from api.routers.dashboard.classification import review_classification
+        from db.models import EvaluationRecord, ProposedClassification
+
+        db.add(EvaluationRecord(
+            run_id="r1", stage_id="aap-provisioning", outcome="fail",
+            failure_class="unclassified", message="Unknown error",
+            evaluated_at=datetime.now(timezone.utc),
+        ))
+        proposal = ProposedClassification(
+            run_id="r1", stage_id="aap-provisioning", original_message="Unknown error",
+            proposed_class="pod_pending", confidence=0.7,
+            proposed_at=datetime.now(timezone.utc),
+        )
+        db.add(proposal)
+        db.commit()
+
+        result = review_classification(proposal.id, {"action": "reject"}, db)
+
+        assert result["applied_to"] == 0
+        db.expire_all()
+        assert db.query(EvaluationRecord).filter_by(run_id="r1").one().failure_class == "unclassified"

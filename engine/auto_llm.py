@@ -45,6 +45,42 @@ def set_enabled(enabled: bool):
     logger.info(f"Auto-LLM {'enabled' if enabled else 'disabled'}")
 
 
+def _uncovered_groups(db: Session):
+    """Unclassified failures grouped by the key the dedup actually uses.
+
+    The previous query took the newest 60 unclassified rows and skipped any
+    whose text already had a proposal. Once those texts were covered it went
+    quiet for good: production sat at 2,068 unclassified failures across 344
+    distinct texts, every one of them already proposed, and the loop returned
+    "all failures already classified" every cycle forever.
+
+    Grouping first fixes that in two ways. New texts are found wherever they
+    are in the table rather than only among the newest rows, and ordering by
+    group size means one review decision moves the most rows.
+    """
+    from sqlalchemy import func as _sql_func
+    from db.models import EvaluationRecord
+
+    msg = _sql_func.substr(_sql_func.coalesce(EvaluationRecord.message, ""), 1, 100)
+    n = _sql_func.count()
+    return (
+        db.query(
+            EvaluationRecord.stage_id,
+            msg.label("msg"),
+            n.label("n"),
+            _sql_func.min(EvaluationRecord.id).label("sample_id"),
+        )
+        .filter(
+            EvaluationRecord.outcome == "fail",
+            (EvaluationRecord.failure_class.is_(None)) | (EvaluationRecord.failure_class == "unclassified"),
+        )
+        .group_by(EvaluationRecord.stage_id, msg)
+        .order_by(n.desc())
+        .limit(MAX_CALLS_PER_CYCLE * 10)
+        .all()
+    )
+
+
 def run_auto_analysis(db: Session) -> Dict:
     """Find unclassified failures and auto-classify them via LLM.
 
@@ -68,23 +104,16 @@ def run_auto_analysis(db: Session) -> Dict:
         if msg:
             already_classified_messages.add((stage_id, msg.strip()[:100]))
 
-    unclassified = (
-        db.query(EvaluationRecord)
-        .filter(
-            EvaluationRecord.outcome == "fail",
-            (EvaluationRecord.failure_class.is_(None)) | (EvaluationRecord.failure_class == "unclassified"),
-        )
-        .order_by(EvaluationRecord.evaluated_at.desc())
-        .limit(MAX_CALLS_PER_CYCLE * 3)
-        .all()
-    )
+    unclassified_groups = _uncovered_groups(db)
+    if not unclassified_groups:
+        return {"classified": 0, "errors": 0, "skipped": "all failures already classified"}
 
     to_classify = []
-    for ev in unclassified:
-        if (ev.run_id, ev.stage_id) in already_classified_runs:
+    for stage_id, msg, _count, sample_id in unclassified_groups:
+        if (stage_id, (msg or "").strip()[:100]) in already_classified_messages:
             continue
-        msg_key = (ev.stage_id, (ev.message or "").strip()[:100])
-        if msg_key in already_classified_messages:
+        ev = db.query(EvaluationRecord).filter(EvaluationRecord.id == sample_id).first()
+        if ev is None or (ev.run_id, ev.stage_id) in already_classified_runs:
             continue
         to_classify.append(ev)
         if len(to_classify) >= MAX_CALLS_PER_CYCLE:
