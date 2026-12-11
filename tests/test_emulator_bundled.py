@@ -56,10 +56,3 @@ class TestEmulatorImportable:
             "validate_scenarios() still uses sys.path.insert — "
             "emulator should be pip-installed or on PYTHONPATH"
         )
-
-    def test_containerfile_includes_emulator(self):
-        """Containerfile.combined must COPY the emulator."""
-        from pathlib import Path
-        cf = Path(__file__).parent.parent / "Containerfile.combined"
-        text = cf.read_text()
-        assert "emulator" in text.lower(), "Containerfile.combined must include emulator"

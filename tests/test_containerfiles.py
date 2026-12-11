@@ -75,6 +75,25 @@ def test_copy_source_exists(name):
     assert not missing, f"{name} copies paths that are not in the repository: {missing}"
 
 
+def test_the_emulator_is_never_a_build_context_path():
+    """The emulator is an unpublished sibling checkout, not part of this repo.
+
+    `Containerfile.combined` used to `COPY stargate-synthetic-client-emulator/emulator/`
+    with a comment claiming it made `emulator.*` importable; in this tree the
+    path never existed, so the combined image could not build (8ec1a02). The
+    file is read as text rather than parsed so a `COPY` or `ADD` phrased
+    differently still fails: `test_copy_source_exists` is the general rule, this
+    is the reason it exists for this path.
+    """
+    for name in _containerfile_ids():
+        text = (PROJECT_DIR / name).read_text().lower()
+        assert "synthetic-client-emulator" not in text, (
+            f"{name} references the sibling emulator checkout; it is not in the "
+            "build context and the image must work without it "
+            "(api.routers.admin.llm.validate_scenarios handles ImportError)"
+        )
+
+
 @pytest.mark.parametrize("name", _containerfile_ids())
 def test_final_stage_has_a_command(name):
     verbs = [verb for verb, _ in _instructions(name)]
