@@ -101,3 +101,85 @@ describe('Investigations — known-issue list', () => {
     expect(screen.getAllByText('8').length).toBeGreaterThan(0);
   });
 });
+
+/**
+ * 2026-12-11: pending-action rows were a dead end — a two-line clamp and
+ * two decision buttons. An investigation-sourced action carries its
+ * diagnosis in parameters.root_cause (not the rca_output wrapper), so the
+ * compact row showed remediation text where the cause belonged, and there
+ * was no way to read the rest or open the affected namespace.
+ */
+function pendingAction(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 22878,
+    action_type: 'create_namespace',
+    target: 'sandbox-dflg6-ocp4-cluster',
+    confidence: 0.8,
+    proposed_by: 'investigation',
+    proposed_at: '2026-12-11T14:19:46Z',
+    parameters: {
+      root_cause: 'Root cause from the diagnosis.',
+      remediation_suggestion: 'Apply the remediation steps.',
+      investigation_id: 3390,
+      job_id: 'auto-77bdb458',
+      failure_class: 'namespace_missing',
+      cluster: 'ocpv01',
+      catalog_actions: ['create_namespace'],
+    },
+    ...overrides,
+  };
+}
+
+function renderPending(pending = [pendingAction()]) {
+  useQuery.mockImplementation((opts: { queryKey?: unknown[] }) => {
+    const key = String(opts.queryKey?.[0] ?? '');
+    if (key === 'known-issues') {
+      return { data: knownBody(0), isLoading: false, error: null };
+    }
+    if (key === 'investigations-queue') {
+      return { data: { investigations: [], total: 0 }, isLoading: false, error: null };
+    }
+    if (key === 'approval-queue') {
+      return { data: { pending, resolved: [] }, isLoading: false, error: null };
+    }
+    return { data: undefined, isLoading: false, error: null };
+  });
+  return render(
+    <MemoryRouter>
+      <Investigations />
+    </MemoryRouter>,
+  );
+}
+
+describe('Investigations — pending actions drill-in', () => {
+  it('shows the investigation root cause, not the remediation, when collapsed', () => {
+    renderPending();
+    expect(screen.getByText('create_namespace')).toBeInTheDocument();
+    expect(screen.getByText('Root cause from the diagnosis.')).toBeInTheDocument();
+    expect(screen.queryByText('Apply the remediation steps.')).not.toBeInTheDocument();
+  });
+
+  it('expands to the full cause, remediation, and provenance', () => {
+    renderPending();
+    const toggle = screen.getByRole('button', { name: /expand create_namespace/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Apply the remediation steps.')).toBeInTheDocument();
+    expect(screen.getByText(/investigation #3390/)).toBeInTheDocument();
+    expect(screen.getByText(/job auto-77bdb458/)).toBeInTheDocument();
+  });
+
+  it('opens the affected namespace in the drawer without leaving the page', () => {
+    renderPending();
+    fireEvent.click(screen.getByRole('button', { name: /expand create_namespace/i }));
+    fireEvent.click(screen.getByRole('button', { name: /open sandbox-dflg6-ocp4-cluster in drawer/i }));
+    expect(screen.getByRole('dialog', { name: 'sandbox-dflg6-ocp4-cluster' })).toBeInTheDocument();
+  });
+
+  it('keeps the decision buttons on the row while it is collapsed', () => {
+    renderPending();
+    expect(screen.getByRole('button', { name: /acknowledge create_namespace/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /dismiss create_namespace/i })).toBeInTheDocument();
+  });
+});

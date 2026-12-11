@@ -91,6 +91,15 @@ interface PendingActionParams {
   evidence_chain?: unknown[] | null;
   description?: string | null;
   remediation_suggestion?: string | null;
+  // Investigation-sourced actions (proposed_by=investigation) carry the
+  // diagnosis directly in parameters — root_cause is a plain string, not
+  // the rca_output wrapper the proof system uses. 523 of the 1,052 pending
+  // rows in production had root_cause and no rca_output, so the compact
+  // row used to show the remediation text where the cause belonged.
+  root_cause?: string | null;
+  catalog_actions?: string[] | null;
+  investigation_id?: number | null;
+  job_id?: string | null;
 }
 
 interface PendingAction {
@@ -495,37 +504,53 @@ function DiagnosticsRunner({ namespace, cluster, lab }: { namespace: string; clu
 }
 
 /**
- * One pending action, compact (salvage item 6): chips for
- * severity/confidence, the RCA's root cause + evidence chain when
- * present (else the action description), and the two decisions a human
- * can make — Acknowledge (reviewed, nothing executes) or Dismiss
- * (false positive).
+ * One pending action: chips for severity/confidence, the RCA's root
+ * cause + evidence chain when present (else the action description),
+ * and the two decisions a human can make — Acknowledge (reviewed,
+ * nothing executes) or Dismiss (false positive).
+ *
+ * Click-in: the row expands (the QueueRow pattern) instead of asking the
+ * reviewer to decide from a two-line clamp. The full cause, the
+ * remediation, the evidence chain, the provenance (investigation id,
+ * job id) and a drawer link to the affected namespace are all one click
+ * away — and Acknowledge/Dismiss stay one click too.
  */
 function ApprovalRow({
   item,
   busy,
   onAcknowledge,
   onDismiss,
+  onOpenLab,
 }: {
   item: PendingAction;
   busy?: boolean;
   onAcknowledge: (id: number) => void;
   onDismiss: (id: number) => void;
+  onOpenLab?: (labCode: string) => void;
 }) {
+  const [open, setOpen] = React.useState(false);
   const params = item.parameters ?? {};
   const rca = parseRcaOutput(params.rca_output);
   const proseRca = typeof params.rca_output === 'string' && params.rca_output.trim()
     ? params.rca_output.trim() : null;
-  const description = rca?.root_cause || proseRca || params.description || params.remediation_suggestion || null;
+  const rootCause = rca?.root_cause || proseRca || params.root_cause || null;
+  const remediation = params.remediation_suggestion || null;
+  const description = rootCause || params.description || remediation;
   const chain = (rca?.evidence_chain ?? params.evidence_chain ?? []) as unknown[];
   const evidence = chain.slice(0, 2);
   const confidence = typeof item.confidence === 'number' ? item.confidence : null;
+  const bodyId = `pending-action-body-${item.id}`;
 
   return (
-    <div className="bg-[#212121] border border-[#2e2e2e] rounded-lg p-3">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
+    <div className="bg-[#212121] border border-[#2e2e2e] rounded-lg">
+      <div className="p-3 flex items-start justify-between gap-4">
+        <button type="button"
+          className="min-w-0 flex-1 text-left cursor-pointer"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-controls={bodyId}
+          aria-label={`${open ? 'Collapse' : 'Expand'} ${item.action_type} for ${item.target}`}>
+          <span className="flex items-center gap-2 flex-wrap">
             <span className="text-sm text-white font-medium truncate">{item.action_type}</span>
             {params.severity && (
               <StatusBadge status={params.severity}
@@ -543,30 +568,31 @@ function ApprovalRow({
             {params.failure_class && (
               <span className="text-xs text-[#6A6E73] truncate">{params.failure_class}</span>
             )}
-          </div>
-          <div className="text-xs text-[#6A6E73] mt-0.5">
+          </span>
+          <span className="block text-xs text-[#6A6E73] mt-0.5">
             {item.target}
             {params.cluster ? ` · ${params.cluster}` : ''}
             {item.proposed_at ? ` · ${relativeTime(item.proposed_at)}` : ''}
             {item.proposed_by && item.proposed_by !== 'stargate' ? ` · via ${item.proposed_by}` : ''}
-          </div>
+            {open ? ' · ▲' : ' · ▼'}
+          </span>
           {description && (
-            <p className="text-xs text-[#9a9a9a] mt-1 line-clamp-2">{description}</p>
+            <span className={`block text-xs text-[#9a9a9a] mt-1 ${open ? '' : 'line-clamp-2'}`}>{description}</span>
           )}
-          {evidence.length > 0 && (
-            <div className="text-xs text-[#8a8a8a] mt-1 space-y-0.5">
+          {!open && evidence.length > 0 && (
+            <span className="block text-xs text-[#8a8a8a] mt-1 space-y-0.5">
               {evidence.map((e, i) => (
-                <div key={i} className="flex gap-1.5 min-w-0">
+                <span key={i} className="flex gap-1.5 min-w-0">
                   <span className="text-[#6A6E73] shrink-0">{i + 1}.</span>
                   <span className="truncate">{evidenceText(e)}</span>
-                </div>
+                </span>
               ))}
               {chain.length > evidence.length && (
                 <span className="text-[#6A6E73]">+{chain.length - evidence.length} more evidence</span>
               )}
-            </div>
+            </span>
           )}
-        </div>
+        </button>
         <div className="flex gap-2 shrink-0">
           <button className="text-xs px-3 py-1.5 rounded bg-[#3E8635]/20 text-[#3E8635] border border-[#3E8635]/40 hover:bg-[#3E8635]/30 transition disabled:opacity-50"
             disabled={busy}
@@ -584,6 +610,53 @@ function ApprovalRow({
           </button>
         </div>
       </div>
+      {open && (
+        <div id={bodyId} className="border-t border-[#2e2e2e] p-4 space-y-3">
+          {rootCause ? (
+            <div>
+              <div className="text-xs font-semibold text-[#8a8a8a] uppercase tracking-wide mb-1">Root cause</div>
+              <div className="text-sm text-white"><FormattedAnalysis text={rootCause} /></div>
+            </div>
+          ) : (
+            <div className="text-xs text-[#6A6E73]">No root cause recorded for this action.</div>
+          )}
+          {remediation && (
+            <div>
+              <div className="text-xs font-semibold text-[#8a8a8a] uppercase tracking-wide mb-1">Proposed remediation</div>
+              <div className="text-sm text-white"><FormattedAnalysis text={remediation} /></div>
+            </div>
+          )}
+          {chain.length > 0 && (
+            <div>
+              <div className="text-xs font-semibold text-[#8a8a8a] uppercase tracking-wide mb-1">Evidence chain</div>
+              <div className="text-xs text-[#c7c7c7] space-y-1">
+                {chain.map((e, i) => (
+                  <div key={i} className="flex gap-1.5 min-w-0">
+                    <span className="text-[#6A6E73] shrink-0">{i + 1}.</span>
+                    <span>{evidenceText(e)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2 flex-wrap text-xs text-[#6A6E73]">
+            <span>action #{item.id}</span>
+            {params.investigation_id != null && <span>· investigation #{params.investigation_id}</span>}
+            {params.job_id && <span>· job {params.job_id}</span>}
+            {params.cluster && <span>· {params.cluster}</span>}
+            {params.catalog_actions && params.catalog_actions.length > 0 && (
+              <span>· would run {params.catalog_actions.join(', ')}</span>
+            )}
+          </div>
+          {onOpenLab && (
+            <button type="button"
+              onClick={() => onOpenLab(item.target)}
+              className="text-xs px-3 py-1.5 rounded bg-[#73BCF7]/10 text-[#73BCF7] border border-[#73BCF7]/30 hover:bg-[#73BCF7]/20 transition">
+              Open {item.target} in drawer
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -594,7 +667,7 @@ function ApprovalRow({
  * review work already happens. Acknowledge/Dismiss hit the same
  * /admin/approval-queue endpoints (api.approveAction / api.rejectAction).
  */
-function PendingActionsSection() {
+function PendingActionsSection({ onOpenLab }: { onOpenLab: (labCode: string) => void }) {
   const qc = useQueryClient();
   const queue = useQuery({
     queryKey: ['approval-queue'],
@@ -617,7 +690,7 @@ function PendingActionsSection() {
 
   return (
     <section aria-label="Pending actions">
-      <SectionHeader right="acknowledge = reviewed, nothing executed; dismiss = false positive">
+      <SectionHeader right="click a row for the full diagnosis · acknowledge = reviewed · dismiss = false positive">
         Pending actions
       </SectionHeader>
       {queue.error && (
@@ -638,7 +711,8 @@ function PendingActionsSection() {
         {pending.map((item) => (
           <ApprovalRow key={item.id} item={item} busy={rowBusy(item.id)}
             onAcknowledge={(id) => acknowledge.mutate(id)}
-            onDismiss={(id) => dismiss.mutate(id)} />
+            onDismiss={(id) => dismiss.mutate(id)}
+            onOpenLab={onOpenLab} />
         ))}
       </div>
     </section>
@@ -930,7 +1004,7 @@ function Investigations() {
         )}
       </section>
 
-      <PendingActionsSection />
+      <PendingActionsSection onOpenLab={setDrawerLab} />
 
       <Drawer open={drawerLab !== null} onClose={() => setDrawerLab(null)} title={drawerLab ?? 'Lab detail'}>
         {drawerLab && <LabDrawerContent labCode={drawerLab} />}
