@@ -27,6 +27,10 @@ outage, the quieter the alert. The query is bounded by run retention instead
 (see ``DEFAULT_RETENTION_DAYS``), which is a window that cannot shrink below
 the truth.
 
+A run is a *namespace on a cluster*, not a namespace name. Names are not
+global — the same sandbox name can exist on two clusters at once — so a sweep
+of one is never counted as a sweep of the other.
+
 The API only *reads*. The scanner owns the rotation; this module measures it,
 publishes ``stargate_tier3_*`` gauges, and warns when a sweep falls behind.
 """
@@ -37,7 +41,7 @@ import logging
 import os
 import threading
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger("stargate.tier3_freshness")
 
@@ -135,16 +139,26 @@ def compute(db, scan_data, now: Optional[datetime] = None) -> List[Dict]:
     # STARGATE_RUN_RETENTION_DAYS, so the table already cannot answer further
     # back than that — but a *cutoff* here would mean a lab swept 25 h ago
     # reports as never scanned, which is worse than reporting it stale.
-    rows = db.query(RunRecord.namespace, func.max(RunRecord.started_at)).filter(
+    #
+    # Paired with cluster_name, not namespace alone. A namespace name is not a
+    # global identity: measured 2026-12-11, 16 of 34,353 namespaces in `runs`
+    # appear under two clusters, and a sweep on ocpv06 was making the *other*
+    # lab that happens to share the name look fresh on ocpv07. Pairing also
+    # means a run written without a cluster_name matches nothing, which errs
+    # toward "never scanned" — a visible coverage gap — rather than a false
+    # green. (Three such rows exist in the whole table.)
+    rows = db.query(
+        RunRecord.namespace, RunRecord.cluster_name, func.max(RunRecord.started_at)
+    ).filter(
         RunRecord.namespace.in_(every),
         RunRecord.started_at.isnot(None),
-    ).group_by(RunRecord.namespace).all()
+    ).group_by(RunRecord.namespace, RunRecord.cluster_name).all()
 
-    last_at: Dict[str, datetime] = {}
-    for namespace, started_at in rows:
+    last_at: Dict[Tuple[str, Optional[str]], datetime] = {}
+    for namespace, cluster_name, started_at in rows:
         stamp = _as_utc(started_at)
         if stamp is not None:
-            last_at[namespace] = stamp
+            last_at[(namespace, cluster_name)] = stamp
 
     # Coverage travels with the snapshot, not with `runs`: these namespaces
     # have no run by definition, which is the whole point of reporting them.
@@ -168,12 +182,18 @@ def compute(db, scan_data, now: Optional[datetime] = None) -> List[Dict]:
     clusters: List[Dict] = []
     for cluster in sorted(live):
         names = live[cluster]
-        ages = sorted(
-            ((now - last_at[ns]).total_seconds(), ns)
+        # This cluster's own runs of these namespaces — another cluster's run
+        # of the same name says nothing about whether this one was swept.
+        stamps = {
+            ns: last_at[(ns, cluster)]
             for ns in names
-            if ns in last_at
+            if (ns, cluster) in last_at
+        }
+        ages = sorted(
+            ((now - stamp).total_seconds(), ns)
+            for ns, stamp in stamps.items()
         )
-        unseen = [ns for ns in names if ns not in last_at]
+        unseen = [ns for ns in names if ns not in stamps]
         clusters.append({
             "cluster": cluster,
             "live": len(names),
