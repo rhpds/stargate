@@ -3,14 +3,32 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones built for revision 15 at
-# 2026-12-11 from merge commit 82c05a8: api build 375, frontend build 138.
+# rendered. The digests below are the ones built for revision 16 at
+# 2026-12-11 from merge commit a3a7fa6: api build 376, scanner build 62,
+# frontend build 138 (unchanged — none of the four commits touch `frontend/`).
 #
-# The scanner digest is deliberately still revision 14's (build 61). Nothing
-# that runs in that image changed: #293 and #294 touch `failure-classes/`,
-# `api/routers/dashboard/classification.py`, `alembic/`, two scripts under
-# `scripts/backfill_aap_*` and the frontend client. The scanner copies
-# `scripts/`, so a rebuild would only ship two scripts nothing invokes there.
+# Revision 16 exists mostly for the scanner. #297 stopped leaving the failure
+# registry out of the images: `Containerfile.scanner` and
+# `Containerfile.combined` now copy `failure-classes/`, which
+# `engine/failure_class_loader.py` reads from beside the package. The scanner
+# image has never had it, so the scheduler pod answered
+# `len(get_all_classes()) == 0` and `sub_classify()` returned `{}` for as long
+# as that image has run. It was latent only because AAP ingestion and the
+# miners run in the api image; from this revision the registry is present in
+# the image that runs scans, and `tests/test_containerfiles.py` fails if a
+# Containerfile ships `engine/` without it.
+#
+# The rest of the revision is #298 (tier-3 freshness pairs on
+# `(namespace, cluster_name)` instead of namespace alone; no live namespace
+# differs today, so expect the same `tier3` numbers on the first `/health`),
+# #299 (the deploy script builds `--platform linux/amd64` and stops echoing a
+# throwaway admin key that was never stored) and #300 (removes a test that only
+# ran on a workstation holding the emulator checkout and asserted it was
+# bundled).
+#
+# Revision 15 carried #293 and #294 at api build 375 / frontend build 138 /
+# scanner build 61. The scanner was deliberately left at 61 there because
+# nothing that ran in it had changed; #297 is what changed that.
 #
 # That tree carries #293 (an approval shows its reach before the click:
 # `matching_rows` per proposal, `WIDE_APPROVAL_ROWS` = 100, a 409 until
@@ -40,8 +58,9 @@
 # that still carry `meta.helm.sh/release-name`, so `helm upgrade` neither
 # renders nor prunes them. Each release they are pinned by hand with
 # `oc set image`, which is the only reason their image is current: on
-# 2026-12-10 they moved from api 416f8fc0… to build 371, and again to build
-# 373 with this release. Both stay at 0 replicas, so nothing runs differently.
+# 2026-12-10 they moved from api 416f8fc0… to build 371, then to builds 373,
+# 375 (revision 15) and 376 (revision 16). Both stay at 0 replicas, so nothing
+# runs differently.
 #
 # This file's contract: rendering the chart with it produces exactly the live
 # pod templates. `tests/test_helm_values_fidelity.py` pins the parts that can
@@ -54,7 +73,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:c35fb09032d2b19ec26e016f3686a463bb1436c71c74442494e58b99b062345f
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:b80e2e3e2570745ef6d88d889e77fa0be705395f3e19891dd00a632c6800c94a
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -193,7 +212,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:0f2ffd924bcd5f2748a6c1b999c7d80d1e056588a7d9b2c8e2e497d156e9ebcf
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:588c7724f141912c6d212b0abe231ee752752a1b13c3994be22e318865e229aa
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -218,7 +237,7 @@ scanner:
   batch: 25
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:0f2ffd924bcd5f2748a6c1b999c7d80d1e056588a7d9b2c8e2e497d156e9ebcf
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:588c7724f141912c6d212b0abe231ee752752a1b13c3994be22e318865e229aa
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
