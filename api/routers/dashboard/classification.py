@@ -195,9 +195,12 @@ Respond in this exact JSON format:
 WIDE_APPROVAL_ROWS = 100
 
 #: The list endpoint reports the reach of every proposal, which means one
-#: grouped scan of the classless rows (70k lifetime on 2026-12-11). Cheap
-#: enough, and not needed on every keystroke: cache it briefly, and clear it
-#: when an approval changes the data the cache describes.
+#: grouped scan of the classless rows: 70,416 lifetime on 2026-12-11, and 8.4 s
+#: against an unindexed 8.7M-row table. `idx_eval_classless_stage_msg`
+#: (v3e4f5a6b7c8) exists for exactly this filter, so keep the predicate spelled
+#: the same way here and in `_classless_query` or the planner will not use it.
+#: Cached briefly: the count is not needed on every keystroke, and approving
+#: changes the data it describes.
 _impact_cache: Dict[str, Any] = {"data": None, "ts": 0.0}
 _IMPACT_TTL = 30
 
