@@ -98,6 +98,7 @@ supersedes it rather than editing it.
 
 | Document | Description |
 |----------|-------------|
+| [RH1 2027 Readiness Review 2026-12-14](reports/rh1-2027-provisioning-readiness-2026-12-14.html) | Why RH1 provisioning fails: one CNV defect (worker VMs created where their Multus NAD does not exist), the guest-API destroy leak, the fleet's held capacity, and the Labagator/Demolition join measured both ways — the exact Babylon `workshop-id` chain (20 sessions, 44% of 1,379 assets still present after teardown) and the naming fallback (81 of 244, 50 contradictions). Nine remediation items, each with owner and verification |
 | [Top Failures 2026-12-09](reports/top-failures-2026-12-09.md) | The corrected top five: teardown and provisioning warm-up both removed. `showroom_not_reachable` falls from 955 labs to 13 — measurement, sensitivity, and reconciliation with the 8 Dec counts. [HTML version](reports/top-failures-2026-12-09.html) with charts |
 | [Remediation Suggestions 2026-12-09](reports/remediation-suggestions-2026-12-09.md) | Multiple options per surviving class, each with its measurement, risk, reversibility and verification — and what not to do |
 | [Absent Evidence Measurement](reports/absent-evidence-measurement.md) | How much of the observed failure rate is manufactured by evidence that was never collected: the 24-hour sample, the clustering, and the uncertainty that is a floor rather than a range |
