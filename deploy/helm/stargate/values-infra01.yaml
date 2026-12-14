@@ -249,7 +249,13 @@ scanner:
   # become the cadence floor again (ocpv07 2.5h instead of 1.7h).
   tier3: 300
   tier3Independent: true
-  batch: 25
+  # 40, not 25. At the c≈9.9s measured on 2026-12-14 a 25-namespace batch is
+  # 248s, so the 300s interval is the cadence floor and every cluster collects
+  # 5.0 namespaces/min regardless of size — which caps ocpv02 at 2.3h against
+  # the 2h target even with the CPU it now has. 40 x 9.9s = 396s puts the batch
+  # back over the interval, so the sweep is the work: 634 x 9.9s ≈ 1.7h. The
+  # cost is ~21% more collections per hour per cluster (5.0 -> 6.06 ns/min).
+  batch: 40
 
 babylonWorker:
   image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:588c7724f141912c6d212b0abe231ee752752a1b13c3994be22e318865e229aa

@@ -61,12 +61,29 @@ scanner:
   tier1: 300
   tier2: 900
   # Tier 3 runs on its own thread, so the cadence is
-  # max(tier3, batch duration) rather than tick + tier1 + batch. At 600 the
-  # interval *was* the floor and ocpv07 swept in 2.5 h; at 300 it is not the
-  # floor (a 25-namespace batch at c≈17s is ~400s) and ocpv07 sweeps in 1.7 h.
+  # max(tier3, batch duration) rather than tick + tier1 + batch. Two different
+  # things can be the floor, and which one it is decides whether CPU headroom
+  # buys any throughput at all:
+  #
+  #   batch x c > tier3  -> the batch is the floor, and the sweep is the work:
+  #                         ceil(N / batch) x batch x c, i.e. about N x c
+  #   batch x c < tier3  -> the interval is the floor, and every cluster
+  #                         collects tier3 / batch namespaces per interval
+  #                         whatever CPU it has
+  #
+  # At tier3 600 the interval was the floor and ocpv07 swept in 2.5 h. At 300
+  # with a 25-namespace batch and c≈17s (425s) the batch was, and it swept in
+  # 1.7 h. By 2026-12-14 c had fallen to ~9.9s, which made a 25-namespace batch
+  # 248s — under the interval again — so more CPU could not show up as
+  # throughput: the limit went 5 -> 12 and throttling 42.1% -> 3.0%, and every
+  # cluster still collected 5.3 namespaces/min while ocpv02's 634 namespaces
+  # sat at 2.3 h. 40 x 9.9s is 396s, 1.3x the interval, so the sweep becomes
+  # ocpv02's 634 x 9.9s ≈ 1.7 h and stays work-bound until c drops below
+  # 300/40 = 7.5s. See docs/operating/cluster-fleet.md, "Measured 2026-12-14:
+  # the interval became the floor".
   tier3: 300
   tier3Independent: true
-  batch: 25
+  batch: 40
   # Nested-API and route probes are on by default: they are what tells a
   # namespace_missing lab apart from an API endpoint that answers but whose
   # backing route is gone. Turning them off makes tier 3 cheaper and blinder.

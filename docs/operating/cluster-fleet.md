@@ -515,13 +515,14 @@ eighth worker in the same pod. Measured on 2026-12-14, 2d18h into helm revision
 Two things are different from November and they point opposite ways.
 
 `c` *improved* (16.7 s → 11.3 s) because the fleet got faster per namespace
-while the pod got busier — every cluster now collects at 5.3 namespaces/min
+while the pod got busier — every cluster collected at 5.3 namespaces/min
 regardless of size, which at `--tier3 300 --batch 25` is 25 namespaces per 300 s
-interval. That is the interval, not the pod, setting the rate for the small
-clusters. For the largest it is the pod: a sweep is `namespaces x c`, so
-`ocpv02`'s 632 namespaces take **2.18 h** against the 2 h target and `/health`
-reports `tier3: stale` for that cluster and no other. `never_scanned` is 0
-there — it is slow, not blind, and the gauge is right to say so.
+interval. That uniform rate is the tell, and it is why the next subsection had
+to correct this one: it was the **interval**, not the pod, setting the rate for
+every cluster including the largest. A sweep is `namespaces x c`, so `ocpv02`'s
+634 namespaces took **2.18 h** against the 2 h target and `/health` reported
+`tier3: stale` for that cluster and no other. `never_scanned` was 0 there — it
+is slow, not blind, and the gauge is right to say so.
 
 The API is no longer implicated: both replicas are throttled in 0.04% of
 periods at the 2-CPU limit raised in November, so the evidence uploads are not
@@ -532,13 +533,56 @@ parity with the old per-worker share, for the peaks that eight parallel cluster
 threads produce).
 
 The lesson from November's table is the one that applies again: the fixed
-resource limit is part of the cadence model, not a constant. A batch-size
-change cannot compensate — at `batch 25` the collector already spends ~283 s of
-a 300 s interval working, so a bigger batch only moves the cadence floor from
-the interval to the batch and leaves the sweep at `namespaces x c`. `#306` adds
-an off-by-default `STARGATE_TIER3_CONCURRENCY`, which overlaps collection
-*waits*; it is not a substitute for the CPU budget and should be measured only
-after the throttle counter is back near zero.
+resource limit is part of the cadence model, not a constant. At 1 CPU the pod
+was 76% throttled, at 3 it was 50.9%, at 5 it was 12.2%, and on 2026-12-14 it
+goes to 12 because the limit was sized for five workers and there are eight.
+`#306` adds an off-by-default `STARGATE_TIER3_CONCURRENCY`, which overlaps
+collection *waits*; it is not a substitute for the CPU budget and should be
+measured only after the throttle counter is back near zero.
+
+### Measured 2026-12-14, after the limit went to 12: the interval became the floor
+
+Deployed as helm revision 18 at 15:05Z; only the scheduler pod rolled. Nine
+minutes in, from that pod's own cgroup — `cpu.max` now `1200000 100000`,
+`nr_throttled 162 / nr_periods 5,345` = **3.0%** against 42.1% before,
+`usage_usec` 2,127 s over 534 s of wall time = **3.98 of 12 cores**, where the
+old pod sat pinned at 5. In a clean 7.5-minute window after the restart ocpv02
+collected at **5.73 namespaces/min** against 5.27, with a p50 gap between `runs`
+rows of **9.90 s** against 11.3 s. So the throttle is gone and `c` improved
+~12% — and that is all the CPU bought, because the sweep did not move: `/health`
+still reported `ocpv02 sweep_h=2.32`.
+
+The rest of the target was never in the CPU. `--tier3 300 --batch 25` at
+c ≈ 9.9 s is a **248 s** batch, which is *shorter than the interval*, so
+`max(tier3, batch duration)` was the interval and every cluster collected 25
+namespaces per 300 s whatever its size: `ceil(634/25) × 300 s` = 7,800 s =
+2.17 h for ocpv02, with the pod's throughput irrelevant to it. The limit
+change can only move `c`, and `c` was not the term setting the cadence.
+
+| batch | `batch × c` | cadence floor | ocpv02 sweep | per-cluster rate |
+|---|---|---|---|---|
+| 25 | 248 s | **interval**, 300 s | `26 × 300` = 7,800 s = 2.17 h | 5.00 ns/min |
+| **40** | **396 s** | **batch**, 396 s | `16 × 396` = 6,336 s = **1.76 h** | **6.06 ns/min** |
+| 50 | 495 s | batch, 495 s | `13 × 495` = 6,435 s = 1.79 h | 6.06 ns/min |
+
+Hence `batch: 40` — the smallest round batch that clears the interval by a
+margin worth having (1.3x), with the sweep at 1.76 h against the 7,200 s
+target. It stays work-bound until `c` falls below `300/40 = 7.5 s`, so a
+further 24% improvement in per-namespace cost will not silently put the
+interval back in charge. 50 buys nothing: the rate is identical (a batch of 50
+is 50 × 9.9 s either way) and `ceil(634/50)` leaves a partial batch that makes
+the sweep marginally *worse*.
+
+The cost is metadata load, and it is per cluster rather than per pod: 6.06 vs
+5.00 namespaces/min is **21% more collections per hour** — the same namespace
+space swept 21% more often. That is the intended trade (freshness is the
+target), but it is a trade, and it is why the batch is not simply pushed to the
+point where the pod saturates.
+
+What this does *not* buy is any further improvement at `batch 40`. The sweep
+floor is now the work itself, `634 × 9.9 s` = 1.74 h, and no CPU limit or batch
+size moves it: only a cheaper per-namespace collection or overlapping the waits
+inside one (`#306`) does. The target is met with 12% margin, not comfortably.
 
 ## What closing the gap requires
 
