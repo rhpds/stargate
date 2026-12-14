@@ -62,11 +62,28 @@ scanner:
   tier2: 900
   # Tier 3 runs on its own thread, so the cadence is
   # max(tier3, batch duration) rather than tick + tier1 + batch. At 600 the
-  # interval *was* the floor and ocpv07 swept in 2.5 h; at 300 it is not the
-  # floor (a 25-namespace batch at c≈17s is ~400s) and ocpv07 sweeps in 1.7 h.
+  # interval *was* the floor and ocpv07 swept in 2.5 h; at 300 the floor was
+  # the batch (25 namespaces at c≈17s is ~400s) and ocpv07 swept in 1.7 h.
+  # By 2026-12-14 c had fallen to ~11s, so a 25-namespace batch is ~283s and
+  # the 300s interval is the floor again: every cluster collects 5.3
+  # namespaces/min, which is fine for the small ones and puts ocpv02's 632
+  # namespaces at 2.2 h against the 2 h target. Batch size cannot fix that
+  # (see STARGATE_TIER3_CONCURRENCY); it only decides whether the interval or
+  # the batch is the floor.
   tier3: 300
   tier3Independent: true
   batch: 25
+  # Namespaces collected at once inside a batch, via `STARGATE_TIER3_CONCURRENCY`
+  # in `scanner.extraEnv` (the default, 1, is the sequential collector). One
+  # namespace costs ~11s of wall time of which ~3s is the evaluation — the rest
+  # is eleven `oc` calls per namespace (ten resource fetches plus the route
+  # probe), which is waiting, not work. This is the only lever on a cluster's
+  # sweep time, since the sweep is `namespaces x wall time per namespace`.
+  # Raising it multiplies the metadata API load per cluster, so measure one
+  # cluster before setting it fleet-wide.
+  # extraEnv:
+  #   - name: STARGATE_TIER3_CONCURRENCY
+  #     value: "4"
   # Nested-API and route probes are on by default: they are what tells a
   # namespace_missing lab apart from an API endpoint that answers but whose
   # backing route is gone. Turning them off makes tier 3 cheaper and blinder.

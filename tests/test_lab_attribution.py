@@ -32,10 +32,23 @@ import api.routers.runs as runs_mod
 
 
 def test_scanner_uses_the_namespace_as_the_lab_code():
-    source = inspect.getsource(worker_mod.ClusterWorker._tier3_namespaces)
-    assert "lab_code=ns" in source, (
+    """The call that collects one namespace must attribute it to itself.
+
+    It lived inline in `_tier3_namespaces` until the batch gained optional
+    concurrency; it is now `_collect_one`. The invariant is unchanged, so pin
+    it where the call actually is, and require tier 3 to reach that call only
+    through the batch collector — a second collection path is how the
+    wildcard attribution came back last time.
+    """
+    one = inspect.getsource(worker_mod.ClusterWorker._collect_one)
+    assert "lab_code=ns" in one, (
         "tier 3 must pass the namespace itself; a wildcard LabMapping match "
         "attributes the evaluation to an arbitrary sibling"
+    )
+    batch = inspect.getsource(worker_mod.ClusterWorker._tier3_namespaces)
+    assert "_collect_batch(" in batch, (
+        "tier 3 must collect through _collect_batch, the only path that keeps "
+        "namespace-as-lab-code attribution"
     )
 
 
