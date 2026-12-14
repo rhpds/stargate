@@ -18,6 +18,7 @@ def mv_refresh(self):
         repository.refresh_cluster_summary(db)
         repository.refresh_pipeline_stages(db)
         repository.refresh_lab_eval_summary(db)
+        repository.refresh_lab_identity_index(db)
         repository.refresh_evaluation_trends(db)
         repository.refresh_mttr_by_class(db)
         repository.refresh_overview_snapshot(db)
