@@ -435,11 +435,23 @@ def count_evaluations(
     lab_code: Optional[str] = None,
     cluster_name: Optional[str] = None,
     lab_codes: Optional[List[str]] = None,
+    since: Optional[datetime] = None,
 ) -> int:
     """Count evaluations for a lab (all identities when ``lab_codes`` given).
 
-    The detail page labels this "Total Evals"; it must not be the length of a
-    capped history list (that reported 50 for a workload with 250).
+    The detail header shows this beside a pass rate and a last-evaluated time; it
+    must not be the length of a capped history list (that reported 50 for a
+    workload with 250).
+
+    ``since`` bounds the count to a trailing window, and the detail page passes
+    one. An all-time count is exact but unbounded: every row the workload ever
+    wrote is a row Postgres has to visit, so its cost grows with the ledger, not
+    with the question. Measured 2026-12-14 on the ledger (9.4M rows, statement
+    timeout 30 s) with the 471 identities the page resolves for ``agd-v2``:
+    15.8 s all-time against 10 ms for the trailing 24 h, 2.3 s of it cold — the
+    window is answered from ``(lab_code, evaluated_at)``. ``zt-rhel`` (272
+    identities) was 2.56 s against 8 ms. Callers that genuinely need the
+    all-time number pass no ``since`` and accept the seconds.
     """
     query = db.query(EvaluationRecord)
     if lab_codes:
@@ -448,6 +460,8 @@ def count_evaluations(
         query = query.filter(EvaluationRecord.lab_code == lab_code)
     if cluster_name:
         query = query.filter(EvaluationRecord.cluster_name == cluster_name)
+    if since is not None:
+        query = query.filter(EvaluationRecord.evaluated_at >= since)
     return query.count()
 
 
