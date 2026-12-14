@@ -277,7 +277,8 @@ class ClusterWorker:
     # 5.3 namespaces/min — ocpv01 with 38 namespaces and ocpv02 with 632
     # alike. Only ~3 s of that is the evaluation itself (`runs` rows average
     # 2.8 s); the rest is eleven `oc` calls per namespace — ten resource
-    # fetches plus the route probe — and none of them depends on another.
+    # fetches plus the route probe — which cost CPU more than latency (see
+    # below), and none of them depends on another.
     # So a cluster's sweep is `namespaces x 11 s`, and ocpv02's 632 namespaces
     # come to 2.2 h against the 2 h tier-3 freshness target — the only cluster
     # that misses it, and `never_scanned` is 0 there: it is slow, not blind.
@@ -285,9 +286,18 @@ class ClusterWorker:
     # Batch size cannot fix that. `--tier3 300 --batch 25` is already ~283 s
     # of collection per 300 s interval, so a larger batch moves the cadence
     # from `max(interval, batch)` to `batch` and leaves the sweep at
-    # `namespaces x 11 s` regardless. The lever is the wall time per
-    # namespace, which is mostly waiting on eleven `oc` calls that do not
-    # depend on each other.
+    # `namespaces x 11 s` regardless.
+    #
+    # Nor is this the first lever on that 11 s. Measured the same day, the
+    # scheduler pod is pinned at its 5-CPU limit — `oc adm top pod` between
+    # 3,991m and 4,989m — with **42.1%** of CFS periods throttled
+    # (nr_throttled 1,007,189 / nr_periods 2,391,599; 600,285 s of denied CPU
+    # against 811,522 s consumed over 66.4 h of uptime). The eleven `oc` calls
+    # are cheap in latency and expensive in CPU: `oc get vm/vmi` on a
+    # 1,439-VM cluster is a large JSON parse per namespace. So the wall time
+    # is mostly a CPU budget, and the pod does not have it. Raise the limit
+    # first (see scanner.resources in values.yaml); this knob is only worth
+    # measuring once the throttle counter is near zero.
     #
     # 1 (the default) reproduces the sequential collector exactly: same order,
     # same results, same per-namespace exception behaviour.
