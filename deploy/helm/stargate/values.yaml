@@ -96,12 +96,28 @@ scanner:
   # 4Gi the measured peak uses 45%. Raising it does not fix the shape of the
   # peak — a collection that builds whole-fleet structures in memory — but it
   # stops the restarts while that is addressed. See docs/operating/cluster-fleet.md.
+  #
+  # 5 -> 12, measured 2026-12-14. The 5-CPU limit was sized for the five-cluster
+  # fleet (346m used, 12.2% throttled on 2026-11-23). ocpv01, ocpv02 and ocpv04
+  # were then onboarded and it is sized for that fleet no longer: the pod sits
+  # at 3,991-4,989m of 5 CPUs with **42.1%** of CFS periods throttled
+  # (nr_throttled 1,007,189 / nr_periods 2,391,599; 600,285 s of denied CPU
+  # against 811,522 s consumed over 66.4 h of uptime), and tier 3 costs ~11 s of
+  # wall time per namespace as a result — which is what puts ocpv02's 632
+  # namespaces at a 2.2 h sweep against the 2 h target, with `never_scanned` 0.
+  # The API is no longer the constraint: both replicas are throttled in 0.04% of
+  # periods at a 2-CPU limit, so the evidence uploads they absorb are not what
+  # is slow. The node has the room — ocp-infra01-worker03 has 95.5 cores
+  # allocatable and 10.6 in use — so this is a limit, not a capacity purchase.
+  # 12 keeps the per-worker share the 5-CPU limit gave five clusters (1 core
+  # each is 8 here) and leaves the rest for the peaks that eight parallel
+  # cluster threads produce.
   resources:
     requests:
       cpu: "1"
       memory: 1Gi
     limits:
-      cpu: "5"
+      cpu: "12"
       memory: 4Gi
 
 babylonWorker:

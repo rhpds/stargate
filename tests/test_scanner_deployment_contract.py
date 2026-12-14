@@ -43,4 +43,15 @@ def test_default_values_match_the_production_cadence():
     tier3 = int(re.search(r"^\s*tier3:\s*(\d+)", values, re.M).group(1))
     assert tier3 <= 600
     assert "tier3Independent: true" in values
-    assert 'cpu: "5"' in values
+
+    # The scheduler's CPU limit is part of the cadence model, not a sizing
+    # preference: tier 3's per-namespace cost is a CPU budget, and the five
+    # clusters the 5-CPU limit was sized for became eight. Measured 2026-12-14:
+    # 42.1% of CFS periods throttled at 5. Never go below that floor again —
+    # the throttle counter is what turns into a 2.2 h sweep.
+    scanner = values.split("\nscanner:\n", 1)[1].split("\nbabylonWorker:\n", 1)[0]
+    assert scanner, "the scanner block moved; this assertion is now blind"
+    limits_cpu = int(
+        re.search(r'^\s*limits:\s*\n\s*cpu:\s*"(\d+)"', scanner, re.M).group(1)
+    )
+    assert limits_cpu >= 5, "the scheduler is throttled below this ceiling"
