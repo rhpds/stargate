@@ -195,6 +195,57 @@ def extract_lab_code(job_name: str) -> Optional[str]:
     return None
 
 
+# A destroy job's sandbox namespace is the lifecycle identity: it is the only
+# field that joins a teardown to the lab row investigations evaluate. Catalog
+# item names never joined (measured 2026-12-14: 16 of 69 teardown-shaped
+# TRANSIENT rows had a successful destroy job naming their exact namespace,
+# none matched through the catalog key).
+_SANDBOX_NAMESPACE_PREFIXES = ("sandbox-", "showroom-")
+
+
+def extract_sandbox_namespaces(extra_vars: Any) -> List[str]:
+    """Return the sandbox namespaces an AAP job targets, primary first.
+
+    ``extra_vars`` carries the namespace directly as
+    ``sandbox_openshift_namespace`` and, for multi-sandbox catalog items,
+    once per entry in ``sandboxes[*].namespace``. Both are accepted, but only
+    values that look like a sandbox namespace: a stray hostname, catalog
+    string, or LLM-visible credential value must never become a lifecycle key.
+    Duplicates are dropped and order preserved so the primary namespace stays
+    first.
+
+    The rest of ``extra_vars`` is credential-bearing (bastion passwords,
+    sandbox API keys) and is deliberately not retained by ``_fetch_jobs``.
+    """
+    if isinstance(extra_vars, str):
+        try:
+            extra_vars = json.loads(extra_vars)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(extra_vars, dict):
+        return []
+
+    candidates: List[Any] = [extra_vars.get("sandbox_openshift_namespace")]
+    sandboxes = extra_vars.get("sandboxes")
+    if isinstance(sandboxes, list):
+        for entry in sandboxes:
+            if isinstance(entry, dict):
+                candidates.append(entry.get("namespace"))
+            else:
+                candidates.append(entry)
+
+    namespaces: List[str] = []
+    for value in candidates:
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if not value.startswith(_SANDBOX_NAMESPACE_PREFIXES):
+            continue
+        if value not in namespaces:
+            namespaces.append(value)
+    return namespaces
+
+
 def group_failures(failures: List[Dict]) -> List[Dict]:
     """Group failures by failing task + error."""
     groups: Dict[str, Dict] = {}
@@ -339,6 +390,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     "lab_code": lab_code,
                     "catalog_item": catalog_item,
                     "cluster": cluster,
+                    "namespaces": job.get("namespaces") or [],
                     "failing_task": failing_task,
                     "play": failing_play,
                     "role": failing_role,
@@ -368,6 +420,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     "job_url": f"{controller['url']}/#/jobs/{job.get('id')}/output",
                     "name": name, "lab_code": extract_lab_code(name),
                     "catalog_item": ".".join(catalog_parts[:2]) if len(catalog_parts) >= 2 else name,
+                    "namespaces": job.get("namespaces") or [],
                     "type": "provision" if "provision" in name else "destroy" if "destroy" in name else "other",
                     "outcome": "success", "status": "successful", "failure_class": None,
                     "error": "", "finished": job.get("finished"),
@@ -484,6 +537,10 @@ def _fetch_jobs(controller: Dict, query: str) -> List[Dict]:
             compact["extra_vars"] = json.dumps({
                 key: extra_vars[key] for key in ("bastion_ansible_host", "target_host") if key in extra_vars
             })
+            # Lifecycle identity only — the namespace(s) this job tore down.
+            # Computed here while extra_vars is still in hand, then the
+            # credential-bearing remainder is dropped.
+            compact["namespaces"] = extract_sandbox_namespaces(extra_vars)
             all_results.append(compact)
         url = data.get("next")
         del data
