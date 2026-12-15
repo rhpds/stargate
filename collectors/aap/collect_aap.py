@@ -102,6 +102,28 @@ def _authorization_header(controller: Dict) -> str:
     ).decode()
     return f"Basic {auth}"
 
+def _collection_error_type(exc: BaseException) -> str:
+    """Classify why one controller's fetch failed.
+
+    ``urllib.error.HTTPError`` subclasses ``URLError``, so the HTTP tests have to
+    come before the timeout test. Written the other way round, every 5xx was
+    recorded as ``error_type: "timeout"``: on 2026-12-15 the worker logged
+    ``AAP collection failed for event0: HTTP Error 500`` at 16:39:42Z and 16:50:11Z
+    while the collection status for the same controller said ``timeout``, which
+    points a reader at the network instead of at the controller.
+
+    The distinction is not cosmetic. The status string is persisted as the day's
+    ``normalized_error`` for that controller, and the row is keyed by date rather
+    than by occurrence, so a mislabeled reason is the only reason that day's
+    record ever holds.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return "authentication" if exc.code in (401, 403) else "api"
+    if isinstance(exc, (TimeoutError, urllib.error.URLError)):
+        return "timeout"
+    return "api"
+
+
 _cache: Dict[str, Any] = {"data": None, "ts": 0}
 _CACHE_TTL = 300
 _collection_lock = threading.Lock()
@@ -518,10 +540,8 @@ def _collect_aap_jobs(hours: int) -> Dict:
 
         except Exception as e:
             logger.warning(f"AAP collection failed for {controller['name']}: {e}")
-            error_type = "authentication" if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403) else \
-                "timeout" if isinstance(e, (TimeoutError, urllib.error.URLError)) else "api"
             collection_status.append({"controller": controller["name"], "scope": controller.get("scope"),
-                                      "status": "collection-unavailable", "error_type": error_type})
+                                      "status": "collection-unavailable", "error_type": _collection_error_type(e)})
 
     # Rank causes on provision jobs only. A teardown that fails because its
     # cluster is already gone is not a provisioning cause, and this was not
