@@ -797,6 +797,18 @@ def _save_results(results: Dict, complete: bool = True):
             _db = next(_gdb())
             _repo.save_aap_metrics(_db, aap)
             _db.close()
+        else:
+            # Storing a row of zeroes would read as a quiet fleet, so the skip
+            # is correct — but it used to be silent, and on 2026-08-11 that
+            # silence became a four-month-old table that nobody noticed until
+            # someone tried to query AAP failure history. Name the reason.
+            statuses = (aap or {}).get("collection_status") or []
+            reason = ", ".join(
+                "{0}={1}".format(s.get("controller"), s.get("status"))
+                for s in statuses
+            ) or "no controller inventory and no event-controller environment"
+            logging.getLogger("stargate.babylon").warning(
+                "AAP metrics not persisted (collection reported no jobs): %s", reason)
     except Exception as exc:
         logging.getLogger("stargate.babylon").warning(
             "AAP metrics persist failed: %s", exc)

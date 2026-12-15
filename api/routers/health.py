@@ -38,6 +38,13 @@ router = APIRouter()
 #: rather than repeating an old "ok".
 TIER3_MEASUREMENT_STALE_SECONDS = 900
 
+#: The Babylon worker writes one aap_job_metrics row per interval (180 s on
+#: infra01) and the collector caches for 300 s, so an hour is several missed
+#: cycles rather than a slow one. Without this bound a dead writer is invisible:
+#: the table read empty, the dashboard timeline rendered a quiet window, and
+#: nothing distinguished "no failures" from "no collection" for four months.
+AAP_METRIC_STALE_SECONDS = 3600
+
 
 @router.get("/healthz")
 def healthz():
@@ -126,6 +133,22 @@ def health(db: Session = Depends(get_db)):
     components["llm"] = _check_llm_status()
     components["executor_kubeconfig"] = _check_executor_kubeconfig()
     components["sandbox_api"] = _check_sandbox_api()
+
+    # AAP metric freshness. `missing` is not "ok": an empty table means the
+    # collector has never persisted a row here, which is a coverage gap, not a
+    # healthy zero-failure fleet. `unknown` is reserved for a query failure so a
+    # database blip does not masquerade as a broken writer.
+    try:
+        from db import repository as _repository
+        aap_age = _repository.latest_aap_metric_age(db)
+        if aap_age is None:
+            components["aap"] = "missing"
+        else:
+            components["aap"] = "ok" if aap_age < AAP_METRIC_STALE_SECONDS else "stale"
+            components["aap_age_minutes"] = round(aap_age / 60, 1)
+    except Exception as e:
+        logger.warning("AAP metric freshness unavailable: %s", e)
+        components["aap"] = "unknown"
 
     # Tier-3 freshness, from the last measurement in api/tier3_freshness.py.
     # Omitted until the first refresh so a rollout does not report "degraded"
