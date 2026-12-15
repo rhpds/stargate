@@ -2633,3 +2633,17 @@ answers everything under `/api/v1/` that no route claims. The frontend calls
 `/dashboard/aap` with an empty `API_BASE` and is unaffected. Unknown `/api/*`
 paths answering HTML instead of a 404 is a wart, not a regression from this
 release.
+
+**A later health read is `degraded`, and it is not this release.** At 16:20:24
+`/health` reported `degraded` with `aap: ok` and `tier3: stale` — the tier-3
+component, which only appears once a sweep measurement lands, and the
+measurement behind this one was computed at `16:16:58`, after the reads above.
+It names one stale cluster: `ocpv02`, `sweep_age_seconds: 7201` against a
+7200 s target, with `ocpv04` at 7039 right behind it. That age puts ocpv02's
+last tier-3 write at **14:16:57**, 106 minutes *before* the 16:03:26 rollout,
+and `ocpv04`'s at 14:19:39 — while the new scheduler sweeps `ocpv01` and
+`ocpv03` normally (352 s and 524 s at the same instant). So the sweeps run, and
+these two clusters are the known lost-write gap, not a regression from rev 20.
+This is written down because the table above would otherwise read as "health
+was ok when this was written", which stays true and stops describing the
+endpoint eight minutes later.
