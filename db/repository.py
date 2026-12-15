@@ -1232,9 +1232,29 @@ def save_aap_metrics(db: Session, data: Dict) -> None:
     db.commit()
 
 
+def latest_aap_metric_age(db: Session) -> Optional[float]:
+    """Seconds since the newest stored AAP metric, or ``None`` if there is none.
+
+    ``aap_job_metrics`` is a time series whose only writer is the Babylon
+    worker, so a row that stops arriving is the whole signal. The table sat
+    unchanged from 2026-08-11 to 2026-12-15 — four months — because nothing
+    asked how old the newest row was: the dashboard timeline just rendered an
+    empty window and read as a quiet fleet. Exposing the age lets /health
+    answer the question the timeline could not.
+    """
+    from db.models import AAPJobMetric
+    from sqlalchemy import func
+
+    captured = db.query(func.max(AAPJobMetric.captured_at)).scalar()
+    if captured is None:
+        return None
+    if captured.tzinfo is None:
+        captured = captured.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - captured).total_seconds()
+
+
 def get_aap_timeline(db: Session, hours: int = 24) -> List[Dict]:
     from db.models import AAPJobMetric
-    from datetime import timedelta
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     rows = db.query(AAPJobMetric).filter(AAPJobMetric.captured_at >= cutoff).order_by(AAPJobMetric.captured_at).all()
     return [
