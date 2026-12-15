@@ -129,6 +129,66 @@ class TestTerminalCondition:
         assert len(terminal["message"]) == 300
 
 
+class TestAssistedClusterStatus:
+    """The wait module times out on a cluster that may still be moving.
+
+    Storing that as "Timed out waiting for hosts to be ready" makes a scale-up
+    that never registered a host look identical to a cluster that registered
+    two and refused to install — the two measured modes on 2026-12-15.
+    """
+
+    @staticmethod
+    def _res(status, hosts, status_info="cluster is adding hosts to existing OCP cluster"):
+        return {
+            "msg": "Timed out waiting for hosts to be ready",
+            "result": {
+                "kind": "Cluster",
+                "id": "c1a2b3c4",
+                "status": status,
+                "status_info": status_info,
+                "hosts": hosts,
+                "progress": {"current_stage": "preparing-for-installation"},
+            },
+        }
+
+    def test_scale_up_with_no_hosts(self):
+        cluster = collect_aap._assisted_cluster(self._res("adding-hosts", []))
+
+        assert cluster["status"] == "adding-hosts"
+        assert cluster["hosts"] == 0
+        assert cluster["stage"] == "preparing-for-installation"
+
+    def test_install_with_too_few_hosts(self):
+        cluster = collect_aap._assisted_cluster(
+            self._res("insufficient", [{"id": "h1"}, {"id": "h2"}]))
+
+        assert cluster["status"] == "insufficient"
+        assert cluster["hosts"] == 2
+
+    def test_hosts_are_counted_not_reproduced(self):
+        """A host object carries credentials; only the count leaves here."""
+        hosts = [{"id": "h1", "access_token": "LIVE-TOKEN", "inventory": "x" * 500}]
+
+        cluster = collect_aap._assisted_cluster(self._res("insufficient", hosts))
+
+        assert cluster["hosts"] == 1
+        assert "LIVE-TOKEN" not in json.dumps(cluster)
+        assert set(cluster) == {"status", "status_info", "hosts", "stage"}
+
+    def test_non_cluster_results_are_ignored(self):
+        for res in ({}, {"result": None}, {"result": {"msg": "boom"}},
+                    {"result": {"status": "ok"}}, {"msg": "Timed out"}):
+            assert collect_aap._assisted_cluster(res) is None
+
+    def test_terminal_condition_and_assisted_are_independent(self):
+        """One is a verdict, the other is the state the clock ran out on."""
+        rhacs = _central_result()
+        assisted = self._res("adding-hosts", [])
+
+        assert collect_aap._terminal_condition(assisted) is None
+        assert collect_aap._assisted_cluster(rhacs) is None
+
+
 class TestGroupingNamesTheRole:
     def test_same_task_different_role_is_two_groups(self):
         grouped = collect_aap.group_failures([
@@ -169,6 +229,29 @@ class TestGroupingNamesTheRole:
 
         assert grouped[0]["terminal_reason"] == "ReconcileError"
 
+    def test_assisted_status_survives_grouping(self):
+        grouped = collect_aap.group_failures([
+            {"failing_task": "Wait for the hosts to be ready",
+             "role": "host_ocp4_assisted_scale", "error": "Timed out",
+             "type": "provision", "cluster_status": "adding-hosts"},
+        ])
+
+        assert grouped[0]["cluster_status"] == "adding-hosts"
+
+    def test_scale_and_install_waits_do_not_merge(self):
+        """Same task text, different role, different reason: hosts 0 vs hosts 2."""
+        grouped = collect_aap.group_failures([
+            {"failing_task": "Wait for the hosts to be ready",
+             "role": "host_ocp4_assisted_scale", "error": "Timed out",
+             "type": "provision", "cluster_status": "adding-hosts", "cluster_hosts": 0},
+            {"failing_task": "Wait for the hosts to be ready",
+             "role": "host_ocp4_assisted_installer", "error": "Timed out",
+             "type": "provision", "cluster_status": "insufficient", "cluster_hosts": 2},
+        ])
+
+        assert {g["role"] for g in grouped} == {
+            "host_ocp4_assisted_scale", "host_ocp4_assisted_installer"}
+
 
 class TestEventFetchKeepsTheTerminalCondition:
     def test_failed_event_carries_terminal_condition(self, monkeypatch):
@@ -192,6 +275,8 @@ class TestEventFetchKeepsTheTerminalCondition:
         assert events[0]["role"] == "ocp4_workload_rhacs"
         assert events[0]["terminal"]["type"] == "Irreconcilable"
         assert events[0]["terminal"]["reason"] == "ReconcileError"
+        # Always present, so consumers never branch on the key existing.
+        assert events[0]["assisted"] is None
 
 
 class TestTeardownIsNotACause:

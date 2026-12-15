@@ -251,6 +251,47 @@ def _terminal_condition(res: Dict) -> Optional[Dict[str, str]]:
     return None
 
 
+def _assisted_cluster(res: Dict) -> Optional[Dict[str, Any]]:
+    """The Assisted Installer cluster a failed wait was polling, or ``None``.
+
+    A second shape, and a different question from `_terminal_condition`: the
+    `assisted_installer` wait module times out while the cluster is still
+    moving, so its status is not a verdict — it is the state the clock ran out
+    on. Measured 2026-12-15, the two modes are distinguishable and both were
+    being stored as "Timed out waiting for hosts to be ready":
+
+    * `host_ocp4_assisted_scale` → `status: adding-hosts`, `hosts: 0` —
+      no agent ever registered, so scale-up could not start.
+    * `host_ocp4_assisted_installer` → `status: insufficient`, `hosts: 1-2` —
+      hosts registered and the cluster refused to install with that many.
+
+    Four allowlisted fields inside `res.result`, matched only when it has the
+    Assisted Installer cluster shape (`kind: Cluster`, or both `status` and
+    `hosts`). `hosts` is reduced to a count: the list holds per-host objects
+    and this needs to say "none", not reproduce them.
+    """
+    if not isinstance(res, dict):
+        return None
+    result = res.get("result")
+    if not isinstance(result, dict):
+        return None
+    looks_like_cluster = result.get("kind") == "Cluster" or (
+        "status" in result and "hosts" in result
+    )
+    if not looks_like_cluster:
+        return None
+    hosts = result.get("hosts")
+    progress = result.get("progress") if isinstance(result.get("progress"), dict) else {}
+    cluster = {
+        "status": str(result.get("status") or "")[:64],
+        "status_info": str(result.get("status_info") or "")[:200],
+        "hosts": len(hosts) if isinstance(hosts, list) else None,
+        "stage": str(progress.get("current_stage") or "")[:64],
+    }
+    return {k: _SECRET_IN_TEXT.sub(r"\1\2<redacted>", v) if isinstance(v, str) else v
+            for k, v in cluster.items()}
+
+
 def extract_lab_code(job_name: str) -> Optional[str]:
     """Extract lab code from AAP job name."""
     m = _LAB_CODE_PATTERN.search(job_name)
@@ -279,6 +320,7 @@ def group_failures(failures: List[Dict]) -> List[Dict]:
                 "error": f.get("error", ""),
                 "type": f.get("type", ""),
                 "terminal_reason": f.get("terminal_reason") or "",
+                "cluster_status": f.get("cluster_status") or "",
                 "count": 0,
                 "clusters": set(),
                 "labs": set(),
@@ -286,6 +328,8 @@ def group_failures(failures: List[Dict]) -> List[Dict]:
         groups[key]["count"] += 1
         if not groups[key]["terminal_reason"] and f.get("terminal_reason"):
             groups[key]["terminal_reason"] = f["terminal_reason"]
+        if not groups[key]["cluster_status"] and f.get("cluster_status"):
+            groups[key]["cluster_status"] = f["cluster_status"]
         if f.get("cluster"):
             groups[key]["clusters"].add(f["cluster"])
         lab = f.get("lab_code")
@@ -359,6 +403,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                 failing_play = ""
                 failing_role = ""
                 terminal: Dict[str, str] = {}
+                assisted: Dict[str, Any] = {}
                 result_traceback = job.get("result_traceback", "") or ""
                 if result_traceback:
                     lines = result_traceback.strip().split("\n")
@@ -381,6 +426,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     failing_play = event.get("play") or event_data.get("play") or ""
                     failing_role = event.get("role") or event_data.get("role") or ""
                     terminal = event.get("terminal") or {}
+                    assisted = event.get("assisted") or {}
                     error_msg = str(event_data.get("res", {}).get("msg") or error_msg)[:65536]
                 if not failing_task:
                     failing_task = "Unknown task"
@@ -423,6 +469,10 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     "terminal_condition": terminal.get("type") or "",
                     "terminal_reason": terminal.get("reason") or "",
                     "terminal_message": terminal.get("message") or "",
+                    "cluster_status": assisted.get("status") or "",
+                    "cluster_status_info": assisted.get("status_info") or "",
+                    "cluster_hosts": assisted.get("hosts"),
+                    "cluster_stage": assisted.get("stage") or "",
                     "outcome": "fail",
                     "failure_class": "unclassified",
                     "error": error_msg,
@@ -435,6 +485,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                         "finished": job.get("finished"), "task": failing_task,
                         "play": failing_play, "role": failing_role, "error": error_msg,
                         "terminal": terminal,
+                        "assisted": assisted,
                     },
                 }
                 all_failures.append(failure_event)
@@ -639,6 +690,7 @@ def _fetch_job_events(controller: Dict, job_id: int) -> List[Dict]:
             "play": signal.get("play") or details.get("play"),
             "role": signal.get("role") or details.get("role"),
             "terminal": _terminal_condition(res),
+            "assisted": _assisted_cluster(res),
             "event_data": {"res": {"msg": msg}},
         }]
     except Exception as e:
