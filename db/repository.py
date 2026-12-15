@@ -1215,6 +1215,17 @@ def save_aap_metrics(db: Session, data: Dict) -> None:
     from db.models import AAPJobMetric
     summary = data.get("summary", {})
     top_errors = data.get("top_errors", [])
+    # `top_error` is one 500-character column, so the role has to travel inside
+    # the string. Without it the stored cause is a task sentence shared by
+    # several roles: on 2026-12-15 the top error for three different labs read
+    # "Stop before creating a Subscription against an unhealthy catalog" for
+    # both an RBAC taint and a genuine catalog failure.
+    top_error = None
+    if top_errors:
+        top = top_errors[0]
+        role = str(top.get("role") or "").strip()
+        error = str(top.get("error") or "").strip()
+        top_error = (f"{role}: {error}" if role else error)[:500] or None
     metric = AAPJobMetric(
         captured_at=datetime.now(timezone.utc),
         total_jobs=summary.get("total_jobs", 0),
@@ -1224,7 +1235,7 @@ def save_aap_metrics(db: Session, data: Dict) -> None:
         success_rate=summary.get("success_rate"),
         provision_sli=summary.get("provision_sli"),
         sli_met=summary.get("sli_met"),
-        top_error=top_errors[0]["error"][:500] if top_errors else None,
+        top_error=top_error,
         by_cluster=data.get("by_cluster"),
         by_lab=data.get("by_lab"),
     )

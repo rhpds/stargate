@@ -127,6 +127,26 @@ GENERIC_AAP_MESSAGES = frozenset({
     "failed",
 })
 
+#: Condition types that mean a Kubernetes controller has stopped trying. These
+#: are the difference between "still converging" and "will never converge", and
+#: the collector kept neither: on 2026-12-15 twenty-three RHPDS jobs spent two
+#: hours polling `Wait for Central availability` against a StackRox `Central`
+#: that had carried `Irreconcilable=True` / `reason=ReconcileError` since its
+#: first reconcile, and the stored cause was the task name.
+_TERMINAL_CONDITION_TYPES = frozenset({
+    "Irreconcilable",
+    "Degraded",
+    "Stalled",
+    "Failed",
+})
+
+#: The only condition fields that may leave a task result. Deliberately an
+#: allowlist, not a projection of `res`: the Assisted Installer failures carry a
+#: live `access_token` in the same dict as the cluster object (measured, job
+#: 115331), so "keep whatever looks interesting" is how a token reaches the
+#: database.
+_TERMINAL_CONDITION_FIELDS = ("type", "status", "reason", "message")
+
 #: key=value pairs that must not reach the database verbatim. Job output is
 #: user-controlled and routinely contains credentials.
 _SECRET_IN_TEXT = re.compile(
@@ -187,6 +207,50 @@ def _is_generic_failure_message(message: str) -> bool:
     return (message or "").strip().lower() in GENERIC_AAP_MESSAGES
 
 
+def _terminal_condition(res: Dict) -> Optional[Dict[str, str]]:
+    """The first condition that says the controller gave up, or ``None``.
+
+    ``kubernetes.core.k8s_info`` failures hand back the object it was polling in
+    ``res.resources``; a wait loop that times out has therefore already been told
+    why it will never succeed, and throws it away. This reads that: the first
+    condition whose type is terminal, reduced to four allowlisted fields.
+
+    Only ``res.resources[].status.conditions`` is touched. Nothing else from
+    ``res`` is copied, because the same dict can hold a credential —
+    ``host_ocp4_assisted_*`` results include a live Assisted Installer
+    ``access_token``.
+
+    A ``status`` of ``False`` on a terminal type is not terminal (Kubernetes
+    keeps the condition after recovery), so it is skipped rather than reported
+    as a cause.
+    """
+    if not isinstance(res, dict):
+        return None
+    resources = res.get("resources")
+    if not isinstance(resources, list):
+        return None
+    for resource in resources[:5]:
+        if not isinstance(resource, dict):
+            continue
+        status = resource.get("status")
+        if not isinstance(status, dict):
+            continue
+        for condition in status.get("conditions") or []:
+            if not isinstance(condition, dict):
+                continue
+            if str(condition.get("type") or "") not in _TERMINAL_CONDITION_TYPES:
+                continue
+            if str(condition.get("status") or "") != "True":
+                continue
+            terminal = {
+                field: _SECRET_IN_TEXT.sub(r"\1\2<redacted>", " ".join(str(condition.get(field) or "").split()))
+                for field in _TERMINAL_CONDITION_FIELDS
+            }
+            terminal["message"] = terminal["message"][:300]
+            return terminal
+    return None
+
+
 def extract_lab_code(job_name: str) -> Optional[str]:
     """Extract lab code from AAP job name."""
     m = _LAB_CODE_PATTERN.search(job_name)
@@ -196,20 +260,32 @@ def extract_lab_code(job_name: str) -> Optional[str]:
 
 
 def group_failures(failures: List[Dict]) -> List[Dict]:
-    """Group failures by failing task + error."""
-    groups: Dict[str, Dict] = {}
+    """Group failures by failing role + task, and by the nameable cause.
+
+    Grouping on the task alone collapses causes that only look alike. On
+    2026-12-15 twenty-one LB1543 seat jobs failed with the identical task text
+    ``Stop before creating a Subscription against an unhealthy catalog`` — nine of
+    them from ``ocp4_workload_rhacs`` (an RBAC taint), the rest genuine catalog
+    readiness — and the stored summary could not tell the two apart. The role is
+    already on every failure record; it just was not part of the key.
+    """
+    groups: Dict[tuple, Dict] = {}
     for f in failures:
-        key = f.get("failing_task", "unknown")
+        key = (f.get("role") or "", f.get("failing_task") or "unknown")
         if key not in groups:
             groups[key] = {
-                "failing_task": key,
+                "failing_task": key[1],
+                "role": key[0],
                 "error": f.get("error", ""),
                 "type": f.get("type", ""),
+                "terminal_reason": f.get("terminal_reason") or "",
                 "count": 0,
                 "clusters": set(),
                 "labs": set(),
             }
         groups[key]["count"] += 1
+        if not groups[key]["terminal_reason"] and f.get("terminal_reason"):
+            groups[key]["terminal_reason"] = f["terminal_reason"]
         if f.get("cluster"):
             groups[key]["clusters"].add(f["cluster"])
         lab = f.get("lab_code")
@@ -282,6 +358,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                 job_event_id = None
                 failing_play = ""
                 failing_role = ""
+                terminal: Dict[str, str] = {}
                 result_traceback = job.get("result_traceback", "") or ""
                 if result_traceback:
                     lines = result_traceback.strip().split("\n")
@@ -303,6 +380,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     failing_task = event.get("task") or event_data.get("task") or failing_task
                     failing_play = event.get("play") or event_data.get("play") or ""
                     failing_role = event.get("role") or event_data.get("role") or ""
+                    terminal = event.get("terminal") or {}
                     error_msg = str(event_data.get("res", {}).get("msg") or error_msg)[:65536]
                 if not failing_task:
                     failing_task = "Unknown task"
@@ -342,6 +420,9 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     "failing_task": failing_task,
                     "play": failing_play,
                     "role": failing_role,
+                    "terminal_condition": terminal.get("type") or "",
+                    "terminal_reason": terminal.get("reason") or "",
+                    "terminal_message": terminal.get("message") or "",
                     "outcome": "fail",
                     "failure_class": "unclassified",
                     "error": error_msg,
@@ -353,6 +434,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                         "name": name, "status": job.get("status"),
                         "finished": job.get("finished"), "task": failing_task,
                         "play": failing_play, "role": failing_role, "error": error_msg,
+                        "terminal": terminal,
                     },
                 }
                 all_failures.append(failure_event)
@@ -390,7 +472,15 @@ def _collect_aap_jobs(hours: int) -> Dict:
             collection_status.append({"controller": controller["name"], "scope": controller.get("scope"),
                                       "status": "collection-unavailable", "error_type": error_type})
 
-    by_error = group_failures(all_failures)
+    # Rank causes on provision jobs only. A teardown that fails because its
+    # cluster is already gone is not a provisioning cause, and this was not
+    # hypothetical: on 2026-12-15 twenty-nine of 104 failed RHPDS jobs were
+    # `-destroy` jobs dying on dead-cluster DNS, and they put `install_operator`
+    # (24 of them) at the top of the ranking, above every real provision
+    # failure. Teardown noise stays visible as a count rather than a cause.
+    provision_failures = [f for f in all_failures if f.get("type") == "provision"]
+    destroy_failures = [f for f in all_failures if f.get("type") == "destroy"]
+    by_error = group_failures(provision_failures)
 
     by_cluster: Dict[str, Dict] = {}
     for f in all_failures:
@@ -409,14 +499,16 @@ def _collect_aap_jobs(hours: int) -> Dict:
         if not lc:
             continue
         if lc not in by_lab:
-            by_lab[lc] = {"total": 0, "provision": 0, "destroy": 0, "top_error": ""}
+            by_lab[lc] = {"total": 0, "provision": 0, "destroy": 0, "top_error": "", "top_role": ""}
         by_lab[lc]["total"] += 1
         if f["type"] == "provision":
             by_lab[lc]["provision"] += 1
+            # Only a provision failure can be a lab's top *provisioning* error.
+            if not by_lab[lc]["top_error"]:
+                by_lab[lc]["top_error"] = f.get("failing_task", "")
+                by_lab[lc]["top_role"] = f.get("role") or ""
         else:
             by_lab[lc]["destroy"] += 1
-        if not by_lab[lc]["top_error"]:
-            by_lab[lc]["top_error"] = f.get("failing_task", "")
 
     success_rate = round(successful / max(total_jobs, 1) * 100, 1)
     prov_rate = round(provision_success / max(provision_total, 1) * 100, 1) if provision_total > 0 else 0
@@ -432,6 +524,8 @@ def _collect_aap_jobs(hours: int) -> Dict:
             "provision_sli_target": 93.0,
             "sli_met": prov_rate >= 93.0,
             "failed_24h": len(all_failures),
+            "provision_failures_24h": len(provision_failures),
+            "destroy_failures_24h": len(destroy_failures),
         },
         "top_errors": by_error[:20],
         "by_cluster": by_cluster,
@@ -544,6 +638,7 @@ def _fetch_job_events(controller: Dict, job_id: int) -> List[Dict]:
             "task": signal.get("task") or details.get("task"),
             "play": signal.get("play") or details.get("play"),
             "role": signal.get("role") or details.get("role"),
+            "terminal": _terminal_condition(res),
             "event_data": {"res": {"msg": msg}},
         }]
     except Exception as e:

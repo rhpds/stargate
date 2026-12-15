@@ -115,7 +115,11 @@ def test_job_events_recap_only_degrades_to_empty_signal(monkeypatch):
     ]}
     monkeypatch.setattr(collector.urllib.request, "urlopen", lambda *a, **kw: Response(page))
     events = collector._fetch_job_events({"url": "https://aap.example", "token": "t"}, 1)
+    # `terminal` is None here on purpose: the recap carries no resource status,
+    # so there is no condition to read. The key is always present so consumers
+    # never have to branch on its existence.
     assert events == [{"id": 1, "task": None, "play": None, "role": None,
+                       "terminal": None,
                        "event_data": {"res": {"msg": ""}}}]
 
 
