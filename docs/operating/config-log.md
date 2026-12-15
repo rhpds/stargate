@@ -2529,3 +2529,107 @@ queue is still capped at 50 rows server-side, `proof_system` proposals still
 make up 529 of the 1,052 pending rows (they are old and mostly stale), and the
 approval semantics are unchanged — Acknowledge still executes nothing. Those
 are queue-shape questions, not frontend ones.
+
+## 2026-12-15 ~16:03 — revision 20: the AAP writer wakes up, and failures get a name
+
+An out-of-band release on a Tuesday, on explicit approval. Two defects, one
+release, because they share a file: a write path that had been effectively dead
+since **2026-08-11**, and the reason the AAP failures in front of it could not
+be told apart. The first is a mount; the second is a taxonomy.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| 09:54:48 | `main` | `#316` merged as `48f932a` | `api/routers/health.py` gains an `aap` component, `deploy/helm/stargate/templates/scanner.yaml` mounts `stargate-aap-controllers` into the Babylon worker and sets `STARGATE_AAP_CONTROLLERS_FILE`, and the `total_jobs > 0` skip stops being silent | `git revert -m1 48f932a` |
+| 09:54:53 | `main` | `#317` merged as `4373802` (merge of `#316` and the taxonomy branch) | `collectors/aap/collect_aap.py` records `terminal_condition` / `terminal_reason` / `terminal_message` from the failing task's k8s conditions, plus the Assisted Installer shape as its own fields, and groups failures by `(role, failing_task)` | `git revert -m1 4373802` |
+| 15:55:13 → 15:58:21 | builds `stargate-api-377`, `stargate-scanner-63` | api `sha256:a4eb732d2786f55c6c14cadc6299720eaf1625ea23fd3b590938f295d9066caf`, scanner `sha256:b24862d97b178c08e32098ea809c7b56e3fe6732952d6a6ecee13ba92579451e` | `git archive 4373802 \| tar -x -C <dir>` then `oc start-build --from-dir=<dir>`, **never `--from-dir=.`** — the built tree is the merge commit, not a working copy. CI was green on the branch head `a4d2f1d` once `c85c307` stopped the tier-3 health fixture from depending on a fresh AAP table — that failure was introduced by `#316`, not baseline noise | Rebuild from `4373802`; previous digests api `b80e2e3e…` (376), scanner `588c7724…` (62) |
+| 09:58:37 | `deploy/helm/stargate/values-infra01.yaml` | api and scanner digests re-pinned; **both** `scanner:` and `babylonWorker:` move to the scanner digest | `#318` → `3b9cdfa`. The worker holds the AAP collection gate and the taxonomy, so pinning only the scheduler would ship half of `#316` and none of the observable behaviour | Restore `b80e2e3e…` / `588c7724…` |
+| 16:03:26 | `helm` release `stargate` | Rev 19 → rev 20, `--take-ownership --wait --timeout 600s`, **no `--atomic`**, no `--reuse-values` | Same contract as rev 11–17 | **No rollback path.** Forward-fix only |
+| 16:03:47 → 16:12:01 | `aap_job_metrics` | first new row since `2026-08-11T14:38:42Z` — 126 days | the mount above | n/a |
+
+**The writer was never going to write.** `collect_aap_jobs()` answers from a
+controller inventory file, and the worker process had none mounted. It fell
+through to "no event controllers", returned zero jobs, and hit the
+`if aap.get("summary", {}).get("total_jobs", 0) > 0` guard, which skips by
+design and said nothing about why. So a table used by nothing in particular sat
+at its 2026-08-11 contents for four months and no one found out until someone
+tried to query AAP failure history for the RH1 2027 event. The guard is still
+correct — a row of zeroes reads as a quiet fleet — but it now names the reason
+and the per-controller statuses.
+
+`/health` gained the counterpart question. `aap` reports `missing` (no
+inventory of any kind), `stale` (newest row older than
+`AAP_METRIC_STALE_SECONDS = 3600`), or `ok`, with `aap_age_minutes` beside it,
+so a dead writer is visible without opening psql.
+
+**The transition was predicted before the rollout and then observed.** The
+release was deployed with the expectation that overall health would go *down*:
+`ok` without an `aap` key on rev 19 was not health, it was the component not
+existing yet.
+
+| Time (UTC) | `/health` | Evidence |
+|---|---|---|
+| 16:04 | `degraded`, `aap: stale`, `aap_age_minutes: 181526.6` | 126.06 days — the arithmetic of the August row |
+| 16:12:01 | `ok`, `aap: ok`, `aap_age_minutes: 1.5` | row `2026-12-15 16:12:00.860559+00` persisted |
+| — | other components unchanged | `api`, `database`, `scanners`, `llm`, `executor_kubeconfig`, `sandbox_api` all `ok` throughout |
+
+Where "verified" means asked the running pods, not inferred from the values
+file:
+
+| Check | Result |
+|---|---|
+| worker sees the inventory | `/var/run/secrets/stargate-aap/controllers.yaml` present, `STARGATE_AAP_CONTROLLERS_FILE` set to it |
+| container `imageID` of all four pods | api ×2 on `…a4eb732d…`, worker and scheduler on `…b24862d9…` — the running container, not just the pod spec |
+| worker warnings since rollout | none: no `AAP metrics not persisted`, no `AAP metrics persist failed` |
+| persisted row | 4,624 jobs, 4,032 ok, 479 failed, 113 running, 87.2% success, provision SLI 73.8, `top_error = ocp4_workload_rhacs: Unknown error` — the role prefix is `#317` landing |
+
+**The taxonomy answers a different question than the condition did.** A failed
+`host_ocp4_assisted_*` task has no condition verdict worth recording; what it
+has is a cluster that ran out of time in a particular stage. `adding-hosts
+hosts=0` and `insufficient hosts=2` are not "ReconcileError" — they are the
+same symptom at different points. Those are stored as
+`cluster_status` / `cluster_status_info` / `cluster_hosts` / `cluster_stage`,
+separate from `terminal_condition` / `terminal_reason` / `terminal_message`,
+which only fire when the failing task carries a k8s condition (capped at 300
+characters, secret-shaped strings redacted). Live output from the deployed API,
+fleet-wide and including the `prod*` controllers:
+
+| Role | Failing task | n | `terminal_reason` | `cluster_status` |
+|---|---|---|---|---|
+| `ocp4_workload_rhacs` | Wait for Central availability | 159 | `ReconcileError` | — |
+| `host_ocp4_assisted_installer` | Wait for the hosts to be ready | 67 | — | `pending-for-input` |
+| `host_ocp4_assisted_scale` | Wait for the hosts to be ready | 23 | — | `adding-hosts` |
+| `ocp5_rhacs` | Require all child Applications and … | 13 | — | — |
+| `ocp4_workload_advanced_developer_suite` | Deploy platform | 10 | — | — |
+| `ocp4_days_workload_ztwim` | Stop before creating a Subscription | 10 | — | — |
+
+`by_error` and `top_errors` are now provision-only, because destroy failures
+diluting the provision SLI is how a fleet reads healthier than it is; destroy
+counts get their own `destroy_failures_24h`. `by_lab` keeps `top_role` so a
+per-lab failure points at the workload, not just the task.
+
+**The number of record is smaller than the API's, and that is the honest
+number.** The cycle that wrote the row hit `event1` returning HTTP 500 and 17
+`Job events fetch failed: read operation timed out` on individual
+`/job_events/` fetches. It persisted 4,624 jobs; a later API call with all four
+controllers answering sees 5,383. So the row is a partial fleet, not a wrong
+fleet — the collector degrades per controller instead of dropping the write,
+which is the behaviour we want, but it means the first row after a four-month
+gap should not be read as a baseline.
+
+**What this revision does not do.** It does not fix the RHACS failures it now
+names. `rh1-2027.lb1543-ocp-ops-day-cnv` pins
+`rh1-2027-lb1543-1.0.10` at `event.yaml:22` and `test.yaml:22`, which resolves
+to `5efd9dc` (2026-11-26) — three commits behind the `54a7f2eb` fix in
+`rhpds/core_workloads#210`, because the same tag name exists in four repos and
+the cut has to be coordinated. It does not widen the worker's live scope, does
+not touch the dashboard/API work in `#309`–`#314` (left open and unmerged
+deliberately: not event-critical), and does not repair the two tier-3 write
+losses on `sandbox-9j59j-zt-rhelbu` / `sandbox-tbbgr-zt-ansiblebu`.
+
+One probe error worth recording so it is not mistaken for a defect later:
+`GET /api/v1/dashboard/aap` returns the SPA's `index.html`, because the
+dashboard routes are mounted bare (`/dashboard/aap`) and the SPA catch-all
+answers everything under `/api/v1/` that no route claims. The frontend calls
+`/dashboard/aap` with an empty `API_BASE` and is unaffected. Unknown `/api/*`
+paths answering HTML instead of a 404 is a wart, not a regression from this
+release.
