@@ -2752,3 +2752,131 @@ these two clusters are the known lost-write gap, not a regression from rev 20.
 This is written down because the table above would otherwise read as "health
 was ok when this was written", which stays true and stops describing the
 endpoint eight minutes later.
+
+## 2026-12-16 ~13:23–14:03 UTC — revisions 21 and 22: an uncollected block stops rendering as zero, and a staleness threshold stops being a sleep
+
+Two rollouts fifteen minutes apart, authorised out of band on a Wednesday
+("merge build deploy") rather than held for the Friday window that normally
+gates a StarGate build and a rollout to the `stargate` namespace on infra01.
+Revision 21 carries images. Revision 22 is values only.
+
+| PR | Merge (UTC) | Squash | What |
+|---|---|---|---|
+| **#326** | — | `61cfa37` | `avg_wasted_minutes` computed from attempt timestamps, not the constant `15` |
+| **#327** | — | `4089b49` | a test stopped writing `scan-history/babylon-*.json` into the corpus |
+| **#328** | — | `af73018` | BabylOn freshness alarm, phase 1 |
+| **#329** | 13:23:17 | `a27b21e` | a query that never ran is not zero failed, phase 2 |
+| **#330** | — | `eae1f5a` | the staleness alarm wired to `/health`, phase 3a |
+| **#331** | 13:41:36 | `fb0668d` | revision 21: pin the digests built from `9fe65cf` |
+| **#332** | 13:47:25 | `17d28bd` | revision 21: re-pin to the tree that actually deploys |
+| **#333** | 14:02:54 | `c055734` | the staleness threshold was the worker's sleep, not its cadence |
+
+| Time (UTC) | Helm rev | Images | Note |
+|---|---|---|---|
+| 13:47:47 | 21 | api 381 / scanner 67 / frontend 141 | 22 s after `17d28bd` merged; `--wait` passed, which is what proves `init_db()` and the alembic upgrade ran |
+| 14:03:13 | 22 | unchanged | values only, 19 s after `c055734`; api pods rolled at 14:03:20 and 14:03:31 |
+
+| Component | Digest | Build |
+|---|---|---|
+| api, beat, worker | `sha256:6f9547909716…` | api 381 |
+| scanner, scheduler, babylon-worker | `sha256:c23c27522d07…` | scanner 67 |
+| frontend | `sha256:8bf7a99bde42…` | frontend 141 |
+
+`stargate-beat` and `stargate-worker` survived both upgrades untouched, which
+confirms the chart neither renders nor prunes them: they are live objects the
+chart does not own, and `helm upgrade` leaves them alone.
+
+**The migration.** `alembic_version` moved to `w4f5a6b7c8d9`. `lab_identities`
+landed with **36,461** rows against a predicted ~36,454, backfilled in 15.4 s
+inside `init_db()`.
+
+**What changed on the wire, sampled before and after.** Five endpoints were read
+either side of the rollout:
+
+| Endpoint | Fields before → after | Difference |
+|---|---|---|
+| `/dashboard/overview` | 44 → 48 | `_cycle_errors: []` |
+| `/dashboard/pools` | 16 → 17 | `_cycle_errors: []` |
+| `/dashboard/provisioning` | 881 → 882 | `_cycle_errors: []` |
+| `/dashboard/stuck-instances` | 11 → 12 | `_cycle_errors: []` |
+| `/admin/scheduler/status` | 74 → 74 | nothing; 27 live scan values moved |
+
+The count is **four**, not five. An earlier note during this release said five;
+`/admin/scheduler/status` does not carry `_cycle_errors` and its 74-key shape is
+unchanged. Of the *shape*, `_cycle_errors: []` is the only addition on each of
+the four, and `/dashboard/provisioning` kept its 143 nulls — the Phase 2 null
+path did not mis-fire on live data.
+
+**`errors.systemic` fell 51 → 1.** Recorded because it is large and observed,
+not because it is understood. `total_failures` moved only 449 → 437 while
+`systemic` fell by 50, so the classification moved and the population did not;
+`ssh_connection_failed` disappeared outright while `connection_refused`,
+`datavolume_failed`, `datavolume_not_ready` and `pvc_not_bound` appeared. Nothing
+in this release was designed to do that. Unattributed.
+
+**Revision 22: the threshold was the worker's sleep.** `600` was not derived from
+how often the BabylOn worker finishes an artifact. It was derived from
+`babylonWorker.interval: 180` — the sleep between cycles. A scan that writes a
+7-key mid-cycle artifact every ~2–3 minutes and a 17-key complete one every
+8–14 minutes cannot be aged against its own sleep. Measured complete-artifact
+gaps on 2026-12-16: **497 s, 839 s, 842 s**, plus 1,450 s under rollout load.
+`2400` is 2.9x the worst clean gap and 1.65x the worst observed.
+
+The false `stale` that prompted it was not a missed write either:
+`_load_latest_babylon` skips an artifact whose `_cycle_complete` is `False`,
+which is correct — those are mid-cycle saves — but it means the only artifact
+`/health` ages is the complete one, and the complete one arrives on a different
+schedule than "a new file appeared" does. The alarm was right about its input
+and wrong about the interval it expected the input on.
+
+Verified live after revision 22: `STARGATE_BABYLON_SCAN_STALE_SECONDS=2400` in
+the running api pod, `/health` `babylon: ok` with
+`babylon_detail {"age_seconds": 299, "stale_after_seconds": 2400.0}`, the age
+climbing 299 → 833 s between 14:04:14Z and 14:13:07Z.
+
+**`tier3` was missing from `/health` for seven minutes, and that is documented
+behaviour running slower than its own comment.** Before the rollout `/health`
+carried `tier3: "stale"` — a pod that had been up for hours. After it, `/health`
+returned 11 components and `status: ok` with no `tier3` key at all. The component
+is gated on a non-empty cache (`if clusters:`), and the cache fills only once
+`tier3_freshness.refresh()` completes, so "not measured yet" renders as "not
+there" instead of as `unknown`.
+
+The measured first cycle was **424 s** — thread start 14:03:49, first `MV refresh
+complete` 14:10:53, first tier-3 measurement cached 14:10:56 — against a code
+comment that says the component is omitted "for the minute before the loop runs".
+Seven minutes of `ok` with a check absent is the same shape as the defects this
+release set out to end: absence rendered as health. It is not a regression from
+revision 21; it is a pre-existing window that a restart makes visible.
+
+**Two probe errors, recorded so nobody repeats them.**
+
+1. `oc exec … python3 -c "tier3_freshness.cached()"` cannot measure the server.
+   The command runs a *new* process with its own module-level `_cache`, so it
+   returns `{"clusters": [], "computed_at": None}` whether or not the server has
+   ever refreshed. Two replicas agreeing on `None` looked exactly like a dead
+   cache and started a root-cause hunt; both were fresh interpreters. The only
+   valid read of server state is an HTTP request to the server, or a log line it
+   wrote.
+2. The age watch printed `RESET OBSERVED` at 14:14:03 when nothing reset. `oc`
+   had expired and returned nothing, and `awk` read the missing field as `0`,
+   which is below the 200 s reset test. A missing measurement scored as a fresh
+   one. The reset is still unproven — the age was climbing normally when the
+   probe died.
+
+**The Demolition call still returns 401.** Both calls inside the BabylOn worker
+cycle fail with `HTTP Error 401: Unauthorized`, on old and new pods alike, so it
+predates the release. It is written down because it now sits beside an alarm that
+works: an auth failure that has been failing quietly should not be discovered by
+the alarm that finally notices it.
+
+**What these revisions do not do.** They do not change the production write path:
+StarGate recommends, the Governor provisions. Phase 3b — a failed-collector
+component on `/health`, and the `collect_all_instance_mapping()` residual that
+returns `{}` rather than an error block — is still open, and its input
+(`cycle_errors`) is merged but not yet consumed by any component. Reclamation
+stays at 24 h with its review note and owner. Main moved twice more after
+revision 22 (`#313`, `#334`, at `b01c2ca`) with no image change, so revision 22
+is still the deployed tree; the provenance error in the revision-21 header —
+builds 378 and 379 attributed to commits no build records — is corrected in
+`#335`.
