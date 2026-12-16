@@ -28,6 +28,7 @@ jobs:
   verify:
     name: Verify before publishing
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -54,6 +55,16 @@ jobs:
     name: Publish ${{ matrix.name }}
     needs: [verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Both base images come from Docker Hub (`node:22-alpine`,
+    # `nginxinc/nginx-unprivileged:stable-alpine`). Anonymous pulls are capped
+    # at 100 per 6 hours per public IP, and GitHub-hosted runners egress from
+    # shared addresses, so an unauthenticated build competes with every other
+    # workflow on that IP. The credentials are optional: with them the build
+    # gets its own quota, without them behaviour is exactly what it is today.
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,6 +86,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Optional. Skipped when the repository has no Docker Hub secrets, which
+      # is the current state; this only adds authentication when someone
+      # supplies it, and never fails the build over a missing credential.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
 
       # `org.opencontainers.image.source` is what links the package to this
       # repository, so the package inherits the repo's visibility and its

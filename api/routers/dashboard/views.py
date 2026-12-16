@@ -35,6 +35,52 @@ router = APIRouter()
 # is exact but unbounded; see repository.count_evaluations.
 EVALUATION_WINDOW_HOURS = 24
 
+# Instance lifecycles, not workload identities. Kept in step with
+# db/summary_refresh._EPHEMERAL_LAB_PREFIXES, which excludes the same two
+# prefixes when it maintains lab_identities.
+_EPHEMERAL_LAB_PREFIXES = ("sandbox-", "guid:")
+
+
+def _identity_dictionary(db: Session, escaped: str) -> Optional[List[str]]:
+    """lab_codes in ``lab_identities`` matching the escaped substring pattern.
+
+    Returns ``None`` when the dictionary has not been populated, which is the
+    caller's signal to fall back to the ledger. Distinguishes "no match" from
+    "no data" deliberately: an empty dictionary silently answering "no
+    matches" would report 0 evaluations for every workload in the system.
+    """
+    from db.models import LabIdentity
+
+    rows = (
+        db.query(LabIdentity.lab_code)
+        .filter(LabIdentity.lab_code.ilike(f"%{escaped}%", escape="\\"))
+        .all()
+    )
+    if rows:
+        return [code for (code,) in rows]
+    if db.query(LabIdentity.lab_code).limit(1).first() is None:
+        return None
+    return []
+
+
+def _ledger_scan(db: Session, escaped: str) -> List[str]:
+    """Resolve identities the slow way: a substring scan of the whole ledger.
+
+    This is what ``_identity_dictionary`` replaced. Kept as the fallback for a
+    database whose dictionary is empty — a state that should only follow a
+    failed migration, and that answers correctly at 12-22 s per request rather
+    than incorrectly at any speed.
+    """
+    from db.models import EvaluationRecord
+
+    rows = (
+        db.query(EvaluationRecord.lab_code)
+        .filter(EvaluationRecord.lab_code.ilike(f"%{escaped}%", escape="\\"))
+        .distinct()
+        .all()
+    )
+    return [code for (code,) in rows]
+
 
 def _evaluation_lab_codes(db: Session, lab_code: str) -> List[str]:
     """Resolve every identity this workload's evaluations are recorded under.
@@ -49,9 +95,13 @@ def _evaluation_lab_codes(db: Session, lab_code: str) -> List[str]:
     Deliberately conservative: only codes containing the exact slug are
     included, so a related-but-different workload (`published.ocp-field-asset`
     vs `ocp-field-asset-aws`) is never merged in.
-    """
-    from db.models import EvaluationRecord
 
+    Reads ``lab_identities`` rather than scanning ``evaluations``: the same
+    substring match against 9.4M ledger rows cost 12-22 s per request (measured
+    2026-12-14), which was the dominant cost of the page even once its ledger
+    queries were bounded. The dictionary is 36,454 rows, so the same match
+    costs 17-32 ms (measured the same day, cold).
+    """
     slug = (lab_code or "").strip()
     if not slug:
         return [lab_code]
@@ -60,18 +110,19 @@ def _evaluation_lab_codes(db: Session, lab_code: str) -> List[str]:
         slug.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
     )
     try:
-        rows = (
-            db.query(EvaluationRecord.lab_code)
-            .filter(EvaluationRecord.lab_code.ilike(f"%{escaped}%", escape="\\"))
-            .distinct()
-            .all()
-        )
+        matches = _identity_dictionary(db, escaped)
+        if matches is None:
+            logger.warning(
+                "lab_identities is empty; falling back to the ledger scan for %r",
+                slug,
+            )
+            matches = _ledger_scan(db, escaped)
     except Exception:
         return [slug]
 
     aliases = {slug}
-    for (code,) in rows:
-        if not code or code.startswith("sandbox-") or code.startswith("guid:"):
+    for code in matches:
+        if not code or code.startswith(_EPHEMERAL_LAB_PREFIXES):
             continue
         aliases.add(code)
     return [slug] + sorted(alias for alias in aliases if alias != slug)

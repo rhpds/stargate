@@ -43,8 +43,13 @@ export default function ProvisioningDetail() {
   }
 
   const prov = data as ProvisioningOverview;
-  const stateEntries = Object.entries(prov.by_state).sort(([,a], [,b]) => b - a);
+  // `by_state` is null when the AnarchySubject query failed. Indexing it directly
+  // threw a TypeError and blanked the page — the failure looked like a frontend bug
+  // rather than an uncollected data source.
+  const stateEntries = Object.entries(prov.by_state ?? {}).sort(([,a], [,b]) => b - a);
   const maxCount = stateEntries.length > 0 ? stateEntries[0]![1] : 1;
+  const cycleErrors = prov._cycle_errors ?? [];
+  const fmt = (n: number | null | undefined) => (n == null ? '--' : String(n));
   const problemStates = Object.entries(prov.subjects_by_state).filter(([s]) => s.includes('failed') || s.includes('error') || s === 'stopped');
   const labEntries = Object.entries(prov.labs_affected).sort(([,a], [,b]) => b.failed - a.failed);
 
@@ -58,16 +63,36 @@ export default function ProvisioningDetail() {
 
       <h1 className="text-2xl font-bold text-white" style={{ fontFamily: 'Red Hat Display' }}>Provisioning Overview</h1>
 
+      {cycleErrors.length > 0 && (
+        <div className="bg-[#212121] border border-[#F0AB00] rounded-lg p-4">
+          <p className="text-[#F0AB00] text-sm font-medium">
+            Some provisioning data could not be collected — the numbers below show
+            &ldquo;--&rdquo; where that is the case, not zero.
+          </p>
+          <ul className="mt-1 space-y-0.5">
+            {cycleErrors.map((e) => (
+              <li key={e.block} className="text-xs text-[#d2d2d2]">
+                <span className="font-mono text-[#F0AB00]">{e.block}</span>: {e.error}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <MetricCard label="Total Subjects" value={prov.total} />
-        <MetricCard label="Started" value={prov.started} />
-        <MetricCard label="Failed" value={prov.failed} />
-        <MetricCard label="Failure Rate" value={`${prov.failure_rate}%`} />
+        <MetricCard label="Total Subjects" value={fmt(prov.total)} />
+        <MetricCard label="Started" value={fmt(prov.started)} />
+        <MetricCard label="Failed" value={fmt(prov.failed)} />
+        <MetricCard label="Failure Rate" value={prov.failure_rate == null ? '--' : `${prov.failure_rate}%`} />
       </div>
 
       <section>
         <SectionHeader>State Distribution</SectionHeader>
-        <StateBar entries={stateEntries} max={maxCount} />
+        {prov.by_state == null ? (
+          <p className="text-[#6A6E73] text-sm">State counts unavailable — the AnarchySubject query did not return.</p>
+        ) : (
+          <StateBar entries={stateEntries} max={maxCount} />
+        )}
       </section>
 
       {problemStates.length > 0 && (
