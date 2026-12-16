@@ -6,6 +6,7 @@ Read-only. No mutation. No write verbs.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Dict
 
 from collectors.openshift.collect_resource_state import CollectedEvidence
@@ -49,6 +50,64 @@ def _lab_source(spec_vars: Dict) -> Dict[str, str]:
     return source
 
 
+#: Failure state -> the action whose attempt consumed the compute.
+#: A provision failure never made a sandbox; a teardown failure made one and could
+#: not give it back. Both burn a deployer job's wall clock and produce nothing, so
+#: the duration of the action that failed is what "wasted" measures.
+_FAILURE_STATE_ACTION = {
+    "provision-failed": "provision",
+    "provision-error": "provision",
+    "start-failed": "start",
+    "start-error": "start",
+    "destroy-failed": "destroy",
+    "destroy-error": "destroy",
+    "stop-failed": "stop",
+    "stop-error": "stop",
+}
+
+
+def _parse_time(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def failed_attempt_seconds(status: Dict, action_name: str | None) -> float | None:
+    """Wall clock of the failed attempt, in seconds, or None if unmeasurable.
+
+    Prefers ``status.actions`` (Anarchy's own record) and falls back to
+    ``status.towerJobs`` (the AAP job). In live data the two agree to within
+    seconds; the fallback matters because ``removeFinishedActions`` retires
+    ``actions`` after 12h while ``towerJobs`` outlives it, so the older the
+    failure, the more likely only the fallback remains.
+
+    Never raises and never guesses: a missing timestamp yields None, which the
+    summarizer counts rather than treating as zero. A zero would silently
+    deflate the average, and this number is multiplied by a cost.
+    """
+    if not action_name:
+        return None
+    for container in (status.get("actions") or {}, status.get("towerJobs") or {}):
+        entry = container.get(action_name)
+        if not entry:
+            continue
+        attempts = entry if isinstance(entry, list) else [entry]
+        for attempt in reversed(attempts):
+            if not isinstance(attempt, dict):
+                continue
+            started = _parse_time(attempt.get("startTimestamp"))
+            completed = _parse_time(attempt.get("completeTimestamp"))
+            if started and completed:
+                seconds = (completed - started).total_seconds()
+                if seconds >= 0:
+                    return seconds
+    return None
+
+
 def collect_anarchysubject(data: Dict) -> CollectedEvidence:
     """Parse AnarchySubject CRD JSON into normalized evidence."""
     metadata = data.get("metadata", {})
@@ -76,6 +135,9 @@ def collect_anarchysubject(data: Dict) -> CollectedEvidence:
     if not status.get("conditions") and run_status == "failed":
         has_error = True
 
+    failure_action = _FAILURE_STATE_ACTION.get(state)
+    attempt_seconds = failed_attempt_seconds(status, failure_action)
+
     return CollectedEvidence(
         resource_kind="AnarchySubject",
         resource_name=metadata.get("name", "unknown"),
@@ -92,6 +154,13 @@ def collect_anarchysubject(data: Dict) -> CollectedEvidence:
             "catalog_item": _catalog_item(spec_vars),
             "guid": str(spec_vars.get("guid") or ""),
             "lab_source": _lab_source(spec_vars),
+            # How much compute the failed attempt burned. None when the state is
+            # not a failure or the timestamps are gone; the summarizer counts
+            # those instead of scoring them as zero.
+            "failed_action": failure_action or "",
+            "failed_attempt_seconds": (
+                round(attempt_seconds, 1) if attempt_seconds is not None else None
+            ),
         },
     )
 
@@ -120,6 +189,8 @@ def summarize_subjects(subjects: list) -> Dict:
     provision_failed = 0
     teardown_failed = 0
     started = 0
+    failed_attempt_total = 0.0
+    failed_with_timings = 0
 
     for s in subjects:
         ev = collect_anarchysubject(s)
@@ -131,8 +202,25 @@ def summarize_subjects(subjects: list) -> Dict:
                 provision_failed += 1
             elif state in _TEARDOWN_FAILURE_STATES:
                 teardown_failed += 1
+            seconds = ev.observed.get("failed_attempt_seconds")
+            if seconds is not None:
+                failed_attempt_total += float(seconds)
+                failed_with_timings += 1
         if state == "started":
             started += 1
+
+    # The mean, not the median: waste is the sum of attempt durations, so the tail
+    # is the bill. This distribution is bimodal -- instant rejections plus a long
+    # timeout cluster -- and a median hides exactly the expensive half.
+    #
+    # Reported together with `failed_with_timings`, because the mean over 2 of 28
+    # failures and the mean over 28 of 28 are different claims and the API must be
+    # able to tell a caller which one it is holding.
+    avg_wasted_minutes = (
+        round(failed_attempt_total / failed_with_timings / 60.0, 1)
+        if failed_with_timings
+        else None
+    )
 
     return {
         "total_subjects": total,
@@ -142,6 +230,8 @@ def summarize_subjects(subjects: list) -> Dict:
         "teardown_failed": teardown_failed,
         "by_state": by_state,
         "failure_rate": round(failed / max(total, 1) * 100, 1),
+        "avg_wasted_minutes": avg_wasted_minutes,
+        "failed_with_timings": failed_with_timings,
     }
 
 

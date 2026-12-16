@@ -38,6 +38,18 @@ def health_env(monkeypatch):
     monkeypatch.setattr(health_mod, "_check_llm_status", lambda: "ok")
     monkeypatch.setattr(health_mod, "_check_executor_kubeconfig", lambda: "ok")
     monkeypatch.setattr(health_mod, "_check_sandbox_api", lambda: "ok")
+    # Babylon scan age is read from whatever `scan-history` this checkout happens
+    # to have, which is empty in CI and machine-dependent everywhere else. Pin it
+    # fresh for the same reason AAP is pinned: a test about Tier-3 must not be
+    # decoded by an unrelated component's `unknown`.
+    monkeypatch.setattr(health_mod, "_babylon_scan_age", lambda: 60)
+    # AAP metric freshness asks the database for the newest row's age. This
+    # suite's _StubDB cannot answer that (it only implements the SELECT 1
+    # probe), and the `unknown` fallback would degrade the overall verdict in a
+    # test whose subject is Tier-3. Pin it fresh, like the three checks above.
+    from db import repository
+
+    monkeypatch.setattr(repository, "latest_aap_metric_age", lambda db: 60.0)
     return health_mod
 
 

@@ -534,7 +534,8 @@ def _upsert_gap_record(db, *, run_id, stage_id, lab_code, cluster_name,
 
 
 # Advisory-lock key for the gap-detection pass. Same STGS namespace as
-# db/summary_refresh.py (which uses keys 1-3); key 4 is the gap detector.
+# db/summary_refresh.py (keys 1-3 and 5) and the lab_identities migration
+# (key 6, its DDL lock); key 4 is the gap detector.
 _GAP_LOCK = (0x53544753, 4)
 
 
@@ -704,33 +705,48 @@ def _record_gap_detections(db):
             continue
         job_id = str(event.get("job_id") or "")
         lab_code = event.get("lab_code") or event.get("catalog_item") or ""
-        if not job_id and not lab_code:
+        namespaces = [ns for ns in (event.get("namespaces") or []) if ns]
+        # Lifecycle identity: the destroy job names the namespace(s) it tore
+        # down, and that namespace is the key the investigations evaluate
+        # (measured 2026-12-14: 16 of 69 teardown-shaped TRANSIENT rows had a
+        # successful destroy job naming their exact namespace, while none
+        # joined through the catalog-item key). Record one episode and one
+        # resolution per namespace. Fall back to the catalog key only when
+        # the job names no namespace, so one job never counts twice.
+        #
+        # A job with neither keeps the row it already produced under
+        # "unknown" — that is pre-existing behaviour and outside this change.
+        lifecycle_keys = namespaces or [lab_code or "unknown"]
+        if not job_id and not lab_code and not namespaces:
             continue
-        _record(
-            "reclaim",
-            (job_id, lab_code, event.get("catalog_item", "")),
-            stage_id="destroy-complete",
-            lab_code=lab_code or "unknown",
-            cluster_name="",
-            outcome="pass",
-            failure_class=None,
-            message=f"AAP destroy job {job_id} for {lab_code} succeeded (reclamation-outcome/v1: reclaimed)",
-        )
-        # The lifecycle ground truth (investigation 2612's named remedy):
-        # every RECLAIMED observation writes a resolution record so the
-        # evaluator can distinguish absence-by-teardown from
-        # absence-by-breakage, and the feedback loops get the closure.
-        try:
-            repository.record_reclamation_resolution(
-                db,
-                lab_code=lab_code or event.get("catalog_item") or "",
-                cluster=event.get("cluster") or "",
-                source="aap_destroy_job",
-                source_ref=job_id or event.get("source_event_id") or "",
+        for ns in lifecycle_keys:
+            _record(
+                "reclaim",
+                (job_id, ns, event.get("catalog_item", "")),
+                stage_id="destroy-complete",
+                lab_code=ns,
+                cluster_name="",
+                outcome="pass",
+                failure_class=None,
+                message=f"AAP destroy job {job_id} for {ns} succeeded (reclamation-outcome/v1: reclaimed)",
             )
-        except Exception as exc:
-            logging.getLogger("stargate").warning(
-                "reclamation resolution record failed: %s", exc)
+            # The lifecycle ground truth (investigation 2612's named remedy):
+            # every RECLAIMED observation writes a resolution record so the
+            # evaluator can distinguish absence-by-teardown from
+            # absence-by-breakage, and the feedback loops get the closure.
+            try:
+                repository.record_reclamation_resolution(
+                    db,
+                    lab_code=ns,
+                    cluster=event.get("cluster") or "",
+                    source="aap_destroy_job",
+                    source_ref=(
+                        f"{job_id}:{ns}" if namespaces else (job_id or event.get("source_event_id") or "")
+                    ),
+                )
+            except Exception as exc:
+                logging.getLogger("stargate").warning(
+                    "reclamation resolution record failed: %s", exc)
 
     # Resource leaks — orphaned PVs bound to deleted namespaces are
     # reclamation outcomes (destroy-complete stage per the rubric).
@@ -1463,6 +1479,10 @@ def _mv_refresh_loop():
                 repository.refresh_pipeline_stages(db)
             with diagnostic_stage("refresh.labs"):
                 repository.refresh_lab_eval_summary(db)
+            # The lab detail page's identity lookup. Cheaper than the three
+            # above and read on every visit, so it refreshes on the same cycle.
+            with diagnostic_stage("refresh.lab_identities"):
+                repository.refresh_lab_identity_index(db)
             try:
                 from api.investigation_metrics import refresh as refresh_investigation_metrics
                 with diagnostic_stage("refresh.investigation_metrics"):

@@ -2,7 +2,7 @@
 data health, data mapping, corpus, and audit ledger endpoints."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -29,6 +29,59 @@ logger = logging.getLogger("stargate.dashboard.views")
 router = APIRouter()
 
 
+# The range the lab header is measured over, so its count does not mix an
+# all-time figure with the trailing-24 h numbers the rest of the dashboard
+# publishes (db/summary_refresh._window uses the same 24 h). An all-time count
+# is exact but unbounded; see repository.count_evaluations.
+EVALUATION_WINDOW_HOURS = 24
+
+# Instance lifecycles, not workload identities. Kept in step with
+# db/summary_refresh._EPHEMERAL_LAB_PREFIXES, which excludes the same two
+# prefixes when it maintains lab_identities.
+_EPHEMERAL_LAB_PREFIXES = ("sandbox-", "guid:")
+
+
+def _identity_dictionary(db: Session, escaped: str) -> Optional[List[str]]:
+    """lab_codes in ``lab_identities`` matching the escaped substring pattern.
+
+    Returns ``None`` when the dictionary has not been populated, which is the
+    caller's signal to fall back to the ledger. Distinguishes "no match" from
+    "no data" deliberately: an empty dictionary silently answering "no
+    matches" would report 0 evaluations for every workload in the system.
+    """
+    from db.models import LabIdentity
+
+    rows = (
+        db.query(LabIdentity.lab_code)
+        .filter(LabIdentity.lab_code.ilike(f"%{escaped}%", escape="\\"))
+        .all()
+    )
+    if rows:
+        return [code for (code,) in rows]
+    if db.query(LabIdentity.lab_code).limit(1).first() is None:
+        return None
+    return []
+
+
+def _ledger_scan(db: Session, escaped: str) -> List[str]:
+    """Resolve identities the slow way: a substring scan of the whole ledger.
+
+    This is what ``_identity_dictionary`` replaced. Kept as the fallback for a
+    database whose dictionary is empty — a state that should only follow a
+    failed migration, and that answers correctly at 12-22 s per request rather
+    than incorrectly at any speed.
+    """
+    from db.models import EvaluationRecord
+
+    rows = (
+        db.query(EvaluationRecord.lab_code)
+        .filter(EvaluationRecord.lab_code.ilike(f"%{escaped}%", escape="\\"))
+        .distinct()
+        .all()
+    )
+    return [code for (code,) in rows]
+
+
 def _evaluation_lab_codes(db: Session, lab_code: str) -> List[str]:
     """Resolve every identity this workload's evaluations are recorded under.
 
@@ -42,9 +95,13 @@ def _evaluation_lab_codes(db: Session, lab_code: str) -> List[str]:
     Deliberately conservative: only codes containing the exact slug are
     included, so a related-but-different workload (`published.ocp-field-asset`
     vs `ocp-field-asset-aws`) is never merged in.
-    """
-    from db.models import EvaluationRecord
 
+    Reads ``lab_identities`` rather than scanning ``evaluations``: the same
+    substring match against 9.4M ledger rows cost 12-22 s per request (measured
+    2026-12-14), which was the dominant cost of the page even once its ledger
+    queries were bounded. The dictionary is 36,454 rows, so the same match
+    costs 17-32 ms (measured the same day, cold).
+    """
     slug = (lab_code or "").strip()
     if not slug:
         return [lab_code]
@@ -53,18 +110,19 @@ def _evaluation_lab_codes(db: Session, lab_code: str) -> List[str]:
         slug.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
     )
     try:
-        rows = (
-            db.query(EvaluationRecord.lab_code)
-            .filter(EvaluationRecord.lab_code.ilike(f"%{escaped}%", escape="\\"))
-            .distinct()
-            .all()
-        )
+        matches = _identity_dictionary(db, escaped)
+        if matches is None:
+            logger.warning(
+                "lab_identities is empty; falling back to the ledger scan for %r",
+                slug,
+            )
+            matches = _ledger_scan(db, escaped)
     except Exception:
         return [slug]
 
     aliases = {slug}
-    for (code,) in rows:
-        if not code or code.startswith("sandbox-") or code.startswith("guid:"):
+    for code in matches:
+        if not code or code.startswith(_EPHEMERAL_LAB_PREFIXES):
             continue
         aliases.add(code)
     return [slug] + sorted(alias for alias in aliases if alias != slug)
@@ -90,8 +148,9 @@ def dashboard_lab(lab_code: str, db: Session = Depends(get_db)):
         db, lab_code=lab_code, lab_codes=lab_codes)
     last_pass = repository.get_last_passing_run(
         db, lab_code=lab_code, lab_codes=lab_codes)
+    since = datetime.now(timezone.utc) - timedelta(hours=EVALUATION_WINDOW_HOURS)
     eval_count = repository.count_evaluations(
-        db, lab_code=lab_code, lab_codes=lab_codes)
+        db, lab_code=lab_code, lab_codes=lab_codes, since=since)
 
     if not history:
         lab_ns = _get_lab_namespaces(lab_code)
@@ -102,6 +161,15 @@ def dashboard_lab(lab_code: str, db: Session = Depends(get_db)):
                 matching_runs = db.query(_RR).filter(_RR.demo_id == demo_id).all()
                 run_ids = [r.run_id for r in matching_runs]
                 if run_ids:
+                    # This fallback finds history by demo, not by lab code, so
+                    # it answers its own count — over the same window, for the
+                    # same reason: neither card may be the length of a capped
+                    # list.
+                    eval_count = (
+                        db.query(_ER)
+                        .filter(_ER.run_id.in_(run_ids), _ER.evaluated_at >= since)
+                        .count()
+                    )
                     evals = db.query(_ER).filter(_ER.run_id.in_(run_ids)).order_by(_ER.id.desc()).limit(50).all()
                     history = [
                         {"run_id": e.run_id, "stage_id": e.stage_id, "outcome": e.outcome,
@@ -188,7 +256,13 @@ def dashboard_lab(lab_code: str, db: Session = Depends(get_db)):
         "labagator": labagator_lab,
         "labagator_sessions": labagator_sessions,
         "stargate": {
-            "evaluation_count": max(eval_count, len(history)),
+            # Trailing EVALUATION_WINDOW_HOURS only, and the response says so:
+            # the card is labelled with this range in the UI. The history list
+            # below stays all-time (newest 50), so the two do not silently
+            # disagree about what they are counting.
+            "evaluation_count": eval_count,
+            "evaluation_window_hours": EVALUATION_WINDOW_HOURS,
+            "evaluation_since": since.isoformat(),
             "history": history,
             "failure_classes": failures,
             "last_passing_run": last_pass,

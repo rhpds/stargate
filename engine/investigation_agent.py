@@ -1022,6 +1022,38 @@ def _retry_final_report(
     return text, _spent(retry), error
 
 
+def _finalize_report(
+    final_text: str,
+    initial_evidence: str,
+    messages: List[Dict],
+    use_model: str,
+    final_max_tokens: int,
+    db,
+    error: Optional[str] = None,
+) -> tuple:
+    """Apply the incomplete-report contract to one finalisation answer.
+
+    Returns ``(text, retry_cost, error)``. A short narration ("Let me gather
+    more evidence before concluding…") is re-asked once over the collected tool
+    output; if the retry is also a non-answer the run is stored as an error, not
+    as a complete diagnosis.
+
+    Every finalisation path must go through here. The usage canary used to
+    accept any non-empty text as the report and assert ``evidence_sufficient``,
+    so 135 of its 160 stored rows (84%) were ~346 characters of progress
+    narration with no verdict — and the adjudicator was then paid to review
+    them as if a diagnosis had been made.
+    """
+    if not analysis_is_incomplete(final_text):
+        return final_text, 0.0, error
+    text, retry_cost, retry_error = _retry_final_report(
+        initial_evidence, messages, use_model, final_max_tokens, db,
+    )
+    if analysis_is_incomplete(text) and not retry_error:
+        retry_error = "LLM returned an incomplete final analysis"
+    return text, retry_cost, retry_error
+
+
 def _price_usage(usage: Dict[str, Any], model: str = "") -> Optional[float]:
     """Attach the local price estimate to a provider usage dict, and return it.
 
@@ -1123,11 +1155,17 @@ def _run_investigation(
                 db=db,
             )
             total_cost += _spent(fallback)
+            final_text, retry_cost, final_error = _finalize_report(
+                fallback.get("content") or "", initial_evidence, messages,
+                use_model, final_max_tokens, db,
+                error=None if fallback.get("success") else fallback.get("error"),
+            )
+            total_cost += retry_cost
             return {
-                "analysis": _redact(fallback.get("content") or ""),
+                "analysis": _redact(final_text),
                 "tool_calls": all_tool_calls,
                 "iterations": iteration + 1,
-                "error": None if fallback.get("success") else fallback.get("error"),
+                "error": final_error,
                 "fallback": True,
                 "usage_optimized": usage_optimized,
                 "evidence_sufficient": _evidence_sufficient(failure_class, all_tool_calls),
@@ -1140,20 +1178,15 @@ def _run_investigation(
         if not tool_calls_in_response:
             # No tool calls — LLM produced final answer
             final_text = response_message.get("content") or ""
-            final_error = None
-            finalization_retry = False
-            if analysis_is_incomplete(final_text):
-                # A short narration ("I need more data…") is not a report. Ask
-                # again over the evidence collected so far; if that is also a
-                # non-answer the row is stored with an error instead of being
-                # counted as a complete diagnosis.
-                finalization_retry = True
-                final_text, retry_cost, final_error = _retry_final_report(
-                    initial_evidence, messages, use_model, final_max_tokens, db,
-                )
-                total_cost += retry_cost
-                if analysis_is_incomplete(final_text) and not final_error:
-                    final_error = "LLM returned an incomplete final analysis"
+            finalization_retry = analysis_is_incomplete(final_text)
+            # A short narration ("I need more data…") is not a report. Ask
+            # again over the evidence collected so far; if that is also a
+            # non-answer the row is stored with an error instead of being
+            # counted as a complete diagnosis.
+            final_text, retry_cost, final_error = _finalize_report(
+                final_text, initial_evidence, messages, use_model, final_max_tokens, db,
+            )
+            total_cost += retry_cost
             return {
                 "analysis": _redact(final_text),
                 "tool_calls": all_tool_calls,
@@ -1221,16 +1254,22 @@ def _run_investigation(
             )
             final_text = final.get("content") or ""
             total_cost += _spent(final)
-            if final_text.strip():
-                return {
-                    "analysis": _redact(final_text),
-                    "tool_calls": all_tool_calls,
-                    "iterations": iteration + 1,
-                    "error": None,
-                    "usage_optimized": True,
-                    "evidence_sufficient": True,
-                    "cost_estimate": total_cost or None,
-                }
+            finalization_retry = analysis_is_incomplete(final_text)
+            final_text, retry_cost, final_error = _finalize_report(
+                final_text, initial_evidence, messages, use_model, final_max_tokens, db,
+                error=None if final.get("success") else final.get("error"),
+            )
+            total_cost += retry_cost
+            return {
+                "analysis": _redact(final_text),
+                "tool_calls": all_tool_calls,
+                "iterations": iteration + 1,
+                "error": final_error,
+                "fallback": finalization_retry,
+                "usage_optimized": True,
+                "evidence_sufficient": _evidence_sufficient(failure_class, all_tool_calls),
+                "cost_estimate": total_cost or None,
+            }
 
     # Max iterations reached — ask for final summary
     messages.append({"role": "user", "content": "You've used all your investigation steps. " + FINAL_REPORT_REQUEST})
@@ -1245,20 +1284,16 @@ def _run_investigation(
     )
     final_text = final.get("content") or ""
     total_cost += _spent(final)
-    final_error = None if final.get("success") else final.get("error")
-    finalization_retry = False
-    if analysis_is_incomplete(final_text):
-        # Covers both the backend that answers the final call with
-        # finish_reason=tool_calls and no text, and the one that answers with a
-        # one-line narration instead of the report. Retry over a compact,
-        # text-only transcript.
-        finalization_retry = True
-        final_text, retry_cost, final_error = _retry_final_report(
-            initial_evidence, messages, use_model, final_max_tokens, db,
-        )
-        total_cost += retry_cost
-        if analysis_is_incomplete(final_text) and not final_error:
-            final_error = "LLM returned an incomplete final analysis"
+    finalization_retry = analysis_is_incomplete(final_text)
+    # Covers both the backend that answers the final call with
+    # finish_reason=tool_calls and no text, and the one that answers with a
+    # one-line narration instead of the report. Retry over a compact,
+    # text-only transcript.
+    final_text, retry_cost, final_error = _finalize_report(
+        final_text, initial_evidence, messages, use_model, final_max_tokens, db,
+        error=None if final.get("success") else final.get("error"),
+    )
+    total_cost += retry_cost
     return {
         "analysis": _redact(final_text),
         "tool_calls": all_tool_calls,

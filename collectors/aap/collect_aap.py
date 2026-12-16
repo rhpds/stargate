@@ -102,6 +102,28 @@ def _authorization_header(controller: Dict) -> str:
     ).decode()
     return f"Basic {auth}"
 
+def _collection_error_type(exc: BaseException) -> str:
+    """Classify why one controller's fetch failed.
+
+    ``urllib.error.HTTPError`` subclasses ``URLError``, so the HTTP tests have to
+    come before the timeout test. Written the other way round, every 5xx was
+    recorded as ``error_type: "timeout"``: on 2026-12-15 the worker logged
+    ``AAP collection failed for event0: HTTP Error 500`` at 16:39:42Z and 16:50:11Z
+    while the collection status for the same controller said ``timeout``, which
+    points a reader at the network instead of at the controller.
+
+    The distinction is not cosmetic. The status string is persisted as the day's
+    ``normalized_error`` for that controller, and the row is keyed by date rather
+    than by occurrence, so a mislabeled reason is the only reason that day's
+    record ever holds.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return "authentication" if exc.code in (401, 403) else "api"
+    if isinstance(exc, (TimeoutError, urllib.error.URLError)):
+        return "timeout"
+    return "api"
+
+
 _cache: Dict[str, Any] = {"data": None, "ts": 0}
 _CACHE_TTL = 300
 _collection_lock = threading.Lock()
@@ -126,6 +148,26 @@ GENERIC_AAP_MESSAGES = frozenset({
     "non-zero return code",
     "failed",
 })
+
+#: Condition types that mean a Kubernetes controller has stopped trying. These
+#: are the difference between "still converging" and "will never converge", and
+#: the collector kept neither: on 2026-12-15 twenty-three RHPDS jobs spent two
+#: hours polling `Wait for Central availability` against a StackRox `Central`
+#: that had carried `Irreconcilable=True` / `reason=ReconcileError` since its
+#: first reconcile, and the stored cause was the task name.
+_TERMINAL_CONDITION_TYPES = frozenset({
+    "Irreconcilable",
+    "Degraded",
+    "Stalled",
+    "Failed",
+})
+
+#: The only condition fields that may leave a task result. Deliberately an
+#: allowlist, not a projection of `res`: the Assisted Installer failures carry a
+#: live `access_token` in the same dict as the cluster object (measured, job
+#: 115331), so "keep whatever looks interesting" is how a token reaches the
+#: database.
+_TERMINAL_CONDITION_FIELDS = ("type", "status", "reason", "message")
 
 #: key=value pairs that must not reach the database verbatim. Job output is
 #: user-controlled and routinely contains credentials.
@@ -187,6 +229,91 @@ def _is_generic_failure_message(message: str) -> bool:
     return (message or "").strip().lower() in GENERIC_AAP_MESSAGES
 
 
+def _terminal_condition(res: Dict) -> Optional[Dict[str, str]]:
+    """The first condition that says the controller gave up, or ``None``.
+
+    ``kubernetes.core.k8s_info`` failures hand back the object it was polling in
+    ``res.resources``; a wait loop that times out has therefore already been told
+    why it will never succeed, and throws it away. This reads that: the first
+    condition whose type is terminal, reduced to four allowlisted fields.
+
+    Only ``res.resources[].status.conditions`` is touched. Nothing else from
+    ``res`` is copied, because the same dict can hold a credential —
+    ``host_ocp4_assisted_*`` results include a live Assisted Installer
+    ``access_token``.
+
+    A ``status`` of ``False`` on a terminal type is not terminal (Kubernetes
+    keeps the condition after recovery), so it is skipped rather than reported
+    as a cause.
+    """
+    if not isinstance(res, dict):
+        return None
+    resources = res.get("resources")
+    if not isinstance(resources, list):
+        return None
+    for resource in resources[:5]:
+        if not isinstance(resource, dict):
+            continue
+        status = resource.get("status")
+        if not isinstance(status, dict):
+            continue
+        for condition in status.get("conditions") or []:
+            if not isinstance(condition, dict):
+                continue
+            if str(condition.get("type") or "") not in _TERMINAL_CONDITION_TYPES:
+                continue
+            if str(condition.get("status") or "") != "True":
+                continue
+            terminal = {
+                field: _SECRET_IN_TEXT.sub(r"\1\2<redacted>", " ".join(str(condition.get(field) or "").split()))
+                for field in _TERMINAL_CONDITION_FIELDS
+            }
+            terminal["message"] = terminal["message"][:300]
+            return terminal
+    return None
+
+
+def _assisted_cluster(res: Dict) -> Optional[Dict[str, Any]]:
+    """The Assisted Installer cluster a failed wait was polling, or ``None``.
+
+    A second shape, and a different question from `_terminal_condition`: the
+    `assisted_installer` wait module times out while the cluster is still
+    moving, so its status is not a verdict — it is the state the clock ran out
+    on. Measured 2026-12-15, the two modes are distinguishable and both were
+    being stored as "Timed out waiting for hosts to be ready":
+
+    * `host_ocp4_assisted_scale` → `status: adding-hosts`, `hosts: 0` —
+      no agent ever registered, so scale-up could not start.
+    * `host_ocp4_assisted_installer` → `status: insufficient`, `hosts: 1-2` —
+      hosts registered and the cluster refused to install with that many.
+
+    Four allowlisted fields inside `res.result`, matched only when it has the
+    Assisted Installer cluster shape (`kind: Cluster`, or both `status` and
+    `hosts`). `hosts` is reduced to a count: the list holds per-host objects
+    and this needs to say "none", not reproduce them.
+    """
+    if not isinstance(res, dict):
+        return None
+    result = res.get("result")
+    if not isinstance(result, dict):
+        return None
+    looks_like_cluster = result.get("kind") == "Cluster" or (
+        "status" in result and "hosts" in result
+    )
+    if not looks_like_cluster:
+        return None
+    hosts = result.get("hosts")
+    progress = result.get("progress") if isinstance(result.get("progress"), dict) else {}
+    cluster = {
+        "status": str(result.get("status") or "")[:64],
+        "status_info": str(result.get("status_info") or "")[:200],
+        "hosts": len(hosts) if isinstance(hosts, list) else None,
+        "stage": str(progress.get("current_stage") or "")[:64],
+    }
+    return {k: _SECRET_IN_TEXT.sub(r"\1\2<redacted>", v) if isinstance(v, str) else v
+            for k, v in cluster.items()}
+
+
 def extract_lab_code(job_name: str) -> Optional[str]:
     """Extract lab code from AAP job name."""
     m = _LAB_CODE_PATTERN.search(job_name)
@@ -195,21 +322,87 @@ def extract_lab_code(job_name: str) -> Optional[str]:
     return None
 
 
+# A destroy job's sandbox namespace is the lifecycle identity: it is the only
+# field that joins a teardown to the lab row investigations evaluate. Catalog
+# item names never joined (measured 2026-12-14: 16 of 69 teardown-shaped
+# TRANSIENT rows had a successful destroy job naming their exact namespace,
+# none matched through the catalog key).
+_SANDBOX_NAMESPACE_PREFIXES = ("sandbox-", "showroom-")
+
+
+def extract_sandbox_namespaces(extra_vars: Any) -> List[str]:
+    """Return the sandbox namespaces an AAP job targets, primary first.
+
+    ``extra_vars`` carries the namespace directly as
+    ``sandbox_openshift_namespace`` and, for multi-sandbox catalog items,
+    once per entry in ``sandboxes[*].namespace``. Both are accepted, but only
+    values that look like a sandbox namespace: a stray hostname, catalog
+    string, or LLM-visible credential value must never become a lifecycle key.
+    Duplicates are dropped and order preserved so the primary namespace stays
+    first.
+
+    The rest of ``extra_vars`` is credential-bearing (bastion passwords,
+    sandbox API keys) and is deliberately not retained by ``_fetch_jobs``.
+    """
+    if isinstance(extra_vars, str):
+        try:
+            extra_vars = json.loads(extra_vars)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(extra_vars, dict):
+        return []
+
+    candidates: List[Any] = [extra_vars.get("sandbox_openshift_namespace")]
+    sandboxes = extra_vars.get("sandboxes")
+    if isinstance(sandboxes, list):
+        for entry in sandboxes:
+            if isinstance(entry, dict):
+                candidates.append(entry.get("namespace"))
+            else:
+                candidates.append(entry)
+
+    namespaces: List[str] = []
+    for value in candidates:
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if not value.startswith(_SANDBOX_NAMESPACE_PREFIXES):
+            continue
+        if value not in namespaces:
+            namespaces.append(value)
+    return namespaces
+
+
 def group_failures(failures: List[Dict]) -> List[Dict]:
-    """Group failures by failing task + error."""
-    groups: Dict[str, Dict] = {}
+    """Group failures by failing role + task, and by the nameable cause.
+
+    Grouping on the task alone collapses causes that only look alike. On
+    2026-12-15 twenty-one LB1543 seat jobs failed with the identical task text
+    ``Stop before creating a Subscription against an unhealthy catalog`` — nine of
+    them from ``ocp4_workload_rhacs`` (an RBAC taint), the rest genuine catalog
+    readiness — and the stored summary could not tell the two apart. The role is
+    already on every failure record; it just was not part of the key.
+    """
+    groups: Dict[tuple, Dict] = {}
     for f in failures:
-        key = f.get("failing_task", "unknown")
+        key = (f.get("role") or "", f.get("failing_task") or "unknown")
         if key not in groups:
             groups[key] = {
-                "failing_task": key,
+                "failing_task": key[1],
+                "role": key[0],
                 "error": f.get("error", ""),
                 "type": f.get("type", ""),
+                "terminal_reason": f.get("terminal_reason") or "",
+                "cluster_status": f.get("cluster_status") or "",
                 "count": 0,
                 "clusters": set(),
                 "labs": set(),
             }
         groups[key]["count"] += 1
+        if not groups[key]["terminal_reason"] and f.get("terminal_reason"):
+            groups[key]["terminal_reason"] = f["terminal_reason"]
+        if not groups[key]["cluster_status"] and f.get("cluster_status"):
+            groups[key]["cluster_status"] = f["cluster_status"]
         if f.get("cluster"):
             groups[key]["clusters"].add(f["cluster"])
         lab = f.get("lab_code")
@@ -282,6 +475,8 @@ def _collect_aap_jobs(hours: int) -> Dict:
                 job_event_id = None
                 failing_play = ""
                 failing_role = ""
+                terminal: Dict[str, str] = {}
+                assisted: Dict[str, Any] = {}
                 result_traceback = job.get("result_traceback", "") or ""
                 if result_traceback:
                     lines = result_traceback.strip().split("\n")
@@ -303,6 +498,8 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     failing_task = event.get("task") or event_data.get("task") or failing_task
                     failing_play = event.get("play") or event_data.get("play") or ""
                     failing_role = event.get("role") or event_data.get("role") or ""
+                    terminal = event.get("terminal") or {}
+                    assisted = event.get("assisted") or {}
                     error_msg = str(event_data.get("res", {}).get("msg") or error_msg)[:65536]
                 if not failing_task:
                     failing_task = "Unknown task"
@@ -339,9 +536,17 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     "lab_code": lab_code,
                     "catalog_item": catalog_item,
                     "cluster": cluster,
+                    "namespaces": job.get("namespaces") or [],
                     "failing_task": failing_task,
                     "play": failing_play,
                     "role": failing_role,
+                    "terminal_condition": terminal.get("type") or "",
+                    "terminal_reason": terminal.get("reason") or "",
+                    "terminal_message": terminal.get("message") or "",
+                    "cluster_status": assisted.get("status") or "",
+                    "cluster_status_info": assisted.get("status_info") or "",
+                    "cluster_hosts": assisted.get("hosts"),
+                    "cluster_stage": assisted.get("stage") or "",
                     "outcome": "fail",
                     "failure_class": "unclassified",
                     "error": error_msg,
@@ -353,6 +558,8 @@ def _collect_aap_jobs(hours: int) -> Dict:
                         "name": name, "status": job.get("status"),
                         "finished": job.get("finished"), "task": failing_task,
                         "play": failing_play, "role": failing_role, "error": error_msg,
+                        "terminal": terminal,
+                        "assisted": assisted,
                     },
                 }
                 all_failures.append(failure_event)
@@ -368,6 +575,7 @@ def _collect_aap_jobs(hours: int) -> Dict:
                     "job_url": f"{controller['url']}/#/jobs/{job.get('id')}/output",
                     "name": name, "lab_code": extract_lab_code(name),
                     "catalog_item": ".".join(catalog_parts[:2]) if len(catalog_parts) >= 2 else name,
+                    "namespaces": job.get("namespaces") or [],
                     "type": "provision" if "provision" in name else "destroy" if "destroy" in name else "other",
                     "outcome": "success", "status": "successful", "failure_class": None,
                     "error": "", "finished": job.get("finished"),
@@ -385,12 +593,18 @@ def _collect_aap_jobs(hours: int) -> Dict:
 
         except Exception as e:
             logger.warning(f"AAP collection failed for {controller['name']}: {e}")
-            error_type = "authentication" if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403) else \
-                "timeout" if isinstance(e, (TimeoutError, urllib.error.URLError)) else "api"
             collection_status.append({"controller": controller["name"], "scope": controller.get("scope"),
-                                      "status": "collection-unavailable", "error_type": error_type})
+                                      "status": "collection-unavailable", "error_type": _collection_error_type(e)})
 
-    by_error = group_failures(all_failures)
+    # Rank causes on provision jobs only. A teardown that fails because its
+    # cluster is already gone is not a provisioning cause, and this was not
+    # hypothetical: on 2026-12-15 twenty-nine of 104 failed RHPDS jobs were
+    # `-destroy` jobs dying on dead-cluster DNS, and they put `install_operator`
+    # (24 of them) at the top of the ranking, above every real provision
+    # failure. Teardown noise stays visible as a count rather than a cause.
+    provision_failures = [f for f in all_failures if f.get("type") == "provision"]
+    destroy_failures = [f for f in all_failures if f.get("type") == "destroy"]
+    by_error = group_failures(provision_failures)
 
     by_cluster: Dict[str, Dict] = {}
     for f in all_failures:
@@ -409,14 +623,16 @@ def _collect_aap_jobs(hours: int) -> Dict:
         if not lc:
             continue
         if lc not in by_lab:
-            by_lab[lc] = {"total": 0, "provision": 0, "destroy": 0, "top_error": ""}
+            by_lab[lc] = {"total": 0, "provision": 0, "destroy": 0, "top_error": "", "top_role": ""}
         by_lab[lc]["total"] += 1
         if f["type"] == "provision":
             by_lab[lc]["provision"] += 1
+            # Only a provision failure can be a lab's top *provisioning* error.
+            if not by_lab[lc]["top_error"]:
+                by_lab[lc]["top_error"] = f.get("failing_task", "")
+                by_lab[lc]["top_role"] = f.get("role") or ""
         else:
             by_lab[lc]["destroy"] += 1
-        if not by_lab[lc]["top_error"]:
-            by_lab[lc]["top_error"] = f.get("failing_task", "")
 
     success_rate = round(successful / max(total_jobs, 1) * 100, 1)
     prov_rate = round(provision_success / max(provision_total, 1) * 100, 1) if provision_total > 0 else 0
@@ -432,6 +648,8 @@ def _collect_aap_jobs(hours: int) -> Dict:
             "provision_sli_target": 93.0,
             "sli_met": prov_rate >= 93.0,
             "failed_24h": len(all_failures),
+            "provision_failures_24h": len(provision_failures),
+            "destroy_failures_24h": len(destroy_failures),
         },
         "top_errors": by_error[:20],
         "by_cluster": by_cluster,
@@ -484,6 +702,10 @@ def _fetch_jobs(controller: Dict, query: str) -> List[Dict]:
             compact["extra_vars"] = json.dumps({
                 key: extra_vars[key] for key in ("bastion_ansible_host", "target_host") if key in extra_vars
             })
+            # Lifecycle identity only — the namespace(s) this job tore down.
+            # Computed here while extra_vars is still in hand, then the
+            # credential-bearing remainder is dropped.
+            compact["namespaces"] = extract_sandbox_namespaces(extra_vars)
             all_results.append(compact)
         url = data.get("next")
         del data
@@ -544,6 +766,8 @@ def _fetch_job_events(controller: Dict, job_id: int) -> List[Dict]:
             "task": signal.get("task") or details.get("task"),
             "play": signal.get("play") or details.get("play"),
             "role": signal.get("role") or details.get("role"),
+            "terminal": _terminal_condition(res),
+            "assisted": _assisted_cluster(res),
             "event_data": {"res": {"msg": msg}},
         }]
     except Exception as e:

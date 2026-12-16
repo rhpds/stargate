@@ -87,13 +87,22 @@ export interface ClusterScan {
   issues: string[];
 }
 
+export interface CycleError {
+  block: string;
+  error: string;
+}
+
 export interface OverviewData {
   timestamp: string;
   labs: { total: number; with_sessions: number; status_counts: Record<string, number> };
   clusters: { total: number; healthy: number; warning: number; critical: number; scans: ClusterScan[] };
-  pools: { total: number; exhausted: number; low: number; all_pools: PoolEntry[] };
-  provisioning: { total: number; started: number; failed: number; failure_rate: number; by_state: Record<string, number> };
+  // `null` means the collector did not run or failed — not that the count was zero.
+  // `_cycle_errors` names which block, so a page can say "we could not look" instead of
+  // rendering a confident 0.
+  pools: { total: number | null; exhausted: number | null; low: number | null; all_pools: PoolEntry[] };
+  provisioning: { total: number | null; started: number | null; failed: number | null; failure_rate: number | null; by_state: Record<string, number> | null };
   errors: { total_failures: number; top_class: string | null; failure_classes: Record<string, number>; systemic: number };
+  _cycle_errors?: CycleError[];
 }
 
 // --- Pools ---
@@ -108,16 +117,17 @@ export interface PoolEntry {
 
 export interface PoolsDashboard {
   timestamp: string;
-  total_pools: number;
+  total_pools: number | null;
   pools: PoolEntry[];
   summit_pools: PoolEntry[];
   provisioning: {
-    total: number;
-    started: number;
-    failed: number;
-    failure_rate: number;
-    by_state: Record<string, number>;
+    total: number | null;
+    started: number | null;
+    failed: number | null;
+    failure_rate: number | null;
+    by_state: Record<string, number> | null;
   };
+  _cycle_errors?: CycleError[];
 }
 
 // --- Clusters Dashboard ---
@@ -210,6 +220,9 @@ export interface LabDetail {
   labagator_sessions: LabSession[];
   stargate: {
     evaluation_count: number;
+    /** Window `evaluation_count` is measured over; absent if the API is older. */
+    evaluation_window_hours?: number;
+    evaluation_since?: string;
     history: EvaluationHistory[];
     failure_classes: Record<string, number>;
     last_passing_run: Record<string, unknown> | null;
@@ -590,12 +603,12 @@ export interface SchedulerStatus {
   running: boolean;
   workers: SchedulerWorker[];
   babylon?: {
-    total_pools: number;
-    exhausted: number;
-    low: number;
-    total_subjects: number;
-    started: number;
-    failed: number;
+    total_pools: number | null;
+    exhausted: number | null;
+    low: number | null;
+    total_subjects: number | null;
+    started: number | null;
+    failed: number | null;
   } | null;
   worker_count?: number;
   last_scan?: string | null;
@@ -1003,16 +1016,18 @@ export interface LabProvisioningSummary {
 }
 
 export interface ProvisioningOverview {
-  total: number;
-  started: number;
-  failed: number;
-  provision_failed?: number;
-  teardown_failed?: number;
-  failure_rate: number;
-  by_state: Record<string, number>;
+  // `null` when the AnarchySubject query failed: an unmeasured count is not zero.
+  total: number | null;
+  started: number | null;
+  failed: number | null;
+  provision_failed?: number | null;
+  teardown_failed?: number | null;
+  failure_rate: number | null;
+  by_state: Record<string, number> | null;
   subjects_by_state: Record<string, ProvisioningInstance[]>;
   labs_affected: Record<string, LabProvisioningSummary>;
   timestamp: string;
+  _cycle_errors?: CycleError[];
 }
 
 export interface CatalogItemDetail {

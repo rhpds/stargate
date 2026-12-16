@@ -86,6 +86,7 @@ INSERT INTO _ro_grant(tbl) VALUES
     ('investigations'),
     ('knowledge_entries'),
     ('known_issues'),
+    ('lab_identities'),
     ('lab_mappings'),
     ('lab_placements'),
     ('llm_feedback'),

@@ -541,6 +541,18 @@ COST_VCPU_HOUR = float(os.environ.get("STARGATE_COST_VCPU_HOUR", "0.05"))
 COST_MEMORY_GI_HOUR = float(os.environ.get("STARGATE_COST_MEMORY_GI_HOUR", "0.01"))
 COST_STORAGE_GI_HOUR = float(os.environ.get("STARGATE_COST_STORAGE_GI_HOUR", "0.0001"))
 
+#: Fallback ONLY, and deliberately named so a reader cannot mistake it for a measurement.
+#:
+#: This was `avg_wasted_minutes = 15` written inline and returned to API clients as
+#: data, in a field whose `avg_` prefix promised a statistic that nothing computed.
+#: A read-only sweep of 28 real failed provisions on 2026-12-16 measured a mean of
+#: 58.3 min (median 46.9, p90 124.3, max 186.0) -- so the old constant understated
+#: the mean by 3.9x. The measured value now comes from the collector
+#: (`summarize_subjects`, from real attempt timestamps). This constant is used only
+#: when a scan artifact carries no attempt timings at all, which is a property of the
+#: artifact, not of the fleet.
+FALLBACK_WASTED_MINUTES = float(os.environ.get("STARGATE_FALLBACK_WASTED_MINUTES", "15"))
+
 
 def _sandbox_hourly_cost(profile: dict) -> float:
     return (
@@ -548,6 +560,40 @@ def _sandbox_hourly_cost(profile: dict) -> float:
         + profile["memory_gi"] * COST_MEMORY_GI_HOUR
         + profile["storage_gi"] * COST_STORAGE_GI_HOUR
     )
+
+
+def _provisioning_waste(prov: dict, failed_count: int) -> dict:
+    """Minutes burned per failed subject, and where that number came from.
+
+    The point of returning provenance alongside the value is that they cannot drift:
+    the minutes a caller multiplies are the same minutes the response says were
+    measured, over the same sample size. Previously the field was the literal 15 and
+    there was nothing to say otherwise.
+    """
+    measured = prov.get("avg_wasted_minutes")
+    sample = int(prov.get("failed_with_timings", 0) or 0)
+
+    if failed_count <= 0:
+        minutes, source = FALLBACK_WASTED_MINUTES, "no_failures_to_measure"
+    elif isinstance(measured, (int, float)) and sample > 0:
+        minutes = float(measured)
+        source = f"measured_over_{sample}_failed_subjects"
+    else:
+        minutes = FALLBACK_WASTED_MINUTES
+        source = "fallback_constant_no_attempt_timings_in_scan"
+
+    hourly = 0.0
+    if failed_count > 0:
+        default_cost = _sandbox_hourly_cost(RESOURCE_PROFILES["_default"])
+        hourly = failed_count * default_cost * (minutes / 60.0)
+
+    return {
+        "count": failed_count,
+        "avg_wasted_minutes": round(minutes, 1),
+        "avg_wasted_minutes_source": source,
+        "measured_failures": sample,
+        "hourly_cost": round(hourly, 4),
+    }
 
 
 def _profile_for_catalog_item(catalog_item: str) -> dict:
@@ -736,13 +782,8 @@ def admin_cost_analysis(db: Session = Depends(get_db)):
         profile = _profile_for_catalog_item(cat)
         stuck_hourly += _sandbox_hourly_cost(profile)
 
-    prov_waste_hourly = 0.0
-    if prov_failed_count > 0:
-        avg_wasted_minutes = 15
-        default_cost = _sandbox_hourly_cost(RESOURCE_PROFILES["_default"])
-        prov_waste_hourly = prov_failed_count * default_cost * (avg_wasted_minutes / 60.0)
-
-    total_waste_hourly = stuck_hourly + prov_waste_hourly
+    prov_waste = _provisioning_waste(prov, prov_failed_count)
+    total_waste_hourly = stuck_hourly + prov_waste["hourly_cost"]
 
     optimization_opportunities = []
     if stuck_count > 0:
@@ -783,11 +824,7 @@ def admin_cost_analysis(db: Session = Depends(get_db)):
                 "hourly_cost": round(stuck_hourly, 4),
                 "description": "Sandboxes past P95 TTR still consuming resources",
             },
-            "provisioning_failures": {
-                "count": prov_failed_count,
-                "avg_wasted_minutes": 15,
-                "hourly_cost": round(prov_waste_hourly, 4),
-            },
+            "provisioning_failures": prov_waste,
             "total_waste_hourly": round(total_waste_hourly, 4),
             "total_waste_monthly": round(total_waste_hourly * 730, 2),
             "optimization_opportunities": optimization_opportunities,

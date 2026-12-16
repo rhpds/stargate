@@ -405,6 +405,7 @@ managed by Alembic migrations and include:
 - `llm_metrics` -- LLM call instrumentation
 - `remediations` -- Remediation tracking
 - `lab_mappings` -- Babylon guid-to-lab-code mapping
+- `lab_identities` -- Every workload identity the evaluations ledger has recorded, excluding ephemeral `sandbox-*`/`guid:*` codes; maintained incrementally so the lab detail page resolves a slug without scanning `evaluations`
 - `lab_remediation_config` -- Per-lab execution mode
 - `pool_snapshots` -- Poolboy capacity snapshots
 - `provisioning_snapshots` -- Provisioning state snapshots
