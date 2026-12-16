@@ -287,6 +287,42 @@ alert rule uses it yet.
 | Description | How old a Babylon scan may be before `_load_latest_babylon_inner()` logs a warning that the collectors are not landing. Default is two consecutive worker cycles at the 300 s cadence: one slow tick is not news. |
 | When to change | Raise it if the worker interval is genuinely longer than 300 s; lower it only if a missing cycle must page sooner than ten minutes. |
 
+### Babylon scan age on `/health`
+
+`GET /health` carries a `babylon` component so a dead Babylon worker can fail
+something an operator actually looks at. It is the same knob as above — the
+worker cadence, not the dashboard's generic bands:
+
+| Value | Meaning |
+|---|---|
+| `ok` | The served artifact is no older than `STARGATE_BABYLON_SCAN_STALE_SECONDS` (default 600 s). |
+| `stale` | Older than that: the collectors are not landing, and pages driven by this snapshot are stale, not live. |
+| `unknown` | No artifact, or one that cannot be dated. Never `ok` — same rule as `aap: missing`. |
+
+Alongside it, `babylon_age_minutes` (a number) and `babylon_detail`
+`{age_seconds, stale_after_seconds}` carry the measurement. The payload is a
+dict on purpose: `all_ok` in `api/routers/health.py` reads every **string**
+component as a status, so an ISO timestamp at the top level would quietly mark
+the whole platform degraded.
+
+Two labels exist for one dataset, and they answer different questions:
+`/dashboard/views` says *how old is this data* (300 s / 900 s bands), `/health`
+says *is the collector still writing* (600 s cadence). The age is the
+measurement; the label is per question.
+
+`/health` never sets a status code, so a `stale` Babylon returns 200 and turns
+`status` into `degraded` at most. The kubelet probes target `/healthz`
+(`deploy/helm/stargate/templates/api.yaml`), so this alarm cannot fail a
+rollout.
+
+**What this does not catch, stated so it is not mistaken for covered:** it
+measures whether the artifact is *recent*, not whether it is *complete*.
+`_cycle_complete` is stamped `True` when the cycle ends, whatever the collectors
+returned, and every collector call site can store `{"error": ...}` in place of a
+result. A cycle that failed every query and saved on time reports `ok` here. The
+follow-up is a failed-collector component on the same endpoint, so a
+recent-but-empty cycle is not silent.
+
 The age reported for `babylon` in `_freshness` is the **collection** time of the
 artifact being served — parsed from the `babylon-YYYYMMDD-HHMMSS.json` filename
 (UTC, written by the worker), falling back to the file's mtime for a renamed
