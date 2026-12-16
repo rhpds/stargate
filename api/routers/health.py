@@ -6,8 +6,8 @@ There are two, and they answer different questions on purpose:
   HTTP. It is what the kubelet probes, because a probe budget is measured in
   seconds and must not be spent on dependencies.
 * `/health` — what does the platform see? Database, scanner snapshot age, LLM
-  circuit, executor kubeconfig, sandbox API, Tier-3 freshness. This one is
-  allowed to be slow and is read by humans and dashboards.
+  circuit, executor kubeconfig, sandbox API, Tier-3 freshness, Babylon scan
+  age. This one is allowed to be slow and is read by humans and dashboards.
 
 The split exists because `/health` never sets a status code: it reports
 `degraded` and `error` in the body and returns 200 either way, so a probe
@@ -22,6 +22,7 @@ import logging
 import os
 import subprocess
 from datetime import datetime, timezone
+from typing import Optional
 
 logger = logging.getLogger("stargate.health")
 
@@ -29,7 +30,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from db.database import get_db
-from api.routers._shared import _load_latest_scan
+from api.routers._shared import (
+    _babylon_scan_stale_seconds,
+    _load_latest_babylon,
+    _load_latest_scan,
+)
 
 router = APIRouter()
 
@@ -108,6 +113,24 @@ def _check_sandbox_api() -> str:
     return "ok"
 
 
+def _babylon_scan_age() -> Optional[int]:
+    """Age in seconds of the Babylon artifact currently being served, or `None`.
+
+    The loader is what records the artifact's *collection* time — from the
+    `babylon-YYYYMMDD-HHMMSS.json` filename, falling back to mtime, then to the
+    database row. `get_freshness()` then computes `now - that timestamp` on every
+    call, so an idle pod cannot freeze a reading the way `status: "fresh"` did
+    before #328.
+
+    A module-level function so a test can pin the age without touching
+    `contracts`' process-wide timestamp map.
+    """
+    from api import contracts
+
+    _load_latest_babylon()
+    return (contracts.get_freshness().get("babylon") or {}).get("age_seconds")
+
+
 @router.get("/health")
 def health(db: Session = Depends(get_db)):
     components = {"api": "ok", "database": "unknown", "scanners": "unknown"}
@@ -129,6 +152,32 @@ def health(db: Session = Depends(get_db)):
             except Exception as e:
                 logger.debug("Scanner status check: %s", e)
                 components["scanners"] = "unknown"
+
+    # Babylon scan age: are the control-plane collectors landing? Two labels now
+    # exist for one dataset, and they answer different questions on purpose.
+    # `/dashboard/views` says how old the data is, using the generic 300/900 s
+    # freshness bands. This says whether the worker is still writing, so the
+    # threshold is its cadence (STARGATE_BABYLON_SCAN_STALE_SECONDS, 600 s = two
+    # missed 300 s cycles). The age is the measurement; the label is per question.
+    try:
+        babylon_age = _babylon_scan_age()
+    except Exception as e:
+        logger.warning("Babylon scan age unavailable: %s", e)
+        babylon_age = None
+    if babylon_age is None:
+        # No artifact at all, or one that cannot be dated. `unknown`, never `ok`:
+        # before #328 an unreadable scan reported `fresh, age_seconds: 0`.
+        components["babylon"] = "unknown"
+    else:
+        babylon_stale_after = _babylon_scan_stale_seconds()
+        components["babylon"] = "ok" if babylon_age <= babylon_stale_after else "stale"
+        components["babylon_age_minutes"] = round(babylon_age / 60, 1)
+        # A dict, not more top-level strings: `all_ok` treats every string
+        # component as a status, so payload belongs under a detail key.
+        components["babylon_detail"] = {
+            "age_seconds": babylon_age,
+            "stale_after_seconds": babylon_stale_after,
+        }
 
     components["llm"] = _check_llm_status()
     components["executor_kubeconfig"] = _check_executor_kubeconfig()
