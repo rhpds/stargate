@@ -3,10 +3,25 @@
 # Images are pinned by digest, not tag. The live Deployments were pinned with
 # `oc set image` long before this file knew it, so a chart-supplied `:latest`
 # re-resolved both images to whatever the tag held when the template was
-# rendered. The digests below are the ones built for revision 17 at
-# 2026-12-11 from merge commit c54c955: frontend build 139, and api build 376
-# / scanner build 62 carried over from revision 16 (nothing outside
-# `frontend/` changed between a3a7fa6 and c54c955).
+# rendered.
+#
+# The digests below are the ones built for revision 21 at 2026-12-16 from merge
+# commit 9fe65cf: api build 380, scanner build 66, frontend build 141. All
+# three are rebuilt because main moved three times during this release —
+# a27b21e -> 22592ef (#310/#311/#312) -> 9fe65cf (#314) — and each move touched
+# a directory a different Containerfile copies: `engine/`+`db/` for the
+# scanner, `api/`+`db/` for the api, `frontend/` for the frontend. Images are
+# built from a clean `git archive` of the merge commit, never `--from-dir=.`,
+# so the image content is the commit and nothing else.
+#
+# Revision 21 is #309, #310, #311, #312, #314, #329 and #330. Two of those are
+# the end of a four-month silence: #329 makes an uncollected Babylon block
+# render `null` instead of `0`, and #330 turns a stale Babylon scan into a
+# `degraded` /health instead of a number nobody read. #312 adds the lab
+# identity table, which `init_db()` applies on api startup.
+#
+# Revision 20 was api build 377 (`a4eb732d…`), scanner build 63 (`b24862d9…`),
+# frontend build 139 (`386f55df…`).
 #
 # Revision 17 rebuilds the frontend only: #303 makes the Pending actions rows
 # on Investigations expand into the full diagnosis (root cause, remediation,
@@ -77,6 +92,13 @@
 # 375 (revision 15) and 376 (revision 16). Both stay at 0 replicas, so nothing
 # runs differently.
 #
+# "Pinned by hand each release" is a promise, not a mechanism, and revision 20
+# broke it: they were left at build 376 while the api rolled to 377, so for a
+# day the two scale-to-zero Deployments carried a tree one release behind.
+# Nothing observed it, because nothing runs there. They are put back on the api
+# digest for revision 21 and the miss is recorded here, because the next reader
+# would otherwise assume the pin holds.
+#
 # This file's contract: rendering the chart with it produces exactly the live
 # pod templates. `tests/test_helm_values_fidelity.py` pins the parts that can
 # be checked without a cluster.
@@ -88,7 +110,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:a4eb732d2786f55c6c14cadc6299720eaf1625ea23fd3b590938f295d9066caf
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:88a2c2dbe18f7e08a57987b58e28eb0b6ed485e36789e9c190e91f86d0c4ad1f
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -227,7 +249,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:b24862d97b178c08e32098ea809c7b56e3fe6732952d6a6ecee13ba92579451e
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:d2659da89e9d08a8848c0076fc96d7fd2d98d1263983f2adf5796653ad979d6e
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -264,7 +286,7 @@ scanner:
   batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:b24862d97b178c08e32098ea809c7b56e3fe6732952d6a6ecee13ba92579451e
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:d2659da89e9d08a8848c0076fc96d7fd2d98d1263983f2adf5796653ad979d6e
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -281,7 +303,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:386f55dffe4a3dd7b689f262bc4380e57b431e0e5a9d8e449287203d9a12f897
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:8bf7a99bde4273150d93e815181cb6af5116571fc4feef1fdeb4155466c7368b
   replicas: 1
 
 postgres:
