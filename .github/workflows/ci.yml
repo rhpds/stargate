@@ -1,15 +1,31 @@
 name: StarGate CI
 
+# Superseded pull-request runs are cancelled; runs on `main` are allowed to
+# finish so a merge never loses its result. Before this existed, every push to
+# a busy PR left its predecessor running to completion.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 on:
   push:
     branches: [main]
+    # Documentation and report-only changes cannot break the product. They were
+    # paying for the full three-job run, including a container build.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
 
 jobs:
   secret-scan:
     name: Secret Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +45,7 @@ jobs:
   test:
     name: Tests + Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: .
@@ -38,6 +55,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -94,7 +113,14 @@ jobs:
         run: ruff check .
 
       - name: Unit tests
-        run: python -m pytest tests/ -v -m "not integration" --tb=short
+        # One run, with a machine-readable report. The receipt below is derived
+        # from this report; it used to re-run the entire suite a second time
+        # inside an `if: always()` step, which doubled the cost of every run and
+        # produced a receipt that could not describe a failure.
+        run: |
+          mkdir -p test-receipts
+          python -m pytest tests/ -v -m "not integration" --tb=short \
+            --junitxml=test-receipts/junit.xml
 
       - name: Validate rubrics
         run: |
@@ -112,37 +138,79 @@ jobs:
       - name: Save test receipt
         if: always()
         run: |
-          TOTAL=$(python -m pytest tests/ -q -m "not integration" --tb=no 2>&1 | tail -1 | grep -o "[0-9]* passed" | grep -o "[0-9]*" || echo "0")
-          mkdir -p test-receipts
-          python3 -c "
-          import json, uuid, subprocess
-          from datetime import datetime
-          commit = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], text=True).strip()
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import xml.etree.ElementTree as ET
+          from datetime import datetime, timezone
+
+          xml_path = "test-receipts/junit.xml"
+          summary = {"total": 0, "passed": 0, "failed": 0, "skipped": 0}
+
+          if os.path.exists(xml_path):
+              root = ET.parse(xml_path).getroot()
+              cases = root.findall(".//testcase")
+              summary["total"] = len(cases)
+              for case in cases:
+                  if case.find("failure") is not None or case.find("error") is not None:
+                      summary["failed"] += 1
+                  elif case.find("skipped") is not None:
+                      summary["skipped"] += 1
+                  else:
+                      summary["passed"] += 1
+          else:
+              # No report means the suite never ran to completion. That is a
+              # failure, not a zero. The old receipt reported it as all-clear.
+              summary["failed"] = 1
+
+          commit = subprocess.check_output(
+              ["git", "rev-parse", "--short", "HEAD"], text=True
+          ).strip()
+
           receipt = {
-              'test_run_id': str(uuid.uuid4()),
-              'timestamp': datetime.utcnow().isoformat() + 'Z',
-              'environment': 'ci',
-              'commit': commit,
-              'summary': {'total': $TOTAL, 'passed': $TOTAL, 'failed': 0},
-              'trigger': '${{ github.event_name }}',
-              'branch': '${{ github.ref_name }}',
-              'product': 'stargate',
+              "test_run_id": "gh-{}-{}".format(
+                  os.environ.get("GITHUB_RUN_ID", "local"),
+                  os.environ.get("GITHUB_RUN_ATTEMPT", "1"),
+              ),
+              "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "environment": "ci",
+              "commit": commit,
+              "summary": summary,
+              "junit_report": xml_path if os.path.exists(xml_path) else None,
+              "trigger": os.environ.get("GITHUB_EVENT_NAME", "local"),
+              "branch": os.environ.get("GITHUB_HEAD_REF")
+              or os.environ.get("GITHUB_REF_NAME", "local"),
+              "product": "stargate",
           }
-          with open('test-receipts/ci-latest.json', 'w') as f:
+
+          with open("test-receipts/ci-latest.json", "w") as f:
               json.dump(receipt, f, indent=2)
-          print(f'Receipt: {$TOTAL} tests, commit {commit}')
-          "
+          print(json.dumps(receipt, indent=2))
+
+          if summary["failed"]:
+              raise SystemExit(1)
+          PY
 
       - name: Upload receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-receipt
-          path: test-receipts/ci-latest.json
+          path: |
+            test-receipts/ci-latest.json
+            test-receipts/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
 
   image-build:
     name: Build API Image (no push)
+    # Only on pull requests. `publish-images.yml` already builds `Containerfile`
+    # on every push to main, so this re-verified the same thing twice on merge
+    # while still giving pull requests the pre-merge signal they need.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [test]
     steps:
       - uses: actions/checkout@v4
