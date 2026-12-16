@@ -456,6 +456,113 @@ def _load_latest_babylon_inner() -> Dict:
     return data
 
 
+# --- Reading collected blocks -------------------------------------------------
+
+#: Fields every successful `collect_provision_summary()` returns. A tuple, not a set,
+#: because the response order is part of what a reader sees in the JSON.
+PROVISIONING_FIELDS = ("total", "started", "failed", "failure_rate", "by_state")
+
+#: Fields every successful `collect_pool_summary()` returns.
+POOL_FIELDS = ("total_pools", "exhausted", "low", "all_pools", "summit_pools")
+
+
+def collector_failed(block) -> bool:
+    """True when a collector returned nothing but its error.
+
+    `run_collection` wraps each collector and stores `{"error": str(e)}` when it raises;
+    `collect_pool_summary` and `collect_provision_summary` do the same when an `oc`
+    query fails. Those dicts contain no measurements at all.
+
+    The test is deliberately narrow — "no keys besides `error`" rather than "has an
+    error" — because `detect_stuck_teardowns` sets `result["error"]` *alongside* real
+    findings, and that block is still a measurement.
+    """
+    return isinstance(block, dict) and bool(block) and set(block) <= {"error"}
+
+
+def _measured(scan: Dict, name: str, fields) -> Dict:
+    """A collector block's fields, with unmeasured ones as `None`.
+
+    `.get("failed", 0)` over a failed collector renders "0 failed", which on a
+    dashboard is indistinguishable from a healthy fleet — and the Ecosystem Health card
+    turned exactly that into "All healthy". A count that was never collected is not
+    zero, it is absent. `collect_provision_summary` returns a real `0` when it looked
+    and found none, which is why `None` vs `0` has to survive all the way out.
+    """
+    block = scan.get(name) if isinstance(scan, dict) else None
+    if collector_failed(block) or block is None:
+        return {field: None for field in fields}
+    if not isinstance(block, dict):
+        return {field: None for field in fields}
+    return {field: block.get(field) for field in fields}
+
+
+def provisioning_summary(scan: Dict) -> Dict:
+    """`provisioning` with unmeasured fields as `None` (see `_measured`)."""
+    return _measured(scan, "provisioning", PROVISIONING_FIELDS)
+
+
+def pools_summary(scan: Dict) -> Dict:
+    """`pools` with unmeasured fields as `None` (see `_measured`).
+
+    Worth the same treatment as provisioning: a failed `oc get resourcepools` used to
+    report `total_pools: 0` and an empty pool list, which reads as "no capacity
+    configured" — a calm-looking page about a query that never ran.
+    """
+    return _measured(scan, "pools", POOL_FIELDS)
+
+
+def cycle_errors(scan: Dict) -> List[Dict[str, str]]:
+    """Which collector blocks came back empty, and why.
+
+    `_cycle_complete` answers "did the cycle finish", not "did it measure anything" —
+    the worker stamps it `True` on the final save whatever the collectors returned, and
+    every collector call site can store an error block instead of a result. This names
+    them, so a page with no numbers can say which collection failed instead of
+    presenting zeros, and a client can tell "the fleet is quiet" from "we could not
+    look".
+
+    Blocks whose name starts with `_` are the worker's own metadata, not collectors.
+    """
+    if not isinstance(scan, dict):
+        return []
+    errors = []
+    for name, block in scan.items():
+        if name.startswith("_") or not collector_failed(block):
+            continue
+        errors.append({"block": name, "error": block.get("error") or "no data"})
+    return errors
+
+
+def instances_by_lab(scan: Dict, *names: str) -> Dict[str, List[Dict]]:
+    """The lab-code → instance-list mapping, with a failed read as no data.
+
+    `collect_all_instance_mapping` returns `{}` when its `oc get anarchysubjects`
+    fails, so the mapping is either absent, empty, or — in older snapshots — an error
+    block. Four endpoints iterated it directly, which made an error-shaped mapping
+    either invent a lab named "error" or raise on `inst.get` of a string character.
+    Non-dict entries are dropped for the same reason: a page should degrade, not 500.
+
+    `names` defaults to instance-then-summit, the order the call sites used. The next
+    name is only consulted when the previous one is *absent*: a block that is present
+    but failed is not a reason to silently swap in a different dataset.
+    """
+    if not isinstance(scan, dict):
+        return {}
+    for name in names or ("instance_mapping", "summit_mapping"):
+        if name not in scan:
+            continue
+        block = scan.get(name)
+        if not isinstance(block, dict) or collector_failed(block):
+            return {}
+        return {
+            str(lab): [inst for inst in instances if isinstance(inst, dict)]
+            for lab, instances in block.items()
+            if isinstance(instances, list)
+        }
+    return {}
+
+
 # --- External API call helpers (TTL cached) ---
 
 def _make_ssl_context():

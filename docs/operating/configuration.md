@@ -308,6 +308,43 @@ The three states are still the global ones: `fresh` under 300 s, `aging` under
 worker's pages from `fresh` to `stale` — that is the measurement working, not a
 regression.
 
+### Uncollected data is null, not zero
+
+Every Babylon collector call site can store `{"error": ...}` instead of a result, and
+`_cycle_complete` is stamped `True` on the final save whatever the collectors
+returned — it answers "did the cycle finish", not "did it measure anything". A
+dashboard that read such a block with `.get("failed", 0)` published a confident zero
+about a query that never ran; the Ecosystem Health card then rendered **"All healthy"**.
+
+So the read path distinguishes *looked and found none* from *did not look*:
+
+| Response field | Measured | Not collected |
+|---|---|---|
+| `/dashboard/overview` → `pools.total`, `pools.exhausted`, `pools.low`, `provisioning.*` | the count, including `0` | `null` |
+| `/dashboard/pools` → `total_pools`, `provisioning.*` | the count, including `0` | `null` |
+| `/dashboard/provisioning` → `total`, `started`, `failed`, `provision_failed`, `teardown_failed`, `failure_rate`, `by_state` | the count, including `0` | `null` |
+| `/dashboard/stuck-instances` → `platform_stuck.*` | the count, including `0` | `null` |
+| `/admin/scheduler/status` → `babylon.*` | the count, including `0` | `null` |
+| `/dashboard/pool/{name}` | `200` / `404` for a pool that is not there | `503`, pool inventory unavailable |
+
+Those responses also carry `_cycle_errors: [{"block", "error"}]`, naming the blocks
+that came back empty. The narrowness is deliberate: the test is "no keys besides
+`error`", not "has an error", because `stuck_teardowns` sets `error` *alongside* real
+findings and is still a measurement.
+
+Three residuals, stated so they are not mistaken for fixed:
+
+- `executive_summary.overall_readiness_pct` still averages over known inputs only.
+  What readiness means when an input is unknown is a separate design question; until
+  it is answered, `_cycle_errors` is the way to notice.
+- `/dashboard/pool/{name}` and `/dashboard/catalog/{name}` still return numeric
+  `instance_summary` counts when the instance mapping is unavailable, because their
+  components index `instance_summary.by_state` unguarded. `_cycle_errors` names the
+  gap; the null contract for those two pages is a follow-up.
+- `collect_all_instance_mapping()` returns `{}` — not an error block — when its `oc`
+  query fails, so an empty instance list cannot be told from a failed collection by
+  shape alone. Fixing that changes the block's type and belongs with the health alarm.
+
 ## Evidence write path
 
 ### STARGATE_EVIDENCE_BATCH

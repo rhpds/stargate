@@ -82,13 +82,13 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
     critical_clusters = sum(1 for s in scans if s.get("status") == "critical")
     error_clusters = sum(1 for s in scans if s.get("status") not in ("healthy", "warning", "critical"))
 
-    pools_data = babylon.get("pools", {})
-    total_pools = pools_data.get("total_pools", 0)
-    exhausted = len(pools_data.get("exhausted", []))
-    low = len(pools_data.get("low", []))
+    pools_view = _shared.pools_summary(babylon)
+    pools_observed = pools_view["total_pools"] is not None
+    total_pools = pools_view["total_pools"]
+    exhausted = len(pools_view["exhausted"] or []) if pools_observed else None
+    low = len(pools_view["low"] or []) if pools_observed else None
 
-    prov = babylon.get("provisioning", {})
-    summit_prov = prov
+    prov = _shared.provisioning_summary(babylon)
 
     eval_query = db.query(EvaluationRecord).filter(
         EvaluationRecord.outcome == "fail",
@@ -146,22 +146,17 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
             "total": total_pools,
             "exhausted": exhausted,
             "low": low,
-            "all_pools": pools_data.get("all_pools", pools_data.get("summit_pools", [])),
-            "summit_pools": pools_data.get("summit_pools", []),
+            "all_pools": pools_view["all_pools"] or pools_view["summit_pools"] or [],
+            "summit_pools": pools_view["summit_pools"] or [],
         },
-        "provisioning": {
-            "total": summit_prov.get("total", prov.get("total", 0)),
-            "started": summit_prov.get("started", prov.get("started", 0)),
-            "failed": summit_prov.get("failed", prov.get("failed", 0)),
-            "failure_rate": prov.get("failure_rate", 0),
-            "by_state": prov.get("by_state", {}),
-        },
+        "provisioning": prov,
         "errors": {
             "total_failures": len(real_failures),
             "top_class": top_class,
             "failure_classes": failure_classes,
             "systemic": systemic,
         },
+        "_cycle_errors": _shared.cycle_errors(babylon),
     }
 
 
@@ -301,12 +296,13 @@ def dashboard_forecast(db: Session = Depends(get_db)):
 def dashboard_stuck_instances():
     """Return all stuck AnarchySubject instances grouped by lab."""
     babylon = _load_latest_babylon()
-    mapping = babylon.get("instance_mapping", babylon.get("summit_mapping", {}))
-    prov = babylon.get("provisioning", {})
-    by_state = prov.get("by_state", {})
+    by_state = _shared.provisioning_summary(babylon)["by_state"]
 
     by_lab: Dict[str, List[Dict]] = {}
-    for lb, instances in mapping.items():
+    # `instances_by_lab` already refuses a failed or error-shaped collector: iterating
+    # `{"error": "..."}` would otherwise yield one lab named "error" whose instances are
+    # the characters of a string, and `inst.get` on a character is a 500.
+    for lb, instances in _shared.instances_by_lab(babylon).items():
         for inst in instances:
             st = inst.get("state", "")
             if "failed" in st or "error" in st:
@@ -323,15 +319,22 @@ def dashboard_stuck_instances():
     return {
         "by_lab": {k: v for k, v in sorted(by_lab.items(), key=lambda x: -len(x[1]))},
         "total_stuck": sum(len(v) for v in by_lab.values()),
+        # `by_state` is None when the provisioning collector failed — the per-state
+        # counts are then unknown, not zero. `.get(..., 0)` here said "0 stuck" about a
+        # query that never ran.
         "platform_stuck": {
-            "destroy_failed": by_state.get("destroy-failed", 0),
-            "destroy_error": by_state.get("destroy-error", 0),
-            "provision_failed": by_state.get("provision-failed", 0),
-            "provision_error": by_state.get("provision-error", 0),
-            "start_error": by_state.get("start-error", 0),
-            "stop_failed": by_state.get("stop-failed", 0),
-            "stopped": by_state.get("stopped", 0),
+            key: (None if by_state is None else by_state.get(state, 0))
+            for key, state in (
+                ("destroy_failed", "destroy-failed"),
+                ("destroy_error", "destroy-error"),
+                ("provision_failed", "provision-failed"),
+                ("provision_error", "provision-error"),
+                ("start_error", "start-error"),
+                ("stop_failed", "stop-failed"),
+                ("stopped", "stopped"),
+            )
         },
+        "_cycle_errors": _shared.cycle_errors(babylon),
     }
 
 

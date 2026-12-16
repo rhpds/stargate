@@ -1,0 +1,19 @@
+{
+  "_provenance": "Projection of scan-history/babylon-20260821-134348.json (local, git-ignored). Keeps only the blocks these tests read: both failing Babylon collectors, the empty instance mapping, the stuck_teardowns block that carries an error AND a measurement, and one healthy collector for contrast. Error strings are verbatim. Subjects, namespaces, and spec.vars (which carry a cluster-admin JWT) are not included.",
+  "pools": {
+    "error": "failed to get resourcepools"
+  },
+  "provisioning": {
+    "error": "failed to get anarchysubjects"
+  },
+  "instance_mapping": {},
+  "stuck_teardowns": {
+    "error": "error: the server doesn't have a resource type \"anarchysubjects\"",
+    "stuck": []
+  },
+  "catalog": {
+    "babylon-catalog-event": 0,
+    "babylon-catalog-prod": 0,
+    "babylon-catalog-dev": 0
+  }
+}
