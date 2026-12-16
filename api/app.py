@@ -534,7 +534,8 @@ def _upsert_gap_record(db, *, run_id, stage_id, lab_code, cluster_name,
 
 
 # Advisory-lock key for the gap-detection pass. Same STGS namespace as
-# db/summary_refresh.py (which uses keys 1-3); key 4 is the gap detector.
+# db/summary_refresh.py (keys 1-3 and 5) and the lab_identities migration
+# (key 6, its DDL lock); key 4 is the gap detector.
 _GAP_LOCK = (0x53544753, 4)
 
 
@@ -1478,6 +1479,10 @@ def _mv_refresh_loop():
                 repository.refresh_pipeline_stages(db)
             with diagnostic_stage("refresh.labs"):
                 repository.refresh_lab_eval_summary(db)
+            # The lab detail page's identity lookup. Cheaper than the three
+            # above and read on every visit, so it refreshes on the same cycle.
+            with diagnostic_stage("refresh.lab_identities"):
+                repository.refresh_lab_identity_index(db)
             try:
                 from api.investigation_metrics import refresh as refresh_investigation_metrics
                 with diagnostic_stage("refresh.investigation_metrics"):

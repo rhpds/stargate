@@ -774,6 +774,11 @@ def refresh_lab_eval_summary(db: Session) -> None:
     refresh_labs(db, datetime.now(timezone.utc))
 
 
+def refresh_lab_identity_index(db: Session) -> None:
+    from db.summary_refresh import refresh_lab_identities
+    refresh_lab_identities(db, datetime.now(timezone.utc))
+
+
 def get_all_cluster_summaries(db: Session) -> dict:
     from db.models import MVClusterSummary
     results = db.query(MVClusterSummary).all()

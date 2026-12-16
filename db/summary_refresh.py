@@ -5,13 +5,38 @@ import logging
 
 from sqlalchemy import and_, case, func, select
 
-from db.models import EvaluationRecord as E, MVClusterSummary, MVPipelineStage, MVLabEvalSummary
+from db.models import (
+    EvaluationRecord as E,
+    LabIdentity,
+    MVClusterSummary,
+    MVPipelineStage,
+    MVLabEvalSummary,
+)
 
 
 # Stable, database-local two-int advisory keys; never use Python's salted hash.
 _LOCK_NAMESPACE = 0x53544753  # STGS, separate from single-bigint advisory users.
-_LOCK_KEYS = {MVClusterSummary: 1, MVPipelineStage: 2, MVLabEvalSummary: 3}
+_LOCK_KEYS = {
+    MVClusterSummary: 1,
+    MVPipelineStage: 2,
+    MVLabEvalSummary: 3,
+    # 4 is api/app.py's gap-detection pass (see _GAP_LOCK).
+    LabIdentity: 5,
+}
 _logger = logging.getLogger("stargate")
+
+# Instance lifecycles, not workload identities. Keep in step with
+# api/routers/dashboard/views.py, which excludes the same two prefixes when it
+# reads, and with the backfill in the lab_identities migration.
+_EPHEMERAL_LAB_PREFIXES = ("sandbox-", "guid:")
+
+# How far back from the ledger head each refresh re-reads. An id is assigned at
+# INSERT and becomes visible at COMMIT, so a pass can see the head move past a
+# row that is still uncommitted and never come back to it. 50,000 ids is about
+# four hours of production traffic (measured 2026-12-14: 100,000 ids spanned
+# 10:00-17:55) against a 30 s statement_timeout, and scanning that window costs
+# 40-80 ms. Re-reading it absorbs the stragglers within one cycle.
+_IDENTITY_RESCAN_IDS = 50_000
 
 
 def _single_writer(model):
@@ -156,3 +181,67 @@ def refresh_labs(db, now):
                                    warned=row.warned, top_failure_class=row.failure_class,
                                    health_rate=health, last_evaluated_at=row.last_evaluated_at)
     _publish(db, MVLabEvalSummary, records())
+
+
+@_single_writer(LabIdentity)
+def refresh_lab_identities(db, now):
+    """Fold the tail of the evaluations ledger into ``lab_identities``.
+
+    The migration backfilled every identity up to the head at the time it ran,
+    so steady state only has to look at the tail — not at 9.4M rows. This is
+    the difference between the detail page's identity lookup costing a scan of
+    ~36,000 rows and costing a scan of the whole ledger.
+
+    Merges rather than replaces: this table accumulates, and a refresh that
+    deleted what it did not re-read would delete every identity the tail does
+    not happen to mention.
+
+    Returns the number of identities in the re-read window, for the diagnostic
+    span; it is not a count of new identities.
+    """
+    head = db.query(func.max(E.id)).scalar() or 0
+    if not head:
+        db.commit()
+        return 0
+
+    start = max(head - _IDENTITY_RESCAN_IDS, 0)
+    query = db.query(
+        E.lab_code.label("lab_code"),
+        func.min(E.evaluated_at).label("first_seen_at"),
+        func.max(E.evaluated_at).label("last_seen_at"),
+    ).filter(E.id > start, E.id <= head, E.lab_code.isnot(None))
+    for prefix in _EPHEMERAL_LAB_PREFIXES:
+        query = query.filter(~E.lab_code.startswith(prefix))
+    rows = query.group_by(E.lab_code).all()
+
+    # Bounded by the window, so this is a few hundred rows in steady state and
+    # 36,454 at most on the first cycle after a backfill-less start.
+    codes = [row.lab_code for row in rows]
+    known = {}
+    for chunk_start in range(0, len(codes), 500):
+        chunk = codes[chunk_start:chunk_start + 500]
+        for identity in db.query(LabIdentity).filter(LabIdentity.lab_code.in_(chunk)):
+            known[identity.lab_code] = identity
+
+    published_at = datetime.now(timezone.utc)
+    for row in rows:
+        identity = known.get(row.lab_code)
+        if identity is None:
+            db.add(LabIdentity(
+                lab_code=row.lab_code,
+                first_seen_at=row.first_seen_at,
+                last_seen_at=row.last_seen_at,
+                updated_at=published_at,
+            ))
+            continue
+        # LEAST/GREATEST semantics: a re-read window must never move first_seen
+        # forward or last_seen backward.
+        if row.first_seen_at is not None and (
+                identity.first_seen_at is None or row.first_seen_at < identity.first_seen_at):
+            identity.first_seen_at = row.first_seen_at
+        if row.last_seen_at is not None and (
+                identity.last_seen_at is None or row.last_seen_at > identity.last_seen_at):
+            identity.last_seen_at = row.last_seen_at
+        identity.updated_at = published_at
+    db.commit()
+    return len(rows)
