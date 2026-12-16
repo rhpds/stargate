@@ -133,6 +133,7 @@ export default function LabDetail() {
   const labStatusTone = lab.labagator?.status ? statusColor(lab.labagator.status) : '#6A6E73';
 
   const evalCount = lab.stargate.evaluation_count;
+  const evalWindowHours = lab.stargate.evaluation_window_hours;
   const history = lab.stargate.history ?? [];
   const failures = lab.stargate.failure_classes ?? {};
 
@@ -181,8 +182,17 @@ export default function LabDetail() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <MetricCard label="Total Evals" value={evalCount} />
-        <MetricCard label="Pass Rate" value={passRate} onClick={() => {}} />
+        <MetricCard
+          label={evalWindowHours ? 'Evals' : 'Total Evals'}
+          sub={evalWindowHours ? `last ${evalWindowHours} h` : undefined}
+          value={evalCount}
+        />
+        <MetricCard
+          label="Pass Rate"
+          sub={`newest ${history.length}`}
+          value={passRate}
+          onClick={() => {}}
+        />
         <MetricCard label="Top Failure" value={topFailure} />
         <MetricCard label="Last Evaluated" value={relativeTime(lastEval)} />
       </div>

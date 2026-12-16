@@ -220,6 +220,9 @@ export interface LabDetail {
   labagator_sessions: LabSession[];
   stargate: {
     evaluation_count: number;
+    /** Window `evaluation_count` is measured over; absent if the API is older. */
+    evaluation_window_hours?: number;
+    evaluation_since?: string;
     history: EvaluationHistory[];
     failure_classes: Record<string, number>;
     last_passing_run: Record<string, unknown> | null;

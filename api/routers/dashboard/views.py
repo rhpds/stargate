@@ -2,7 +2,7 @@
 data health, data mapping, corpus, and audit ledger endpoints."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -28,6 +28,12 @@ logger = logging.getLogger("stargate.dashboard.views")
 
 router = APIRouter()
 
+
+# The range the lab header is measured over, so its count does not mix an
+# all-time figure with the trailing-24 h numbers the rest of the dashboard
+# publishes (db/summary_refresh._window uses the same 24 h). An all-time count
+# is exact but unbounded; see repository.count_evaluations.
+EVALUATION_WINDOW_HOURS = 24
 
 # Instance lifecycles, not workload identities. Kept in step with
 # db/summary_refresh._EPHEMERAL_LAB_PREFIXES, which excludes the same two
@@ -142,8 +148,9 @@ def dashboard_lab(lab_code: str, db: Session = Depends(get_db)):
         db, lab_code=lab_code, lab_codes=lab_codes)
     last_pass = repository.get_last_passing_run(
         db, lab_code=lab_code, lab_codes=lab_codes)
+    since = datetime.now(timezone.utc) - timedelta(hours=EVALUATION_WINDOW_HOURS)
     eval_count = repository.count_evaluations(
-        db, lab_code=lab_code, lab_codes=lab_codes)
+        db, lab_code=lab_code, lab_codes=lab_codes, since=since)
 
     if not history:
         lab_ns = _get_lab_namespaces(lab_code)
@@ -154,6 +161,15 @@ def dashboard_lab(lab_code: str, db: Session = Depends(get_db)):
                 matching_runs = db.query(_RR).filter(_RR.demo_id == demo_id).all()
                 run_ids = [r.run_id for r in matching_runs]
                 if run_ids:
+                    # This fallback finds history by demo, not by lab code, so
+                    # it answers its own count — over the same window, for the
+                    # same reason: neither card may be the length of a capped
+                    # list.
+                    eval_count = (
+                        db.query(_ER)
+                        .filter(_ER.run_id.in_(run_ids), _ER.evaluated_at >= since)
+                        .count()
+                    )
                     evals = db.query(_ER).filter(_ER.run_id.in_(run_ids)).order_by(_ER.id.desc()).limit(50).all()
                     history = [
                         {"run_id": e.run_id, "stage_id": e.stage_id, "outcome": e.outcome,
@@ -240,7 +256,13 @@ def dashboard_lab(lab_code: str, db: Session = Depends(get_db)):
         "labagator": labagator_lab,
         "labagator_sessions": labagator_sessions,
         "stargate": {
-            "evaluation_count": max(eval_count, len(history)),
+            # Trailing EVALUATION_WINDOW_HOURS only, and the response says so:
+            # the card is labelled with this range in the UI. The history list
+            # below stays all-time (newest 50), so the two do not silently
+            # disagree about what they are counting.
+            "evaluation_count": eval_count,
+            "evaluation_window_hours": EVALUATION_WINDOW_HOURS,
+            "evaluation_since": since.isoformat(),
             "history": history,
             "failure_classes": failures,
             "last_passing_run": last_pass,
