@@ -2880,3 +2880,80 @@ revision 22 (`#313`, `#334`, at `b01c2ca`) with no image change, so revision 22
 is still the deployed tree; the provenance error in the revision-21 header —
 builds 378 and 379 attributed to commits no build records — is corrected in
 `#335`.
+
+## 2026-12-16 ~14:43 UTC — phase 3b: a failed collector is not a healthy platform
+
+Merged as `dd0b01d` (**#339**), 14:43:44 UTC. **Not deployed.** It changes two
+Python files and no image digest, so it waits for the Friday window (Dec 18) on
+its own; the tree deployed on infra01 is still revision 22.
+
+**What the seven-minute window actually was.** The revision 21/22 entry above
+records `/health` answering `ok` from 14:04:14 while `tier3` was absent, and
+notes the component is gated on a non-empty cache. The rest of that observation
+arrived at 14:26:36, when both replicas published their first Tier-3
+measurement:
+
+| Read | `status` | `tier3` | Non-`ok` components |
+|---|---|---|---|
+| 14:04:14 | `ok` | absent | none |
+| 14:35 | `degraded` | `stale` | `tier3` only |
+
+`computed_at` 14:26:36 on both replicas (14:26:36.606226+00:00 and .624329),
+`measurement_age_seconds` 350 and 351, 14 components. The stale clusters are the
+known lost-write gap already written up in the rev-20 entry: **ocpv02** at
+187.6 h with 1332/1332 scanned, **ocpv04** at 4.0 h with 476/489. So the
+condition underneath was true for the whole seven minutes. Nothing changed at
+14:26 except that something finally measured it. A component that has not
+reported contributes nothing to `all_ok`, so "we have not looked" rendered as
+"we looked and it is fine" — the exact defect this release exists to end, in the
+one place the release had not yet reached.
+
+**The reset is now proven, and not by the probe that lied.** The entry above
+records a false `RESET OBSERVED` at 14:14:03 and leaves the reset unproven. It
+is proven now, by a measurement that cannot be forged: the age **fell**.
+
+| Time (UTC) | `babylon_detail.age_seconds` | Complete artifact |
+|---|---|---|
+| 14:13:07 | 833 | `babylon-20261216-140539.json` |
+| ~14:35 | 274 | `babylon-20261216-142812.json`, 2,835,990 bytes, 17-key |
+
+An age can only fall below its predecessor if a newer complete artifact arrived;
+`_load_latest_babylon` skips mid-cycle saves, so nothing else can lower it. The
+writer wrote and `/health` picked it up.
+
+**The change.** Two halves of one defect, shipped together:
+
+* `api/routers/health.py` gains a `collectors` component fed by the existing
+  `cycle_errors()` detector rather than a second copy of the rule. The
+  vocabulary is now three words, not two: measured-and-failed is `error` (it
+  degrades the platform but does not escalate, because only `api` and `database`
+  are critical), not-measured is `unknown`, measured-and-clean is `ok`. Detail
+  sits under `collectors_detail`, omitted entirely when there is no artifact,
+  because `all_ok` reads every *string* component as a status.
+* `cli/babylon_worker.py`: `collect_all_instance_mapping()` returned `{}` when
+  `oc get anarchysubjects` failed. `_oc` returns `None` on failure and `""` on a
+  successful query with zero rows, and `if not raw` collapsed the two, so an
+  expired token stored "this fleet has no labs mapped" and every dashboard drew
+  a quiet fleet. It now stores `{"error": ...}`. No dashboard needed changing:
+  `instances_by_lab` already degraded that shape to `{}`, having been written
+  for it.
+
+**Recorded as still broken, not fixed here.** The same `if not raw: return {}`
+collapse remains in `collect_pool_summary()`, `collect_catalog_items()`,
+`collect_summit_namespace_mapping()` and `collect_guid_lab_mapping()`. Four
+collectors can still store a failed query as a genuine empty result — that is,
+the new component reports what the artifact contains, and for those four the
+artifact permanently loses the distinction. A follow-up, not a widening of this
+PR.
+
+**Verification.** `tests/test_health_failed_collectors.py`, 13 tests, including
+the writer-to-reader join: the worker's error block reaches `/health` as a
+failed collector. Two existing fixtures (`test_babylon_health_alarm.py`,
+`test_refresh_loop_resilience.py`) pin the collector verdict fresh for the reason
+they already pinned `_babylon_scan_age`: a test about Tier-3 must not be decided
+by an unrelated component's `unknown`. Full suite 3738 passed / 25 skipped;
+`ruff check .` clean; CI `Build API Image (no push)`, `Secret Scan` and
+`Tests + Lint` all pass.
+
+It remains true that StarGate recommends and the Governor provisions: nothing
+above touches the production write path.
