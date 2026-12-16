@@ -314,6 +314,12 @@ scanner:
   # the 2h target even with the CPU it now has. 40 x 9.9s = 396s puts the batch
   # back over the interval, so the sweep is the work: 634 x 9.9s ≈ 1.7h. The
   # cost is ~21% more collections per hour per cluster (5.0 -> 6.06 ns/min).
+  #
+  # Measured after it shipped: the batch is the floor as intended (no gap over
+  # 120s in 3h), but c is 11.1s, not 9.9s — the pod no longer idles between
+  # batches, so at the same 12 CPUs it is throttled 13.8% of periods instead of
+  # 2.6%, and ocpv02 sweeps in ~2.1h. The 1.7h above assumed the idle time was
+  # free. It was headroom.
   batch: 40
 
 babylonWorker:

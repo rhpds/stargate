@@ -2530,6 +2530,111 @@ make up 529 of the 1,052 pending rows (they are old and mostly stale), and the
 approval semantics are unchanged — Acknowledge still executes nothing. Those
 are queue-shape questions, not frontend ones.
 
+## 2026-12-14 ~15:05–18:15 UTC — revisions 18 and 19: the CPU limit, then the batch, and a sweep that moved half as far as predicted
+
+Two out-of-band config revisions on a Monday, both approved before they ran.
+Neither rebuilds an image and neither touches the schema: `#307` and `#308`
+change the scheduler's resource limit and its `--batch` argument, so the
+scanner digest and the alembic revision stay where revision 17 left them.
+
+| PR | Merge | Head | What |
+|---|---|---|---|
+| **#307** | `77be943` | `0ee92d2`… branch `pr/scheduler-cpu-12` | scheduler `limits.cpu` 5 → 12 |
+| **#308** | `a488a01` | — | scheduler `--batch` 25 → 40 |
+
+| Time (UTC) | Object | Change | Why | Undo |
+|---|---|---|---|---|
+| 15:05:32 | `deploy/stargate-scheduler`, container `scheduler`, `limits.cpu` | `5` → `12`; RS `5ccbc6c944`, deployment revision 82 (helm rev 18) | the scheduler was throttled in **42.1%** of CFS periods, so the CPU limit — not the work — set the per-namespace cost | `oc set resources deploy/stargate-scheduler -n stargate --limits=cpu=5 -c scheduler` |
+| 15:37:33 | `deploy/stargate-scheduler`, `args` | `--batch 25` → `40`; RS `d5f6bb55f`, deployment revision 83 (helm rev 19), pod `stargate-scheduler-d5f6bb55f-4xcr6`, 0 restarts | at the `c≈9.9 s` measured that morning a 25-namespace batch is 248 s, *under* the 300 s interval, so the interval was the cadence floor and every cluster collected 25 namespaces per 300 s no matter its size | restore `batch: 25` in `values-infra01.yaml` and `helm upgrade` |
+
+No other object changed. `stargate-api` stays on `…/stargate-api@sha256:b80e2e3e…`
+and `stargate-scanner` on `…/stargate-scanner@sha256:588c7724…`, both carried
+over from revision 17; Alembic stays at `v3e4f5a6b7c8`.
+
+**Revision 18 worked and changed nothing visible.** Throttling fell from 42.1%
+to 2.6% of periods, and `/health` still reported `ocpv02 sweep_h=2.32` — the
+sweep did not move at all. It could not: the cadence is
+`max(tier3, batch × c)`, and at 25 × 9.9 s the batch was the smaller term, so
+the interval set the rate. That is what revision 19 was for.
+
+**Revision 19 removed the floor, and the sweep moved about a third as far as
+the arithmetic said it would.** Measured in the three hours after the rollout:
+
+| What (ocpv02) | Revision 18 | Revision 19 | How |
+|---|---|---|---|
+| throttled share of CFS periods | 2.6% | **13.8%** | 90 s delta of `nr_throttled`/`nr_periods` in the pod's `cpu.stat` |
+| inter-batch gaps | 300 s of idle in every period | **none > 120 s in 3 h** | consecutive `namespace-ready` ledger timestamps |
+| per-namespace cost `c` | 9.9 s | **11.1 s** | 162 scans / 30 min, same source |
+| namespace rate | 5.0/min (interval-capped) | **5.4/min** | 652 live / 7,237 s |
+| full sweep | 2.32 h | **~2.1 h** | 652 × 11.1 s = 7,237 s — arithmetic from the measured cost and count; `sweep_age` cannot confirm it, see below |
+
+The prediction in `#308` was `634 × 9.9 s ≈ 1.7 h`. The error is not in the
+formula, it is in `c`: 9.9 s was measured while the pod was throttled 2.6% of
+periods **and idling between batches**. Removing the idle raised saturation —
+the pod now never stops — and the same 12 CPUs are shared by eight independent
+tier-3 threads, so throttling rose to 13.8% and `c` rose with it to 11.1 s.
+`652 × 11.1 s = 7,237 s`, which is 2.01 h against the 7,200 s target.
+
+So the gain is 2.32 h → 2.1 h, not → 1.76 h. Batch 40 bought ~13 minutes, not
+34. The idle interval was headroom, and spending it on work spent the
+throughput too.
+
+**`/health` reads `status: degraded` on `ocpv02` alone, and the cause is a lost
+write, not a stalled sweep.** The number climbed while it was being watched —
+7,207 s at 18:04:56 UTC, 7,453 s at 18:08:57, 7,711 s at 18:13:58 — rather than
+peaking and coming back down.
+
+`sweep_age` is `now - max(runs.started_at)` over the scanner's live namespaces,
+with no producer filter (`api/tier3_freshness.py`), so *any* producer's run
+counts. On ocpv02 that matters: 545 namespaces match `sandbox-*-zt-*`, and their
+`runs` come from the ZeroTouch pipelines, not from the scheduler. The
+stalest one is `sandbox-9j59j-zt-rhelbu` — Active since 03:00:05Z, two pods
+running — and its last run is `zt-rhel-20261214-160338-dfa501` at 16:03:38Z,
+from ZeroTouch. Nothing has written a run for it since.
+
+The scanner did visit it during the pass and the write was lost:
+
+```
+17:57:58 Namespace sandbox-9j59j-zt-rhelbu evaluated but not persisted:
+         <urlopen error [Errno 111] Connection refused>
+```
+
+One attempt, no run created, so there is nothing in `runs` to reset the age.
+Four tier-3 writes were lost in the 3 h window, all four on `zt-*` namespaces,
+two `Connection refused` and two `Connection reset by peer`. The API had two
+healthy pods throughout (started 2026-12-11, no restarts), so this is a
+write-path failure rather than an outage — but whatever the mechanism, the
+visible effect is that the stalest namespace keeps its old timestamp and the
+cluster's `sweep_age` grows monotonically until *some* producer manages a write.
+
+So the number is not a plateau and it will not fall on its own; the next
+scanner attempt on that namespace is due about 2.1 h after 17:57, and the
+ZeroTouch pipeline writes for it on a 2.2–2.5 h cadence when it is running.
+
+**What is *not* wrong:** the sweep itself. ocpv02 collected 162 namespaces in
+the 30 minutes to 18:10, mean step 10.6 s, and there was no inter-`namespace-ready`
+gap over 120 s in three hours. The other seven clusters read 0.1–0.85 h. What
+crosses the 7,200 s line is one namespace's write, measured by a metric that
+accepts any producer's timestamp.
+
+The pattern is not unique to `ocpv02`, it is only visible there first: `ocpv04`
+climbed 2,718 → 3,223 s in the same ten minutes, its stalest namespace's last
+run is 17:18:27Z, and one of the four lost writes was that namespace. It is
+still inside the target, so it does not change `/health` — but the same
+mechanism is what will put it there.
+
+**Two follow-ups this entry is not a fix for**, because both need their own
+measurement: tier-3 write failures are logged once and dropped (4 in 3 h, on the
+largest namespaces, where a lost write is exactly the one that matters), and
+`sweep_age` counts every producer, so on ocpv02 the figure is mostly ZeroTouch
+freshness and one lost scanner write pins the whole cluster to a ZeroTouch
+timestamp.
+
+**What this does not do:** it does not put the sweep inside 2 h, and it does not
+look at the next lever, which is CPU again — 12 was sized against a
+25-namespace batch and revision 19 made the pod continuously busy. That is a
+change with its own measurement, not a footnote to this one.
+
 ## 2026-12-15 ~16:03 — revision 20: the AAP writer wakes up, and failures get a name
 
 An out-of-band release on a Tuesday, on explicit approval. Two defects, one
