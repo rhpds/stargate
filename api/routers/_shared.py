@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
@@ -302,6 +302,55 @@ def _load_latest_scan_inner() -> List[Dict]:
     return data
 
 
+#: How old a Babylon scan may be before the loader says so out loud. The worker
+#: runs every 300 s, so this is two consecutive missed cycles: late enough not to
+#: fire on one slow tick, early enough to be logged before a page goes stale.
+BABYLON_SCAN_STALE_SECONDS_DEFAULT = 600
+
+
+def _babylon_scan_stale_seconds() -> float:
+    """Threshold from env, defaulting rather than failing on a bad value."""
+    raw = os.environ.get("STARGATE_BABYLON_SCAN_STALE_SECONDS", "")
+    if not raw.strip():
+        return float(BABYLON_SCAN_STALE_SECONDS_DEFAULT)
+    try:
+        return float(raw)
+    except ValueError:
+        logging.getLogger("stargate").warning(
+            "STARGATE_BABYLON_SCAN_STALE_SECONDS=%r is not a number; using %ss",
+            raw, BABYLON_SCAN_STALE_SECONDS_DEFAULT,
+        )
+        return float(BABYLON_SCAN_STALE_SECONDS_DEFAULT)
+
+
+def _artifact_collected_at(path: Path) -> Tuple[Optional[datetime], str]:
+    """When an artifact's data was produced, and which signal established it.
+
+    The worker names files `babylon-<UTC %Y%m%d-%H%M%S>.json` at save time, so the
+    name carries the collection time even if the file is later copied around; mtime
+    is the fallback for a renamed or hand-placed file. What this is deliberately
+    *not* is the time we read it — reading is what let a 117-day-old scan report
+    `fresh, age_seconds: 0`.
+
+    Returns (None, "unavailable") when neither signal can be trusted (an unreadable
+    mtime). The caller must then decline to claim freshness at all rather than
+    substituting "now": a label asserting a measurement never taken is the defect.
+    """
+    stem = path.name[:-len(".json")] if path.name.endswith(".json") else path.name
+    try:
+        # The name is written from `datetime.now(timezone.utc)`, so it is UTC.
+        return (
+            datetime.strptime(stem, "babylon-%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc),
+            "filename",
+        )
+    except ValueError:
+        pass
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc), "mtime"
+    except OSError:
+        return None, "unavailable"
+
+
 def _load_latest_babylon() -> Dict:
     """Load the most recent babylon scan. Cached 30s. Tries files first, falls back to DB."""
     if time.time() - _babylon_cache["ts"] < _FILE_CACHE_TTL:
@@ -319,35 +368,199 @@ def _load_latest_babylon_inner() -> Dict:
 
     # Try scan-history files first — newest COMPLETE snapshot (the worker
     # saves mid-cycle with _cycle_complete=False before the slower
-    # collectors land; a half-collected cycle must never be "latest")
-    scan_dir = Path(__file__).parent.parent.parent / "scan-history"
+    # collectors land; a half-collected cycle must never be "latest").
+    #
+    # Two guards, both learned from a real defect: `run_collection` always writes
+    # `pools` (its first collector, before either save), so an artifact without it
+    # did not come from the worker. Without the shape check, 215 fabricated
+    # `babylon-*.json` files written by `tests/test_scan_history_lifecycle.py` —
+    # which called the real `_save_results` with a `{"provisioning": {"total": 5}}`
+    # fixture — sorted newest and shadowed every real scan, so the Provisioning page
+    # rendered a five-subject unit test. Skipping them, and scanning past the first
+    # few, means one bad file cannot hide good ones and the DB fallback still runs.
+    scan_dir = Path(
+        os.environ.get(
+            "STARGATE_SCAN_HISTORY_DIR",
+            str(Path(__file__).parent.parent.parent / "scan-history"),
+        )
+    )
     babylon_files = sorted(scan_dir.glob("babylon-*.json"), reverse=True)
-    for bf in babylon_files[:3]:
+    skipped_not_scan_shaped = 0
+    collected_at: Optional[datetime] = None
+    collected_basis = ""
+    for bf in babylon_files[:25]:
         try:
             with open(bf) as f:
                 candidate = json.load(f)
-            if candidate.get("_cycle_complete") is not False:
-                data = candidate
-                break
+            if candidate.get("_cycle_complete") is False:
+                continue
+            if "pools" not in candidate:
+                skipped_not_scan_shaped += 1
+                continue
+            data = candidate
+            collected_at, collected_basis = _artifact_collected_at(bf)
+            break
         except Exception:
             continue
+    if skipped_not_scan_shaped:
+        logging.getLogger("stargate").warning(
+            "Ignored %s babylon scan artifact(s) with no `pools` block — not written "
+            "by run_collection (a test fixture or a corrupt save).",
+            skipped_not_scan_shaped,
+        )
 
     # Fall back to database (same completeness rule)
     if not data:
         try:
             db = next(get_db())
-            db_data = repository.get_latest_scan_snapshot(db, "babylon_scan", require_complete=True)
+            db_data, db_scanned_at = repository.get_latest_scan_snapshot_with_timestamp(
+                db, "babylon_scan", require_complete=True
+            )
             db.close()
             if db_data and isinstance(db_data, dict):
                 data = db_data
+                collected_at, collected_basis = db_scanned_at, "database_row"
         except Exception:
             pass
 
     _babylon_cache["data"] = data
     _babylon_cache["ts"] = time.time()
-    from api.contracts import record_source_fetch
-    record_source_fetch("babylon")
+
+    # Freshness is a property of the data, not of this read. Stamping `now` here
+    # reported `fresh, age_seconds: 0` for a scan collected 117 days earlier, on
+    # every request, forever — the load succeeded, so the label was never wrong by
+    # its own rules and nothing ever noticed. Report the age the artifact carries.
+    from api.contracts import forget_source_fetch, record_source_fetch
+    if not data:
+        # Nothing served: there is nothing to be fresh about, and the previous
+        # stamp would keep asserting the last good read.
+        forget_source_fetch("babylon")
+    elif collected_at is None:
+        # Served data we cannot date. `unknown` is the honest answer; "now" is not.
+        forget_source_fetch("babylon")
+        logging.getLogger("stargate").warning(
+            "Serving a babylon scan of unknown age — no usable timestamp from %s.",
+            collected_basis or "the artifact name or mtime",
+        )
+    else:
+        record_source_fetch("babylon", observed_at=collected_at)
+        age = (datetime.now(timezone.utc) - collected_at).total_seconds()
+        stale_after = _babylon_scan_stale_seconds()
+        if age > stale_after:
+            logging.getLogger("stargate").warning(
+                "Babylon scan is %.1f h old (threshold %.0f s, basis=%s). The worker "
+                "writes every 300 s, so collectors are not landing — pages driven by "
+                "this snapshot are stale, not live.",
+                age / 3600.0, stale_after, collected_basis,
+            )
     return data
+
+
+# --- Reading collected blocks -------------------------------------------------
+
+#: Fields every successful `collect_provision_summary()` returns. A tuple, not a set,
+#: because the response order is part of what a reader sees in the JSON.
+PROVISIONING_FIELDS = ("total", "started", "failed", "failure_rate", "by_state")
+
+#: Fields every successful `collect_pool_summary()` returns.
+POOL_FIELDS = ("total_pools", "exhausted", "low", "all_pools", "summit_pools")
+
+
+def collector_failed(block) -> bool:
+    """True when a collector returned nothing but its error.
+
+    `run_collection` wraps each collector and stores `{"error": str(e)}` when it raises;
+    `collect_pool_summary` and `collect_provision_summary` do the same when an `oc`
+    query fails. Those dicts contain no measurements at all.
+
+    The test is deliberately narrow — "no keys besides `error`" rather than "has an
+    error" — because `detect_stuck_teardowns` sets `result["error"]` *alongside* real
+    findings, and that block is still a measurement.
+    """
+    return isinstance(block, dict) and bool(block) and set(block) <= {"error"}
+
+
+def _measured(scan: Dict, name: str, fields) -> Dict:
+    """A collector block's fields, with unmeasured ones as `None`.
+
+    `.get("failed", 0)` over a failed collector renders "0 failed", which on a
+    dashboard is indistinguishable from a healthy fleet — and the Ecosystem Health card
+    turned exactly that into "All healthy". A count that was never collected is not
+    zero, it is absent. `collect_provision_summary` returns a real `0` when it looked
+    and found none, which is why `None` vs `0` has to survive all the way out.
+    """
+    block = scan.get(name) if isinstance(scan, dict) else None
+    if collector_failed(block) or block is None:
+        return {field: None for field in fields}
+    if not isinstance(block, dict):
+        return {field: None for field in fields}
+    return {field: block.get(field) for field in fields}
+
+
+def provisioning_summary(scan: Dict) -> Dict:
+    """`provisioning` with unmeasured fields as `None` (see `_measured`)."""
+    return _measured(scan, "provisioning", PROVISIONING_FIELDS)
+
+
+def pools_summary(scan: Dict) -> Dict:
+    """`pools` with unmeasured fields as `None` (see `_measured`).
+
+    Worth the same treatment as provisioning: a failed `oc get resourcepools` used to
+    report `total_pools: 0` and an empty pool list, which reads as "no capacity
+    configured" — a calm-looking page about a query that never ran.
+    """
+    return _measured(scan, "pools", POOL_FIELDS)
+
+
+def cycle_errors(scan: Dict) -> List[Dict[str, str]]:
+    """Which collector blocks came back empty, and why.
+
+    `_cycle_complete` answers "did the cycle finish", not "did it measure anything" —
+    the worker stamps it `True` on the final save whatever the collectors returned, and
+    every collector call site can store an error block instead of a result. This names
+    them, so a page with no numbers can say which collection failed instead of
+    presenting zeros, and a client can tell "the fleet is quiet" from "we could not
+    look".
+
+    Blocks whose name starts with `_` are the worker's own metadata, not collectors.
+    """
+    if not isinstance(scan, dict):
+        return []
+    errors = []
+    for name, block in scan.items():
+        if name.startswith("_") or not collector_failed(block):
+            continue
+        errors.append({"block": name, "error": block.get("error") or "no data"})
+    return errors
+
+
+def instances_by_lab(scan: Dict, *names: str) -> Dict[str, List[Dict]]:
+    """The lab-code → instance-list mapping, with a failed read as no data.
+
+    `collect_all_instance_mapping` returns `{}` when its `oc get anarchysubjects`
+    fails, so the mapping is either absent, empty, or — in older snapshots — an error
+    block. Four endpoints iterated it directly, which made an error-shaped mapping
+    either invent a lab named "error" or raise on `inst.get` of a string character.
+    Non-dict entries are dropped for the same reason: a page should degrade, not 500.
+
+    `names` defaults to instance-then-summit, the order the call sites used. The next
+    name is only consulted when the previous one is *absent*: a block that is present
+    but failed is not a reason to silently swap in a different dataset.
+    """
+    if not isinstance(scan, dict):
+        return {}
+    for name in names or ("instance_mapping", "summit_mapping"):
+        if name not in scan:
+            continue
+        block = scan.get(name)
+        if not isinstance(block, dict) or collector_failed(block):
+            return {}
+        return {
+            str(lab): [inst for inst in instances if isinstance(inst, dict)]
+            for lab, instances in block.items()
+            if isinstance(instances, list)
+        }
+    return {}
 
 
 # --- External API call helpers (TTL cached) ---

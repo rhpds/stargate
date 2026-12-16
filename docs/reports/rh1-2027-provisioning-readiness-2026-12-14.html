@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RH1 2027 — Provisioning Readiness Review</title>
+<style>
+  :root{
+    --ink:#12161c; --muted:#5a6472; --line:#dfe3e8; --bg:#ffffff;
+    --soft:#f6f7f9; --soft2:#eef1f5;
+    --crit:#b4232a; --critbg:#fdf0f0;
+    --warn:#8a5a00; --warnbg:#fdf6e6;
+    --ok:#1c6b3f; --okbg:#eef7f1;
+    --info:#1d4f91; --infobg:#eef3fb;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    padding:0 20px 96px;
+  }
+  .wrap{max-width:1060px;margin:0 auto}
+  header.top{padding:56px 0 28px;border-bottom:3px solid var(--ink)}
+  .kicker{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  h1{font-size:40px;line-height:1.12;margin:10px 0 14px;letter-spacing:-.02em}
+  .sub{font-size:18px;color:var(--muted);margin:0;max-width:74ch}
+  .meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px 28px;font-size:13px;color:var(--muted)}
+  .meta b{color:var(--ink);font-weight:600}
+
+  h2{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+     margin:56px 0 6px;font-weight:700}
+  h3{font-size:24px;line-height:1.25;margin:6px 0 14px;letter-spacing:-.01em}
+  h4{font-size:16px;margin:26px 0 8px}
+  p{margin:0 0 14px;max-width:82ch}
+  ul,ol{margin:0 0 16px;padding-left:22px;max-width:82ch}
+  li{margin:0 0 7px}
+  code{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+       background:var(--soft2);padding:2px 5px;border-radius:4px;word-break:break-word}
+  pre{background:#12161c;color:#e8edf3;padding:16px 18px;border-radius:8px;overflow-x:auto;
+      font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:0 0 18px}
+  pre code{background:none;padding:0;color:inherit}
+  a{color:var(--info)}
+
+  .verdict{background:var(--critbg);border:1px solid #f0c9c9;border-left:4px solid var(--crit);
+           border-radius:8px;padding:20px 22px;margin:32px 0}
+  .verdict h2{margin:0 0 8px;color:var(--crit);font-size:12px}
+  .verdict p{margin:0;font-size:17px}
+
+  table{width:100%;border-collapse:collapse;margin:0 0 20px;font-size:14px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+     font-weight:700;border-bottom:2px solid var(--ink);white-space:nowrap}
+  tbody tr:last-child td{border-bottom:1px solid var(--line)}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  tr.sum td{font-weight:700;background:var(--soft)}
+
+  .pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;
+        text-transform:uppercase;padding:3px 8px;border-radius:20px;white-space:nowrap}
+  .p-crit{background:var(--critbg);color:var(--crit);border:1px solid #f0c9c9}
+  .p-warn{background:var(--warnbg);color:var(--warn);border:1px solid #f0e0b8}
+  .p-ok{background:var(--okbg);color:var(--ok);border:1px solid #c9e6d4}
+  .p-info{background:var(--infobg);color:var(--info);border:1px solid #cfdcf2}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:0 0 24px}
+  .card{border:1px solid var(--line);border-radius:8px;padding:16px 18px;background:var(--soft)}
+  .card .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+  .card .big{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+  .card .note{font-size:13px;color:var(--muted)}
+  .card.bad .big{color:var(--crit)}
+  .card.good .big{color:var(--ok)}
+
+  .callout{border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:0 0 20px;background:var(--soft)}
+  .callout.warn{background:var(--warnbg);border-color:#f0e0b8}
+  .callout.ok{background:var(--okbg);border-color:#c9e6d4}
+  .callout.info{background:var(--infobg);border-color:#cfdcf2}
+  .callout p:last-child{margin-bottom:0}
+  .callout strong{display:block;font-size:13px;letter-spacing:.04em;text-transform:uppercase;margin-bottom:6px}
+
+  blockquote{margin:0 0 18px;padding:12px 18px;border-left:3px solid var(--line);
+             color:var(--muted);font-size:15px;background:var(--soft)}
+  blockquote p:last-child{margin-bottom:0}
+
+  .toc{border:1px solid var(--line);border-radius:8px;padding:18px 22px;margin:32px 0 0;background:var(--soft)}
+  .toc .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:10px}
+  .toc ol{columns:2;column-gap:36px;margin:0;padding-left:20px;font-size:14px}
+  .toc li{margin-bottom:5px}
+
+  .defect{border-top:1px solid var(--line);padding-top:8px}
+
+  .fix{border-top:1px solid var(--line);padding:18px 0 2px}
+  .fix h4{margin:0 0 10px}
+  .fix h4 .n{display:inline-block;min-width:26px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .fix dl{display:grid;grid-template-columns:132px 1fr;gap:7px 20px;margin:0;font-size:14px;max-width:86ch}
+  .fix dt{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+          font-weight:700;padding-top:2px}
+  .fix dd{margin:0}
+  @media (max-width:640px){ .fix dl{grid-template-columns:1fr;gap:2px 0} .fix dd{margin-bottom:8px} }
+  .cause{background:#12161c;color:#e8edf3;border-radius:8px;padding:14px 18px;margin:0 0 18px;
+         font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto}
+  .cause .hl{color:#ff9b9b}
+
+  footer{margin-top:64px;padding-top:22px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+
+  @media print{
+    body{padding:0;font-size:11pt}
+    header.top{padding-top:0}
+    h2{margin-top:28px;page-break-after:avoid}
+    h3{page-break-after:avoid}
+    table,.card,.callout,.cause,pre{page-break-inside:avoid}
+    .toc{display:none}
+    a{color:inherit;text-decoration:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="kicker">StarGate · Provisioning Readiness</div>
+  <h1>Red Hat One 2027<br>Provisioning Readiness Review</h1>
+  <p class="sub">What is actually failing in RH1 lab provisioning, what the sandbox cluster is doing about it, and what Labagator and Demolition can and cannot tell us today.</p>
+  <div class="meta">
+    <span><b>Date</b> &nbsp;14 December 2026</span>
+    <span><b>Scope</b> &nbsp;AAP event0 / event1 · ocpv01 · StarGate · Labagator · Demolition</span>
+    <span><b>Status</b> &nbsp;One blocking defect, two secondary, one teardown claim that does not survive measurement</span>
+  </div>
+</header>
+
+<div class="verdict">
+  <h2>Verdict</h2>
+  <p>RH1 provisioning is not failing on capacity, timeouts, or scanner throttling. It is failing on <strong>one reproducible CNV defect</strong>: worker VMs are created in a scale namespace that never receives the Multus network definition they require, so they can never start. Every pending VM on ocpv01 right now is blocked on that single condition. A second defect leaves namespaces holding live VMs when destroy cannot reach the guest cluster API. And the teardown number the event depends on does not mean what it says: of 1,141 assets behind 16 Demolition sessions reported <code>completed</code>, <strong>507 were still present</strong> — six of those sessions removed nothing at all.</p>
+</div>
+
+<div class="toc">
+  <div class="label">Contents</div>
+  <ol>
+    <li><a href="#state">State at a glance</a></li>
+    <li><a href="#method">How this was measured</a></li>
+    <li><a href="#d1">Defect 1 — CNV worker scale</a></li>
+    <li><a href="#d2">Defect 2 — unreachable guest API</a></li>
+    <li><a href="#d3">Defect 3 — teardown coverage</a></li>
+    <li><a href="#stargate">What StarGate sees</a></li>
+    <li><a href="#labagator">Labagator for RH1</a></li>
+    <li><a href="#demolition">Demolition for RH1</a></li>
+    <li><a href="#compare">Labagator vs Demolition</a></li>
+    <li><a href="#review">The review structure</a></li>
+    <li><a href="#fixes">Fix order</a></li>
+  </ol>
+</div>
+
+<h2 id="state">01 · State at a glance</h2>
+<h3>Five planes, measured independently, plus the join</h3>
+
+<div class="grid">
+  <div class="card bad">
+    <div class="label">AAP 24 h failed jobs</div>
+    <div class="big">202</div>
+    <div class="note">event0 112 of 1,389 · event1 90 of 1,584</div>
+  </div>
+  <div class="card bad">
+    <div class="label">Pending VMIs on ocpv01</div>
+    <div class="big">14</div>
+    <div class="note">100% one cause — missing Multus NAD</div>
+  </div>
+  <div class="card bad">
+    <div class="label">RH1 labs <code>ready</code> in Labagator</div>
+    <div class="big">0</div>
+    <div class="note">154 of 161 labs still <code>planning</code></div>
+  </div>
+  <div class="card warn">
+    <div class="label">Demolition sessions failed</div>
+    <div class="big">99</div>
+    <div class="note">of 244 · 156 are RH1-named</div>
+  </div>
+  <div class="card bad">
+    <div class="label">Assets left by <code>completed</code> teardowns</div>
+    <div class="big">507</div>
+    <div class="note">of 1,141 · 44% still on the floor</div>
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr><th>Plane</th><th>Measurement</th><th class="num">Value</th><th>Reading</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>AAP event0</td><td>Jobs created in last 24 h</td><td class="num">1,389</td><td>112 failed (8.1%), 1,260 successful, 12 running</td></tr>
+    <tr><td>AAP event1</td><td>Jobs created in last 24 h</td><td class="num">1,584</td><td>90 failed (5.7%), 1,477 successful, 14 running</td></tr>
+    <tr><td>AAP event0</td><td>Lifetime failure rate</td><td class="num">19.2%</td><td>7,210 failed of 37,559</td></tr>
+    <tr><td>AAP event1</td><td>Lifetime failure rate</td><td class="num">18.8%</td><td>7,549 failed of 40,108</td></tr>
+    <tr><td>ocpv01</td><td>Namespaces / sandbox namespaces</td><td class="num">230 / 93</td><td>50 nodes Ready, no node pressure</td></tr>
+    <tr><td>ocpv01</td><td>VMIs Running / Pending</td><td class="num">289 / 14</td><td>Every Pending VMI is the same defect</td></tr>
+    <tr><td>StarGate</td><td>RH1 failure events (48 h)</td><td class="num">211</td><td>137 land in <code>unclassified</code> (65%)</td></tr>
+    <tr><td>Labagator</td><td>Catalog labs / <code>ready</code></td><td class="num">161 / 7</td><td>No RH1 <code>LB####</code> lab is ready</td></tr>
+    <tr><td>Demolition</td><td>Sessions exposed via integration API</td><td class="num">244</td><td>109 completed, 99 failed, 14 running</td></tr>
+    <tr><td>Both</td><td>Sessions joined exactly on Babylon <code>workshop-id</code></td><td class="num">20 of 244</td><td>1,379 assets resolved; 612 (44%) still present, including 507 behind <code>completed</code> teardowns</td></tr>
+    <tr><td>Both</td><td>Fallback: sessions paired by naming convention</td><td class="num">81 of 244</td><td>33%. Of those 81, 50 contradict on teardown state</td></tr>
+  </tbody>
+</table>
+
+<h2 id="method">02 · How this was measured</h2>
+<p>No number here is an estimate or a projection. Each plane was read directly from its own source of truth, inside the cluster where it lives.</p>
+
+<table>
+  <thead><tr><th>Plane</th><th>Source</th><th>Method</th></tr></thead>
+  <tbody>
+    <tr><td>AAP</td><td><code>event0</code> / <code>event1</code> controllers</td><td><code>/api/v2/jobs/</code> with <code>created__gt</code>, <code>status</code> counts, and <code>stdout/?format=txt</code> for failure text. <code>job_events</code> carries no error rows for these jobs.</td></tr>
+    <tr><td>Sandbox cluster</td><td><code>ocpv01</code> Kubernetes API</td><td>Namespace, VMI phase and <code>status.conditions[]</code> read with the scheduler's read-only ServiceAccount.</td></tr>
+    <tr><td>StarGate</td><td>Production Postgres</td><td><code>source_events</code>, <code>runs</code>, <code>evaluations</code>, filtered to 6–48 h windows.</td></tr>
+    <tr><td>Labagator</td><td><code>labagator-backend.labagator-prod.svc:8080/api/v1</code></td><td><code>/labs/?limit=200</code> and <code>/room-sessions/?limit=500</code>.</td></tr>
+    <tr><td>Demolition</td><td><code>coordinator-api.demolition-prod.svc:8000/api/v1</code></td><td><code>/health</code> and <code>/integration/sessions</code>, read from inside a <code>demolition-prod</code> pod. StarGate's own call returns 401 until the <code>X-API-Key</code> in §11 is wired.</td></tr>
+    <tr><td>Babylon</td><td><code>ocp-us-west-2</code> Kubernetes API</td><td><code>workshopprovisions</code> and <code>resourceclaims</code> read with the babylon worker's ServiceAccount, for the identity chain in §09.</td></tr>
+  </tbody>
+</table>
+
+<div class="callout info">
+  <strong>One correction to the usual framing</strong>
+  <p>Failure counts in both AAP and StarGate are inflated by repetition. AAP retries the same job, and StarGate rescans the same broken namespace every few minutes. Fleet-wide, 926 StarGate <code>fail</code> rows over 6 h collapse to <strong>274 distinct (namespace, failure class) episodes</strong>. Read counts as activity, not as incidents.</p>
+</div>
+
+<h2 id="d1">03 · Defect 1 — CNV worker scale</h2>
+<p><span class="pill p-crit">Blocking</span> &nbsp; <span class="pill p-info">Upstream: agnosticd-v2</span></p>
+
+<h3>Worker VMs are created where their network does not exist</h3>
+
+<p>Every pending VMI on ocpv01 reports the same condition. Not most of them — every one:</p>
+
+<div class="cause">
+failed to render launch manifest: failed to locate network attachment<br>
+definition <span class="hl">sandbox-56p7m-1-ocp4-cluster/cluster-56p7m-openshift</span>
+</div>
+
+<p>The worker VMI requests Multus network <code>cluster-&lt;guid&gt;-openshift</code> <em>in its own namespace</em>. KubeVirt resolves that name inside the VMI's namespace only. The definition lives in the base namespace <code>sandbox-56p7m-ocp4-cluster</code>, not in the scale namespace <code>sandbox-56p7m-1-ocp4-cluster</code>. The launch manifest never renders, no <code>virt-launcher</code> pod is ever created, and the VM sits <code>Pending</code> until the Anarchy retry loop gives up at roughly 1,000–1,230 seconds.</p>
+
+<p>The failure text from AAP is a symptom, not a cause:</p>
+
+<pre><code>host_ocp4_assisted_scale : Wait for all worker VMs to be running ---- 972.54s
+fatal: [localhost]: FAILED! =&gt; {"msg": "VM worker-cluster-mtcxl-1 did not
+become Running — see debug above"}</code></pre>
+
+<p>Nothing above that line says <em>why</em>. The reason is in the VMI condition, which AAP never reads and StarGate discards.</p>
+
+<h4>Proof it is the namespace, not capacity</h4>
+<table>
+  <thead><tr><th>Namespace</th><th>VMs</th><th class="num">Running</th><th>Network</th></tr></thead>
+  <tbody>
+    <tr><td><code>sandbox-9c9qb-ocp4-cluster</code> (base)</td><td>11</td><td class="num">11</td><td><code>cluster-9c9qb-openshift</code> — running fine</td></tr>
+    <tr><td><code>sandbox-56p7m-1-ocp4-cluster</code> (scale)</td><td>6</td><td class="num">0</td><td><code>cluster-56p7m-openshift</code> — not found</td></tr>
+    <tr><td><code>sandbox-pgsrl-1-ocp4-cluster</code> (scale)</td><td>6</td><td class="num">0</td><td><code>cluster-pgsrl-openshift</code> — not found</td></tr>
+    <tr><td><code>sandbox-nvbvd-1-ocp4-cluster</code> (scale)</td><td>1</td><td class="num">0</td><td><code>cluster-nvbvd-openshift</code> — not found</td></tr>
+  </tbody>
+</table>
+
+<p>ocpv01 has 50 nodes Ready and no scheduling pressure. The pod is not scheduled because it is never created. Every populated scale namespace on ocpv01 shows zero running VMs, including ones created in September, October and November — this path has never worked, and RH1 is the first workload that leans on it hard enough to surface it.</p>
+
+<h4>Live right now — four jobs, two labs, both controllers</h4>
+<table>
+  <thead><tr><th>AAP job</th><th>Controller</th><th>Lab</th><th>Scale namespace</th><th class="num">Stuck</th></tr></thead>
+  <tbody>
+    <tr><td><code>test-k2jph-1</code></td><td>event0</td><td>LB1543</td><td><code>sandbox-k2jph-1</code></td><td class="num">1</td></tr>
+    <tr><td><code>test-nvbvd-1</code></td><td>event1</td><td>LB1543</td><td><code>sandbox-nvbvd-1</code></td><td class="num">1</td></tr>
+    <tr><td><code>test-pgsrl-1</code></td><td>event0</td><td>LB2142</td><td><code>sandbox-pgsrl-1</code></td><td class="num">6</td></tr>
+    <tr><td><code>test-56p7m-1</code></td><td>event1</td><td>LB2142</td><td><code>sandbox-56p7m-1</code></td><td class="num">6</td></tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <strong>Both controllers point at the same sandbox cluster</strong>
+  <p>Job <code>extra_vars</code> on <code>test-mtcxl-1</code> (event0) and <code>test-n66cv-1</code> (event1) both carry <code>sandbox_openshift_cluster = ocpv01</code> and <code>openshift_cnv_scale_cluster = true</code>. The event0 and event1 controllers sit in different datacentres but drive the same cluster, so they contend for the same capacity and fail identically.</p>
+</div>
+
+<h4>What fixes it</h4>
+<p>Both options are upstream, in the CNV provider role — not in StarGate:</p>
+<ol>
+  <li><strong>Create the network definition in the scale namespace.</strong> Matches what the base namespace already has and requires no change to the VMI spec.</li>
+  <li><strong>Reference it across namespaces.</strong> Set the worker VMs' <code>networkName</code> to <code>sandbox-&lt;guid&gt;-ocp4-cluster/cluster-&lt;guid&gt;-openshift</code>, which KubeVirt accepts.</li>
+</ol>
+<p>Option 1 is the lower-risk change: it does not alter the guest network identity and keeps the definition next to the VMs that use it.</p>
+
+<h2 id="d2">04 · Defect 2 — unreachable guest API</h2>
+<p><span class="pill p-warn">Secondary</span> &nbsp; <span class="pill p-info">StarGate can detect</span></p>
+
+<h3>Destroy fails because the cluster it must destroy is already gone</h3>
+
+<p>The LB1898 tenant path fails in 45–90 seconds with a different signature:</p>
+
+<pre><code>fatal: [localhost]: FAILED! =&gt; {"msg": "Task failed: Module failed:
+HTTPSConnectionPool(host='api.cluster-lkdxp.dyn.redhatworkshops.io',
+port=6443): Max retries exceeded ... (NewConnectionError)"}</code></pre>
+
+<p>This is not a provisioning failure — it is a teardown failure. The guest cluster is unreachable, so the destroy job cannot remove the workload, and the namespace stays. <code>sandbox-lkdxp-ocp4-cluster</code> was still holding 11 running VMs 135 minutes after its destroy failed.</p>
+
+<p>By contrast, the same lab family destroys cleanly when the guest API is alive: <code>test-lt5rr-1-destroy</code> finished in 53 s and <code>test-n66cv-1-destroy</code> in 31 s. The variable is guest-cluster reachability, not the destroy logic.</p>
+
+<div class="callout">
+  <strong>Consequence for RH1</strong>
+  <p>A failed provision is cheap — the namespace is torn down within a minute. A failed <em>destroy</em> is expensive: it holds VMs and storage until an operator intervenes. The leak mechanism is entirely on the teardown side.</p>
+</div>
+
+<h2 id="d3">05 · Defect 3 — teardown coverage</h2>
+<p><span class="pill p-warn">Secondary</span> &nbsp; <span class="pill p-info">Needs a policy decision</span></p>
+
+<h3>Most sessions never complete a full lifecycle</h3>
+
+<p>Labagator's room-session records expose the whole lifecycle. Cross-tabulating the three flags it publishes gives a blunt answer about how RH1 will be cleaned up.</p>
+
+<table>
+  <thead><tr><th>Deployed</th><th>Destroy initiated</th><th>Floor delete</th><th class="num">Sessions</th><th>Reading</th></tr></thead>
+  <tbody>
+    <tr><td>yes</td><td>yes</td><td>deleted</td><td class="num">50</td><td>Clean full lifecycle</td></tr>
+    <tr><td>no</td><td>no</td><td>—</td><td class="num">86</td><td>Never completed, never destroyed</td></tr>
+    <tr><td>no</td><td>no</td><td>deleted</td><td class="num">63</td><td>Removed by floor delete only</td></tr>
+    <tr><td>yes</td><td>no</td><td>—</td><td class="num">17</td><td>Deployed, no teardown recorded</td></tr>
+    <tr><td>no</td><td>yes</td><td>deleted</td><td class="num">9</td><td>Destroy of something never deployed</td></tr>
+    <tr><td>yes</td><td>no</td><td>deleted</td><td class="num">1</td><td>Removed without a destroy record</td></tr>
+    <tr class="sum"><td colspan="3">Total sessions</td><td class="num">226</td><td>50 clean of 226 (22%)</td></tr>
+  </tbody>
+</table>
+
+<p>For the 72 RH1-tagged sessions specifically: 52 deployed, 20 never did. 54 had destroy initiated, 18 did not. Auto-stop is <strong>false for 53 and unset for 19</strong> — it is never enabled on any RH1 session. Teardown at RH1 is therefore entirely manual or Demolition-driven, which is exactly why Demolition readiness matters.</p>
+
+<h4>Held capacity across the fleet</h4>
+<p>Sandbox namespaces on all eight reachable ocpv clusters, by age, with the running VMIs inside them:</p>
+<table>
+  <thead><tr><th>Cluster</th><th class="num">over 30 d</th><th class="num">7–30 d</th><th class="num">24 h–7 d</th><th class="num">6–24 h</th><th class="num">Namespaces</th><th class="num">VMIs</th></tr></thead>
+  <tbody>
+    <tr><td>ocpv01</td><td class="num">17 / 41</td><td class="num">33 / 85</td><td class="num">7 / 7</td><td class="num">0 / 0</td><td class="num">57</td><td class="num">133</td></tr>
+    <tr><td>ocpv02</td><td class="num">13 / 24</td><td class="num">15 / 6</td><td class="num">24 / 120</td><td class="num">586 / 1,226</td><td class="num">638</td><td class="num">1,376</td></tr>
+    <tr><td>ocpv03</td><td class="num">17 / 18</td><td class="num">0 / 0</td><td class="num">6 / 17</td><td class="num">30 / 89</td><td class="num">53</td><td class="num">124</td></tr>
+    <tr><td>ocpv04</td><td class="num">0 / 0</td><td class="num">0 / 0</td><td class="num">33 / 69</td><td class="num">50 / 118</td><td class="num">83</td><td class="num">187</td></tr>
+    <tr><td>ocpv06</td><td class="num">23 / 45</td><td class="num">35 / 162</td><td class="num">63 / 186</td><td class="num">55 / 188</td><td class="num">176</td><td class="num">581</td></tr>
+    <tr><td>ocpv07</td><td class="num">67 / 55</td><td class="num">39 / 133</td><td class="num">39 / 78</td><td class="num">53 / 173</td><td class="num">198</td><td class="num">439</td></tr>
+    <tr><td>ocpv08</td><td class="num">26 / 52</td><td class="num">26 / 89</td><td class="num">45 / 140</td><td class="num">60 / 180</td><td class="num">157</td><td class="num">461</td></tr>
+    <tr><td>ocpv09</td><td class="num">8 / 47</td><td class="num">20 / 31</td><td class="num">47 / 104</td><td class="num">75 / 287</td><td class="num">150</td><td class="num">469</td></tr>
+    <tr class="sum"><td>Fleet</td><td class="num">171 / 282</td><td class="num">168 / 506</td><td class="num">264 / 721</td><td class="num">909 / 2,261</td><td class="num">1,512</td><td class="num">3,770</td></tr>
+  </tbody>
+</table>
+<p class="note">Each cell is namespaces / running VMIs. ocpv05 is unreachable (DNS) and is not counted.</p>
+
+<p><strong>603 sandbox namespaces are older than 24 hours and hold 1,509 running VMIs</strong>; 339 of those namespaces are older than a week and hold 788 VMIs. No RH1 lab has a multi-week lifetime, so that residue is the pool RH1 competes with. ocpv07 is the clearest case of the other kind: 67 namespaces older than 30 days holding only 55 VMIs — a third of them idle rather than in use. ocpv02's 1,376 VMIs are mostly 6–24 hours old and reflect a single event's churn rather than a leak.</p>
+
+<h4>What one RH1 CNV provision actually holds</h4>
+<p>Following the identity chain from §09 for the LB1657 test deployment resolves it end to end: session 1264 (<code>LB1657T</code>, event 56, 17 Dec 08:00, <code>ready</code>) → WorkshopProvision <code>rh1-2027.lb1657-sovereign-cloud-osac-cnv.test-bj645</code> → ResourceClaim <code>…test-lgt2q</code> → handle <code>guid-lsj4c</code> → namespace <code>sandbox-lsj4c-ocp4-cluster</code> on ocpv01. Inside it: 7 running VMIs, 17 PVCs and 17 DataVolumes, all bound, all with reclaim policy <code>Delete</code>.</p>
+
+<table>
+  <thead><tr><th>Role</th><th class="num">Count</th><th>Volumes per instance</th><th class="num">Nominal</th></tr></thead>
+  <tbody>
+    <tr><td>Control plane</td><td class="num">3</td><td>100 Gi root + 1,787 Gi <code>-etcd</code> + 2 Gi installation CDROM</td><td class="num">5,667 Gi</td></tr>
+    <tr><td>Worker</td><td class="num">2</td><td>128 Gi root + 2 Gi CDROM + 128 Gi secondary disk</td><td class="num">516 Gi</td></tr>
+    <tr><td>Bastion</td><td class="num">1</td><td>30 Gi</td><td class="num">30 Gi</td></tr>
+    <tr><td>Business-machine frontend</td><td class="num">1</td><td>128 Gi</td><td class="num">128 Gi</td></tr>
+    <tr class="sum"><td>One LB1657 cluster</td><td class="num">7</td><td>—</td><td class="num">6,341 Gi</td></tr>
+  </tbody>
+</table>
+
+<p>Only <strong>980 Gi</strong> of that is requested from Ceph (<code>ocs-storagecluster-ceph-rbd</code>, thin-provisioned, quota-enforced). The other <strong>5,361 Gi</strong> is <code>hostpath-csi</code> — three 1,787 Gi etcd volumes on local node disk with no quota behind them, 84.5% of the nominal footprint. At 6,341 Gi nominal, <code>bj645</code> is the joint sixth-largest of the 78 sandbox namespaces on ocpv01; at 980 Gi of enforced Ceph it is 2.4% of the 40,390 Gi that ocpv01's lab namespaces have claimed from RBD.</p>
+
+<p>Scale that against ocpv01's total: 1,192 PVCs in 90 namespaces, <strong>614,678 Gi nominal</strong>, of which 316,299 Gi is <code>hostpath-csi</code> and 250,320 Gi <code>ceph-odf</code>. The sandbox namespaces alone account for 356,689 Gi nominal (median 5,797 Gi) but only 40,390 Gi of Ceph RBD (median 436 Gi). Nominal PVC size is therefore a poor proxy for what an RH1 seat costs: the 1,787 Gi etcd volume is a reservation against node-local disk, not an allocation, and it dominates every count that sums PVC capacity.</p>
+
+<div class="callout info">
+  <strong>Measurement limit, stated rather than papered over</strong>
+  <p>Actual consumed bytes are not measurable from here: <code>rook-ceph-tools</code> is not executable by the scanner identity (<code>pods/exec</code> forbidden in <code>openshift-storage</code>), so RBD figures above are claimed capacity, not written data. Treat 980 Gi as an upper bound and the 5,361 Gi of hostpath as declared rather than used.</p>
+</div>
+
+<h2 id="stargate">06 · What StarGate sees, and what it cannot say</h2>
+<p><span class="pill p-warn">Coverage gap</span></p>
+
+<h3>Ingestion works. Classification does not.</h3>
+
+<p>StarGate is not blind to RH1. <code>source_events</code> holds <strong>2,483 RH1 rows in 24 hours</strong> and <strong>211 failures over 48 hours</strong>. The problem is what it calls them.</p>
+
+<table>
+  <thead><tr><th>failure_class on RH1 rows (48 h)</th><th class="num">Count</th><th>Share</th></tr></thead>
+  <tbody>
+    <tr><td><code>unclassified</code></td><td class="num">137</td><td>65%</td></tr>
+    <tr><td><code>node_readiness_timeout</code></td><td class="num">23</td><td>11%</td></tr>
+    <tr><td><code>connection_refused</code></td><td class="num">21</td><td>10%</td></tr>
+    <tr><td><code>wait_condition_timeout</code></td><td class="num">14</td><td>7%</td></tr>
+    <tr><td><code>argocd_convergence_timeout</code></td><td class="num">6</td><td>3%</td></tr>
+    <tr><td>others (4 classes)</td><td class="num">10</td><td>5%</td></tr>
+  </tbody>
+</table>
+
+<p>"VM worker-cluster-X did not become Running" is filed as <code>unclassified</code>. The sentence that identifies the bug in one line is available at collection time and thrown away:</p>
+
+<pre><code># collectors/openshift/collect_resource_state.py — collect_vmi()
+observed={
+    "vmi_exists": True,
+    "vmi_phase": phase,
+    "vmi_running": phase == "Running",   # boolean survives
+    ...                                  # conditions[].message is dropped
+}</code></pre>
+
+<p>The evaluator keeps the phase and a boolean. There is no Multus or NetworkAttachmentDefinition awareness anywhere in the codebase, so the single most common RH1 failure mode can only ever appear as "not running".</p>
+
+<div class="callout">
+  <strong>A tempting but wrong read of ocpv01</strong>
+  <p>StarGate shows ocpv01 with 137 failed runs against 2,113 completed in 6 hours — twenty times the next cluster. That is not RH1. <strong>68 of the 137 come from one namespace</strong>, <code>sandbox-n8thr-zt-ansiblebu</code>, a ZeroTouch lab being rescanned every five minutes. Another 10 come from <code>sandbox-rzt4t</code>. The RH1 test sandboxes fail and are destroyed so quickly that StarGate barely catches them, which is why <code>runs</code> shows zero RH1 rows while <code>evaluations</code> shows 805.</p>
+</div>
+
+<h4>Where the fleet's headline failures actually come from</h4>
+<p>Fleet-wide over 6 h: 229 <code>showroom_not_reachable</code> rows across 55 namespaces — but roughly 180 of them come from seven <code>*-zt-ansiblebu</code> namespaces. The same seven namespaces produce 191 <code>service_has_no_endpoints</code> rows. These are two broken ZeroTouch labs, not a fleet-wide showroom outage, and they are unrelated to RH1.</p>
+
+<h2 id="labagator">07 · Labagator for RH1</h2>
+<p><span class="pill p-ok">API reachable</span> &nbsp; <span class="pill p-warn">Catalog not ready</span></p>
+
+<h3>Alive, complete, and almost entirely in planning</h3>
+
+<p>The Labagator backend answers normally from inside the cluster and returns a full catalog. The problem is the state of that catalog.</p>
+
+<div class="grid">
+  <div class="card"><div class="label">Labs in catalog</div><div class="big">161</div><div class="note">+ 226 room sessions</div></div>
+  <div class="card bad"><div class="label">Status <code>planning</code></div><div class="big">154</div><div class="note">96% of the catalog</div></div>
+  <div class="card good"><div class="label">Status <code>ready</code></div><div class="big">7</div><div class="note">none of them an RH1 <code>LB####</code></div></div>
+  <div class="card bad"><div class="label"><code>labagator_status</code> populated</div><div class="big">0</div><div class="note">field absent from all 161 records</div></div>
+</div>
+
+<p>Catalog by cloud: CNV 81, AWS 45, Tenant Namespace 29, Azure 3, unset 3. The seven <code>ready</code> labs are all <code>WG-*</code> codes — published workshops, ZeroTouch and <code>agd-v2</code> entries:</p>
+
+<table>
+  <thead><tr><th>Lab code</th><th>Cloud</th><th>Title</th></tr></thead>
+  <tbody>
+    <tr><td><code>WG-d35732ea…</code></td><td>AWS</td><td>sandboxes-gpte.rosa-parasol-aws.prod</td></tr>
+    <tr><td><code>WG-ec1451b3…</code></td><td>AWS</td><td>agd-v2.ai501-genaiops-aws.prod</td></tr>
+    <tr><td><code>WG-dadfa5f9…</code></td><td>CNV</td><td>published.ocp-dev-days-rdshw.prod</td></tr>
+    <tr><td><code>WG-1a1d4072…</code></td><td>AWS</td><td>published.private-maas-v3.prod</td></tr>
+    <tr><td><code>WG-9d984b78…</code></td><td>CNV</td><td>agd-v2.security-roadshow-ocp5-cnv.dev</td></tr>
+    <tr><td><code>WG-1858a384…</code></td><td>CNV</td><td>zt-rhelbu.zt-satellite-basics.prod</td></tr>
+    <tr><td><code>WG-2802844d…</code></td><td>CNV</td><td>published.openshift-days-ops-track.prod</td></tr>
+  </tbody>
+</table>
+
+<h4>Sessions</h4>
+<p>226 room sessions, of which <strong>72 are RH1-tagged</strong> across 29 distinct lab codes. Deployment and teardown state for those 72:</p>
+
+<table>
+  <thead><tr><th>Signal</th><th class="num">True</th><th class="num">False</th><th class="num">Null</th></tr></thead>
+  <tbody>
+    <tr><td><code>deploy_complete</code></td><td class="num">52</td><td class="num">20</td><td class="num">—</td></tr>
+    <tr><td><code>destroy_initiated</code></td><td class="num">54</td><td class="num">18</td><td class="num">—</td></tr>
+    <tr><td><code>floor_delete_outcome = deleted</code></td><td class="num">56</td><td class="num">—</td><td class="num">16</td></tr>
+    <tr><td><code>auto_stop_enabled</code></td><td class="num">0</td><td class="num">53</td><td class="num">19</td></tr>
+  </tbody>
+</table>
+
+<h4>What Labagator gives you for RH1</h4>
+<ul>
+  <li><strong>Authoritative lab identity.</strong> <code>lab_code</code>, title, cloud, <code>agnosticv_url</code>, <code>ci_name</code> and <code>cluster_size</code> per lab — enough to map an AAP job name to a lab without guessing.</li>
+  <li><strong>Scheduled intent.</strong> Sessions carry <code>deploy_time_utc</code>, <code>end_time</code>, <code>event_id</code> and attendee counts, which is what a capacity forecast needs.</li>
+  <li><strong>Lifecycle flags</strong> that let you tell "never deployed" from "deployed and abandoned".</li>
+</ul>
+
+<h4>What it does not give you yet</h4>
+<ul>
+  <li><strong><code>labagator_status</code> is null on every record.</strong> StarGate's dashboard contract requires this field; the API does not produce it, so the lab list renders without status. This is a contract mismatch, not a StarGate bug.</li>
+  <li><strong>No RH1 lab is <code>ready</code>.</strong> 154 labs sit in <code>planning</code>. Whether RH1 can run from this catalog depends on a status transition nobody has scheduled.</li>
+  <li><strong>Auto-stop is never enabled</strong> on RH1 sessions, so nothing self-destructs.</li>
+  <li><strong><code>deletion_requested_at</code> is unset on all 226 sessions</strong> — the deletion-request workflow has never been used.</li>
+</ul>
+
+<h2 id="demolition">08 · Demolition for RH1</h2>
+<p><span class="pill p-ok">Service healthy</span> &nbsp; <span class="pill p-crit">StarGate unauthenticated</span></p>
+
+<h3>The teardown system RH1 will rely on works — StarGate just cannot read it</h3>
+
+<p>Demolition's coordinator answers <code>/health</code> normally and is actively running RH1 teardown sessions right now:</p>
+
+<pre><code>GET /api/v1/health
+{"status":"ok","app":"Demolition Coordinator","environment":"prod"}</code></pre>
+
+<div class="grid">
+  <div class="card"><div class="label">Sessions</div><div class="big">244</div><div class="note">156 RH1-named</div></div>
+  <div class="card good"><div class="label">Completed</div><div class="big">109</div><div class="note">45%</div></div>
+  <div class="card bad"><div class="label">Failed</div><div class="big">99</div><div class="note">41%</div></div>
+  <div class="card warn"><div class="label">Running / unknown</div><div class="big">36</div><div class="note">14 running, 22 unknown</div></div>
+</div>
+
+<p>Session names map directly onto RH1 workloads, for example <code>lb2076-ev56-2026-12-14-15-30-17-30</code> (failed), <code>lb1543-ev56-2026-12-15-15-30-17-30</code> (completed) and <code>lb1898-ev56-2026-12-14-15-30-17-30</code> (completed). There are also live multi-workload runs such as <code>RH1 Day 2 - full stuff / rh1-2027.lb2111-ocp-dev-day-aws-tenant.event-ftghp</code> with 115 workers.</p>
+
+<h4>The blocker, precisely</h4>
+<p>StarGate calls <code>/integration/sessions</code> unauthenticated and receives:</p>
+
+<pre><code>GET /api/v1/integration/sessions
+HTTP 401
+{"detail":"Invalid API key"}</code></pre>
+
+<p>The endpoint requires an <code>X-API-Key</code> header. The key exists, 64 characters, in the <code>demolition-prod</code> namespace:</p>
+
+<table>
+  <thead><tr><th>Item</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>Secret</td><td><code>demolition-prod/demolition-integration</code></td></tr>
+    <tr><td>Key</td><td><code>DEMOLITION_INTEGRATION_API_KEY</code></td></tr>
+    <tr><td>Header</td><td><code>X-API-Key</code></td></tr>
+    <tr><td>Verified result</td><td>HTTP 200 · 244 sessions · 82 KB</td></tr>
+    <tr><td>Wrong header styles</td><td><code>Authorization: Bearer</code> and <code>api-key</code> both return 401</td></tr>
+  </tbody>
+</table>
+
+<p>So this is a configuration gap, not an integration gap. StarGate has <code>STARGATE_DEMOLITION_URL</code> set and no key beside it. One secret reference plus one request header closes it. Demolition exposes no <code>/docs</code> or <code>/openapi.json</code>, so the header name had to be discovered by probing — worth pinning in the deployment manifest so the next person does not repeat that.</p>
+
+<div class="callout ok">
+  <strong>What Demolition gives you for RH1 once wired</strong>
+  <p>Per-session teardown outcome with step-level counts (<code>steps_passed</code>, <code>steps_failed</code>, <code>steps_planned</code>), the workshop URL being destroyed, and worker count. That is the only system in the estate that records whether a teardown <em>attempt ran</em>. Labagator records intent, Demolition records execution — but see the next section before treating "Demolition says completed" as "the floor is clean".</p>
+</div>
+
+<h2 id="compare">09 · Labagator vs Demolition</h2>
+<p><span class="pill p-crit">Neither payload has a key</span> &nbsp; <span class="pill p-ok">Babylon already holds one</span> &nbsp; <span class="pill p-warn">44% of "completed" teardowns removed nothing</span></p>
+
+<h3>Neither payload points at the other. A third system already joins them.</h3>
+
+<p>For RH1 the two systems are not alternatives, they answer different questions. Labagator knows what was <em>scheduled</em> and whether a destroy was <em>requested</em>. Demolition knows whether a teardown <em>attempt ran</em>. Neither payload has a field that points at the other, so reconstructed from naming conventions alone the comparison yields <strong>81 pairs — 33% of 244</strong> — and where it does pair them the two records <strong>contradict each other 50 times out of 81</strong>.</p>
+
+<p>That is the fallback, and it is the state of the art today. It is also not the only option: Babylon provisions every RH1 workshop and records, on the objects it creates, the identities of all three systems at once. Nobody reads it.</p>
+
+<h4>The identity chain that already exists</h4>
+<p>Five hops, all of them exact keys rather than parsed names, none of them consumed by either system:</p>
+
+<table>
+  <thead><tr><th>#</th><th>Hop</th><th>Key, exactly as stored</th><th>State today</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>WorkshopProvision → Labagator session</td><td>labels <code>labagator.redhat.com/lab-code</code>, <code>event-id</code>, <code>session-date</code>, <code>session-start</code></td><td><strong>29 of 29</strong> labelled provisions resolve to exactly one session</td></tr>
+    <tr><td>2</td><td>Labagator session → WorkshopProvision</td><td><code>workshop_name</code> ≡ <code>metadata.name</code>, character for character</td><td>present on only 66 of 226 sessions, so the chain does not run this way</td></tr>
+    <tr><td>3</td><td>WorkshopProvision → ResourceClaim</td><td>label <code>babylon.gpte.redhat.com/workshop-provision</code></td><td>1,526 of 1,541 claims; one provision fans out to many claims</td></tr>
+    <tr><td>4</td><td>ResourceClaim → Demolition session</td><td>label <code>babylon.gpte.redhat.com/workshop-id</code> ≡ the <code>workshop_url</code> path segment</td><td><strong>20 of 244</strong> Demolition sessions</td></tr>
+    <tr><td>5</td><td>ResourceClaim → the asset itself</td><td><code>status.resourceHandle.name</code> (<code>guid-x</code>) ≡ namespace <code>sandbox-&lt;guid&gt;-…</code></td><td>1,379 assets for the 20 linked sessions, resolved across ocpv01–ocpv09</td></tr>
+  </tbody>
+</table>
+
+<p>Two properties of that chain explain why it has gone unused, and both matter to anyone trying it for the first time:</p>
+<ul>
+  <li><strong>It only runs one way.</strong> The provision carries Labagator's identity <em>as labels written by the flow</em>; Labagator does not carry the provision's. <code>workshop_name</code> is null on <strong>160 of 226</strong> sessions, so a join attempted from the Labagator side finds seven sessions where the Babylon side finds twenty-nine.</li>
+  <li><strong><code>session-start</code> is UTC and every other field is local.</strong> A provision labelled <code>session-start: 1600</code> belongs to the Labagator session whose <code>start_time</code> is <code>08:00:00</code>. Every other hop is verbatim; this one needs a −8 h conversion, and a naive join on it returns nothing and looks like the data is missing.</li>
+</ul>
+
+<h4>What the chain proves that names cannot: whether the assets are actually gone</h4>
+<p>The 20 linked sessions cover 1,379 provisioned assets. Resolving each asset's namespace on the fleet answers the question neither system records:</p>
+
+<table>
+  <thead><tr><th>Demolition status</th><th class="num">Sessions</th><th class="num">Assets</th><th class="num">Still present</th><th>Reading</th></tr></thead>
+  <tbody>
+    <tr><td><code>completed</code></td><td class="num">16</td><td class="num">1,141</td><td class="num">507 · 44%</td><td>Eight removed everything, six removed nothing, two removed most</td></tr>
+    <tr><td><code>failed</code></td><td class="num">3</td><td class="num">178</td><td class="num">45 · 25%</td><td>Left 44 of 47, 1 of 1, and 0 of 130</td></tr>
+    <tr><td><code>unknown</code></td><td class="num">1</td><td class="num">60</td><td class="num">60 · 100%</td><td>Never reported, never removed</td></tr>
+    <tr class="sum"><td>Total</td><td class="num">20</td><td class="num">1,379</td><td class="num">612 · 44%</td><td>The floor is 44% as clean as the teardown status suggests</td></tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <strong>Six "completed" teardowns removed every asset... and six removed none</strong>
+  <p>Of the 16 <code>completed</code> sessions, eight deleted all of their assets, six deleted none, and two deleted most. <code>completed</code> is a statement about a playbook run, not about the floor. In the six that kept everything — <code>lb2047a</code>, <code>lb2047c</code>, <code>lb2047d</code>, <code>lb2062a</code>, <code>lb2062b</code>, <code>lb1063</code>, 480 assets between them — Labagator still lists the session as <code>ready</code>, meaning live, and the asset agrees with Labagator. Demolition was pointed at workshops that were still in use and recorded success. Nothing in either payload can distinguish that from a teardown that genuinely worked; only the asset can.</p>
+</div>
+
+<p>The chain is also the reason a comparison built on names cannot be repaired into one built on identities. Babylon deletes the Workshop and WorkshopProvision when a workshop is torn down. Today <strong>35 provisions</strong> survive, all in the four <code>event-56-*</code> namespaces on <code>ocp-us-west-2</code> — one event's worth. The key is exact, and it expires.</p>
+
+<h3>What the comparison looks like without the Babylon key</h3>
+
+<h4>What each system is authoritative for</h4>
+<table>
+  <thead><tr><th>Question</th><th>Labagator</th><th>Demolition</th><th>Answerable today</th></tr></thead>
+  <tbody>
+    <tr><td>What was scheduled, for which room and window</td><td>Yes — <code>lab_code</code>, <code>session_date</code>, <code>start_time</code>, <code>room</code>, <code>attendees</code></td><td>No</td><td><span class="pill p-ok">Labagator</span></td></tr>
+    <tr><td>Was a destroy requested</td><td>Yes — <code>destroy_initiated</code>, <code>destroy_time_utc</code></td><td>No</td><td><span class="pill p-ok">Labagator</span></td></tr>
+    <tr><td>Did a teardown attempt actually run</td><td>No</td><td>Yes — <code>status</code>, per-step counts</td><td><span class="pill p-ok">Demolition</span></td></tr>
+    <tr><td>Did teardown succeed</td><td>No — it has no outcome field</td><td>Partly — <code>failed</code> means it stopped, not how far</td><td><span class="pill p-warn">Neither</span></td></tr>
+    <tr><td>Did the assets actually disappear</td><td>Attempted — <code>floor_as_gone</code>/<code>floor_as_total</code>, but 64 of 125 populated records inventory zero assets</td><td>No</td><td><span class="pill p-crit">Neither, reliably</span></td></tr>
+    <tr><td>When did it happen</td><td>Scheduled window only</td><td>Nothing — the payload carries no timestamp at all</td><td><span class="pill p-crit">Nobody</span></td></tr>
+  </tbody>
+</table>
+
+<h4>What the 244 Demolition sessions are actually named</h4>
+<p>Demolition's only identity is free text. It has no <code>lab_code</code>, no event id, no session id, and no timestamps — so the name is the record.</p>
+
+<table>
+  <thead><tr><th>Naming family</th><th class="num">Sessions</th><th>Example</th><th>Parseable</th></tr></thead>
+  <tbody>
+    <tr><td><code>&lt;lab&gt;-ev&lt;NN&gt;-&lt;date&gt;-&lt;window&gt;</code></td><td class="num">43</td><td><code>lb1898-ev56-2026-12-14-15-30-17-30</code></td><td>Fully — lab, date and window</td></tr>
+    <tr><td><code>&lt;Event&gt; / &lt;workload&gt; - &lt;5char&gt;</code></td><td class="num">155</td><td><code>RH1 Day 2 - full stuff / rh1-2027.lb1858-…event-llwqm - cbv6r</code></td><td>Lab plus a 5-character Babylon workspace id</td></tr>
+    <tr><td>Ad-hoc test names</td><td class="num">46</td><td><code>RETEST LB1657 10 capped</code>, <code>SWEEP LB8000 30 seats</code>, <code>WAVE TEST LB8000 15 cap5</code>, <code>BROAD 20261209 sweep-5 …</code></td><td>Lab only, no date or window</td></tr>
+    <tr class="sum"><td colspan="3">Named after a lab code in some form</td><td class="num">241</td></tr>
+  </tbody>
+</table>
+
+<h4>Join yield</h4>
+<p>Two independent joins were attempted. The 5-character token is the Babylon workspace id: Labagator carries it inside <code>workshop_name</code> as <code>.event-cbv6r</code>, Demolition carries the same five characters as the trailing suffix of the name.</p>
+
+<table>
+  <thead><tr><th>Join</th><th>Key</th><th class="num">Pairs</th><th>Why it fails elsewhere</th></tr></thead>
+  <tbody>
+    <tr><td>Workspace token</td><td><code>event-&lt;5char&gt;</code> in Labagator <code>workshop_name</code> ↔ trailing suffix in Demolition name</td><td class="num">55</td><td>Only 66 of 226 Labagator sessions carry a <code>workshop_name</code>, and 89 Demolition names carry no token</td></tr>
+    <tr><td>Schedule</td><td><code>lab_code</code> + <code>session_date</code> + <code>start_time</code> ↔ parsed name</td><td class="num">26</td><td>Only the 43 sweep-named sessions are parseable; 17 of those have a multi-asset lab (<code>LB2047A–D</code>, <code>LB2062A/B</code>, <code>LB2075</code>, <code>LB2081A–C</code>) that Labagator holds as a single parent code</td></tr>
+    <tr class="sum"><td colspan="2">Total linked · 33% of 244</td><td class="num">81</td><td>163 Demolition sessions cannot be tied to any Labagator session</td></tr>
+  </tbody>
+</table>
+
+<p>In the other direction, the 81 pairs cover only <strong>55 of Labagator's 226 sessions</strong>. Of the 156 RH1-named Demolition sessions, 55 link to a Labagator record; the rest are tests, retests and sweeps against labs whose Labagator session was never created.</p>
+
+<h4>Where the two records agree, on the 81 linked pairs</h4>
+<table>
+  <thead><tr><th>Labagator session status</th><th>Demolition session status</th><th class="num">Pairs</th><th>Reading</th></tr></thead>
+  <tbody>
+    <tr><td><code>destroyed</code></td><td><code>completed</code></td><td class="num">17</td><td>Agreement — scheduled, torn down, confirmed</td></tr>
+    <tr><td><code>ready</code></td><td><code>failed</code></td><td class="num">10</td><td>Consistent — teardown tried and failed, assets stay up</td></tr>
+    <tr><td><code>ready</code></td><td><code>running</code></td><td class="num">2</td><td>Consistent — teardown in progress</td></tr>
+    <tr><td><code>deploying</code></td><td><code>failed</code></td><td class="num">1</td><td>Consistent</td></tr>
+    <tr><td><code>destroyed</code></td><td><code>failed</code></td><td class="num">21</td><td><strong>Contradiction</strong> — Labagator records the session as gone; Demolition records the teardown failing</td></tr>
+    <tr><td><code>destroyed</code></td><td><code>running</code></td><td class="num">8</td><td><strong>Contradiction</strong> — Labagator is ahead of the teardown it is reporting</td></tr>
+    <tr><td><code>ready</code></td><td><code>completed</code></td><td class="num">20</td><td><strong>Contradiction</strong> — Demolition tore it down; Labagator still shows it up</td></tr>
+    <tr><td><code>deploying</code></td><td><code>completed</code></td><td class="num">1</td><td><strong>Contradiction</strong></td></tr>
+    <tr><td><code>destroyed</code></td><td><code>unknown</code></td><td class="num">1</td><td>Unresolved — Demolition never reported</td></tr>
+    <tr class="sum"><td colspan="2">Consistent 30 · contradictory 50 · unresolved 1</td><td class="num">81</td><td>Only 21% of linked pairs are confirmed by both sides</td></tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <strong>The disagreements are structural, not just stale</strong>
+  <p>Labagator sets <code>status = destroyed</code> from its own floor delete, without waiting for or reading Demolition's result — that is why 21 sessions it calls gone failed their teardown. In the other direction, nothing ever moves a Labagator session from <code>ready</code> to <code>destroyed</code> on a Demolition <code>completed</code>, which is why 21 sessions it calls live have already been torn down. Neither system consumes the other's outcome, so no amount of re-reading the data will reconcile them.</p>
+</div>
+
+<h4>Labagator contradicts itself on 12 sessions</h4>
+<p>The status field and the lifecycle flags are written by different paths and are not reconciled. Across all 226 sessions:</p>
+<table>
+  <thead><tr><th>Combination</th><th class="num">Sessions</th><th>Reading</th></tr></thead>
+  <tbody>
+    <tr><td><code>status=ready</code> + <code>destroy_initiated</code> + <code>floor_delete_outcome=deleted</code></td><td class="num">11</td><td>Destroyed, deleted, and still reported ready</td></tr>
+    <tr><td><code>status=deploying</code> + <code>floor_delete_outcome=deleted</code></td><td class="num">1</td><td>Deleted before it finished deploying</td></tr>
+    <tr><td><code>status=planned</code> + <code>floor_delete_outcome=deleted</code></td><td class="num">59</td><td>Deleted without ever being deployed</td></tr>
+    <tr><td><code>status=destroyed</code> + <code>deploy_complete=false</code></td><td class="num">9</td><td>Destroyed something that never deployed</td></tr>
+    <tr><td><code>status=planned</code> + no deploy, no destroy, no delete</td><td class="num">80</td><td>Genuinely untouched</td></tr>
+    <tr class="sum"><td colspan="2">Contradictory rows above</td><td class="num">21</td></tr>
+  </tbody>
+</table>
+
+<h4>Demolition's <code>failed</code> mostly means "never started"</h4>
+<p>This matters for interpretation: a failed teardown is usually not a half-destroyed workshop.</p>
+<table>
+  <thead><tr><th>Status</th><th class="num">Sessions</th><th class="num">With a result</th><th class="num">Passed ≥1 step</th><th>Reading</th></tr></thead>
+  <tbody>
+    <tr><td><code>completed</code></td><td class="num">109</td><td class="num">94</td><td class="num">72</td><td>Real teardown work, reported</td></tr>
+    <tr><td><code>failed</code></td><td class="num">99</td><td class="num">99</td><td class="num">7</td><td>92 stopped on step one. Two carry <code>dispatch_error</code> — the agent never ran</td></tr>
+    <tr><td><code>unknown</code></td><td class="num">22</td><td class="num">1</td><td class="num">1</td><td>No result ever reported — silent sessions</td></tr>
+    <tr><td><code>running</code></td><td class="num">14</td><td class="num">0</td><td class="num">0</td><td>No result yet, and no timestamp to say for how long</td></tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <strong>The one comparison number to carry into RH1 planning</strong>
+  <p>Of the 43 scheduled sweep sessions (event <code>ev52</code> on 9 December, <code>ev56</code> on 14–15 December), Demolition completed 27, failed 12 and never reported on 4. <strong>Eight of those 12 failures are recorded in Labagator as <code>floor_delete_outcome = deleted</code></strong>, with the session status set accordingly. A reviewer reading Labagator alone would conclude the floor was clean. It was not.</p>
+</div>
+
+<h4>What has to exist before the comparison is a capability rather than an exercise</h4>
+<ol>
+  <li><strong>Someone has to read the key that already exists.</strong> Not mint a new one: persist (workshop name, workshop id, handle guid, <code>labagator.redhat.com/*</code> labels) from <code>ocp-us-west-2</code> on every collection cycle. Thirty-five provisions and 1,541 claims is a small read, and once the tuple is stored the identity survives Babylon deleting the objects — which is the only reason this is a limitation at all.
+  </li>
+  <li><strong>Timestamps on the Demolition payload.</strong> <code>created_at</code>, <code>started_at</code>, <code>finished_at</code>. Without them, a <code>running</code> session cannot be aged, a <code>failed</code> one cannot be ordered against a redeploy, and no comparison can say which record is newer.</li>
+  <li><strong>Structured fields instead of names.</strong> <code>lab_code</code>, <code>event_id</code> and <code>session_date</code> as fields, so the 155 event-named and 46 ad-hoc sessions stop being unlinkable — and so a teardown run can be matched to the 43 scheduled sweeps without parsing.</li>
+  <li><strong>An asset count on the Demolition result.</strong> <code>resources_found</code> and <code>resources_deleted</code> per session. Six of the sixteen <code>completed</code> sessions above deleted nothing; a payload that reports zero deletions cannot be recorded as success.</li>
+  <li><strong>One writer of session status.</strong> Either Labagator's <code>status</code> is driven by Demolition's outcome, or the two are shown side by side and never merged. Keeping both and reconciling neither is what produces the 50 contradictions above.</li>
+</ol>
+<p>Items 1 and 2 are small and belong on the same change as the <code>X-API-Key</code> wiring. Items 3–5 are the ones that make the comparison durable.</p>
+
+<div class="callout info">
+  <strong>The comparison is reproducible</strong>
+  <p>Every figure in this section comes from <code>rh1-labagator-demolition-compare.py</code>, which reads both APIs through <code>oc exec</code> and runs three joins in one pass: the exact Babylon join (workshop-provision and workshop-id labels, <code>session-start</code> converted from UTC), the asset-existence check against the <code>sandbox-*</code> namespaces on ocpv01–09, and the naming fallback. Run it again after any change to either system instead of re-deriving this by hand; <code>--json</code> emits the same result for a pipeline, and <code>--no-babylon</code> runs the naming comparison alone when the ocp-us-west-2 objects are unreachable. It takes under a minute.</p>
+</div>
+
+<h2 id="review">10 · The review structure</h2>
+<h3>Five planes, in order of decision value</h3>
+
+<table>
+  <thead><tr><th>#</th><th>Plane</th><th>Question it answers</th><th>Artifact</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><strong>AAP</strong></td><td>Which labs fail, on which action, and how long until they fail?</td><td>Failures by (workload, action) with elapsed-time buckets. ~1,000 s means VM never launched; 45–90 s means guest API unreachable.</td></tr>
+    <tr><td>2</td><td><strong>Sandbox cluster</strong></td><td>Why did the VM not start?</td><td>Pending VMIs <em>with their Ready/Synchronized condition messages</em>, grouped. Today that table reads "14 of 14: network definition missing in scale namespace".</td></tr>
+    <tr><td>3</td><td><strong>Guest clusters</strong></td><td>What is still holding capacity?</td><td>Namespaces with live VMs past expected lifetime, and whether a destroy was attempted.</td></tr>
+    <tr><td>4</td><td><strong>StarGate</strong></td><td>Can we see and name it?</td><td>Episodes vs rows, and the share of failures landing in <code>unclassified</code>.</td></tr>
+    <tr><td>5</td><td><strong>Labagator ↔ Demolition</strong></td><td>Did the teardown we scheduled actually run, and did it work?</td><td>The 20 sessions Babylon's <code>workshop-id</code> joins exactly, each with its assets checked on the floor, plus the 81 naming-based pairs as the fallback for everything Babylon no longer holds.</td></tr>
+  </tbody>
+</table>
+
+<p>Reading it in this order matters: plane 1 tells you the blast radius, plane 2 tells you the cause, plane 3 tells you the residue, plane 4 tells you whether the platform will catch it next time, and plane 5 tells you whether the cleanup RH1 depends on can be verified at all. Reporting plane 1 alone is what produced the current confusion — 202 failures with no cause.</p>
+
+<h4>Decisions this review has to produce</h4>
+<ol>
+  <li>Who owns the CNV scale defect, and is the fix the namespace copy or the cross-namespace reference?</li>
+  <li>Does RH1 need base-namespace-only scaling, or is scale-out a hard requirement? If hard, this blocks.</li>
+  <li>Which system is authoritative for teardown — Demolition, floor delete, or both — and what happens when they disagree? They disagree on 50 of the 81 naming-linked sessions, and on the floor: of 1,141 assets behind 16 <code>completed</code> teardowns, 507 were still present.</li>
+  <li>Who persists the Babylon identity tuple — workshop name, <code>workshop-id</code>, handle guid, Labagator labels — given that Babylon deletes the Workshop and WorkshopProvision when a workshop is torn down? The key is exact today and lasts one event. Nothing else in this review is time-limited in that way.</li>
+  <li>When do the 154 <code>planning</code> labs transition to <code>ready</code>, and who owns that?</li>
+</ol>
+
+<h2 id="fixes">11 · Fix order</h2>
+
+<p>Nine changes, in the order they have to happen. One blocks RH1 outright; three make the platform able to name the next failure without a human reading VMI conditions by hand; the rest determine whether teardown can be verified at all. Each entry states the change, where it lands, who owns it, and how it is verified — a fix with no verification is a claim, not a fix.</p>
+
+<table>
+  <thead><tr><th>#</th><th>Fix</th><th>Owner</th><th>Blocks RH1?</th><th>Effort</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>Network definition available to scale namespaces</td><td>agnosticd-v2 CNV provider</td><td><span class="pill p-crit">Yes</span></td><td>Small, upstream</td></tr>
+    <tr><td>2</td><td>Demolition integration key wired into StarGate (<code>X-API-Key</code>)</td><td>StarGate</td><td>No — but teardown is unobservable without it</td><td>Secret ref + header</td></tr>
+    <tr><td>3</td><td>Persist the Babylon WorkshopProvision / ResourceClaim identity</td><td>StarGate</td><td>No — but the exact join dies with the objects</td><td>Small read, new table</td></tr>
+    <tr><td>4</td><td>Structured identity and timestamps on the Demolition payload, plus resource counts</td><td>Demolition</td><td>No — but the comparison stays manual without it</td><td>Small, one serializer</td></tr>
+    <tr><td>5</td><td><code>collect_vmi</code> retains <code>conditions[].message</code>; add a Multus/NAD failure class</td><td>StarGate</td><td>No — but the next occurrence names itself</td><td>Small, testable</td></tr>
+    <tr><td>6</td><td>Guest-API-unreachable destroy handling (LB1898 leak)</td><td>agnosticd-v2 / Demolition</td><td>No</td><td>Medium</td></tr>
+    <tr><td>7</td><td>Episode-level dedupe in review queries</td><td>StarGate</td><td>No</td><td>Query change</td></tr>
+    <tr><td>8</td><td>Labagator <code>status</code> → <code>ready</code> for RH1 labs; populate <code>labagator_status</code>; one writer of session status</td><td>Labagator / catalog owners</td><td>Yes, if RH1 runs from catalog</td><td>Process, not code</td></tr>
+    <tr><td>9</td><td>Decide auto-stop policy for RH1 sessions</td><td>Event owners</td><td>No</td><td>Policy</td></tr>
+  </tbody>
+</table>
+
+<h3>What each fix actually changes</h3>
+
+<div class="fix">
+  <h4><span class="n">1</span>Make the network definition exist where the worker VMs are created</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>When the CNV provider creates scale namespace <code>sandbox-&lt;guid&gt;-&lt;n&gt;-ocp4-cluster</code>, also create the <code>NetworkAttachmentDefinition</code> <code>cluster-&lt;guid&gt;-openshift</code> inside it, with the same spec as the copy already present in <code>sandbox-&lt;guid&gt;-ocp4-cluster</code>. Leave the worker VMI spec untouched.</dd>
+    <dt>Alternative</dt>
+    <dd>Set each worker VMI's <code>networkName</code> to <code>sandbox-&lt;guid&gt;-ocp4-cluster/cluster-&lt;guid&gt;-openshift</code>. KubeVirt accepts a cross-namespace reference, and the NAD is then maintained in one place — but it changes the guest network identity and ties the scale namespace to the base namespace's lifetime. Use this only if the flow cannot create a NAD per namespace.</dd>
+    <dt>Lands in</dt>
+    <dd>agnosticd-v2, the CNV provider / <code>host_ocp4_assisted_scale</code> role. Not StarGate: StarGate only observes the result.</dd>
+    <dt>Effort</dt>
+    <dd>Small. One task that templates the NAD the base namespace already gets, plus a wait for it to be ready before the VMs are created.</dd>
+    <dt>Verify by</dt>
+    <dd>Re-run a scale job and read the VMI phases directly, not the AAP job status: <code>oc get vmi -n sandbox-&lt;guid&gt;-1-ocp4-cluster -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase}{"\n"}{end}'</code>. Every worker <code>Running</code>, a <code>virt-launcher</code> pod exists per VMI, and the AAP scale job finishes in minutes rather than the current 972–1,230 s timeout. The 14 VMIs that report the missing-NAD condition today are the regression set.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">2</span>Authenticate to the Demolition integration endpoint</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>Send <code>X-API-Key</code> on every Demolition integration call, read from secret <code>demolition-prod/demolition-integration</code>, key <code>DEMOLITION_INTEGRATION_API_KEY</code>. Both <code>Authorization: Bearer …</code> and <code>api-key: …</code> were tried against the endpoint and both return 401; <code>X-API-Key</code> is the scheme the integration expects.</dd>
+    <dt>Lands in</dt>
+    <dd><code>api/routers/_shared.py</code>, <code>_fetch_demolition_sessions</code> (header on the request), and <code>deploy/helm/stargate/values-infra01.yaml</code> (secret reference next to <code>STARGATE_DEMOLITION_URL</code>). The pod must run in a namespace allowed to read the <code>demolition-prod</code> secret; the probe already has to run from inside <code>demolition-prod</code> for the same reason.</dd>
+    <dt>Effort</dt>
+    <dd>One secret reference and one header. The rest of the integration is already written and already parses the payload.</dd>
+    <dt>Verify by</dt>
+    <dd><code>_fetch_demolition_sessions</code> returns 200 with a session count equal to what <code>/integration/sessions</code> returns from a <code>demolition-prod</code> pod — 244 at the time of measurement. Before the fix the call 401s, which is why every Demolition figure in this document was collected by hand.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">3</span>Persist the identity Babylon already records, before it deletes it</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>On each collection cycle, read <code>workshopprovisions</code> and <code>resourceclaims</code> from <code>ocp-us-west-2</code> and store one row per (workshop name, <code>workshop-id</code>, <code>workshop-uid</code>, handle <code>guid-x</code>, claim namespace/name, and the <code>labagator.redhat.com/{lab-code,event-id,session-date,session-start}</code> labels). That tuple is the exact join between Labagator, Babylon and Demolition described in §09.</dd>
+    <dt>Lands in</dt>
+    <dd>A Babylon collector — replacing the AnarchySubject-name guessing in <code>collectors/babylon/collect_placement_identity.py</code> — writing to a new table keyed on <code>workshop-id</code>. The babylon worker already carries <code>kubeconfig-ocp-us-west-2</code>, and both resource types are listable with the current service account; only <code>workshops</code> itself is forbidden.</dd>
+    <dt>Effort</dt>
+    <dd>Small read (35 provisions, 1,541 claims today), medium schema work. This is the only fix here whose value grows with the event: the tuples have to be captured while the objects exist.</dd>
+    <dt>Verify by</dt>
+    <dd>Re-run the 29-of-29 join from the <em>stored</em> tuples, not from the live objects, after a workshop has been torn down and Babylon has deleted its Workshop and WorkshopProvision. If the join still resolves the workshop to its Labagator session, its Demolition session and its asset namespace, the identity has outlived the objects — which is the whole point.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">4</span>Make the Demolition payload carry identity, time and counts instead of names</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>Add <code>lab_code</code>, <code>event_id</code> and <code>session_date</code> as fields on the session object; add <code>created_at</code>, <code>started_at</code> and <code>finished_at</code>; add <code>resources_found</code> and <code>resources_deleted</code> to the result. Keep the name field as-is for humans.</dd>
+    <dt>Lands in</dt>
+    <dd>The coordinator API's session model and serializer. No consumer has to change: the current payload has no timestamps at all, so nothing downstream can be depending on them.</dd>
+    <dt>Effort</dt>
+    <dd>Small. Three identity fields, three timestamps, two counters.</dd>
+    <dt>Verify by</dt>
+    <dd>All 244 sessions carry the three identity fields and non-null timestamps, including the 201 whose names are ad-hoc (<code>RETEST LB1657 10 capped</code>, <code>SWEEP LB8000 30 seats</code>, bare <code>LB####</code>). <code>resources_deleted = 0</code> must not be recordable as <code>completed</code>: six of the sixteen completed sessions measured in §09 deleted nothing.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">5</span>Stop discarding the one field that explains a pending VMI</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>Keep <code>status.conditions[]</code> (type, status, reason, message) on collected VMIs, and add a failure class keyed on <code>failed to locate network attachment definition</code> so a Multus/NAD failure is named rather than inferred. The same collector should classify the other recurring condition texts it already fetches and drops.</dd>
+    <dt>Lands in</dt>
+    <dd><code>collectors/openshift/collect_resource_state.py</code>, <code>collect_vmi()</code>, plus the failure-class enumeration used by the review queries.</dd>
+    <dt>Effort</dt>
+    <dd>Small and testable: a fixture VMI with the message above must round-trip into a named class.</dd>
+    <dt>Verify by</dt>
+    <dd>Re-collect against ocpv01's pending VMIs and confirm they land in the NAD class instead of <code>unclassified</code>. Today 137 of 211 fleet failures in a 48-hour window (65%) are unclassified precisely because this field is dropped; after the change the count should fall by the number of pending-VMI rows in that window.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">6</span>Treat an unreachable guest API as a teardown outcome, not a retry loop</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>When the destroy job fails on <code>NewConnectionError</code> against <code>api.cluster-*.dyn.redhatworkshops.io</code>, stop retrying and classify the asset as <em>unreachable</em>. The asset then goes to namespace deletion rather than to a guest-level destroy that cannot succeed. The VMs are inside the sandbox namespace, so they are removable without the guest API.</dd>
+    <dt>Lands in</dt>
+    <dd>The agnosticd-v2 destroy playbook (fail fast on connection error) and Demolition's error classification (an <code>unreachable</code> outcome distinct from <code>failed</code>).</dd>
+    <dt>Effort</dt>
+    <dd>Medium — the classification is easy, the deletion path needs to be safe against a guest that is merely slow rather than gone.</dd>
+    <dt>Verify by</dt>
+    <dd>Reproduce the LB1898 path: force a destroy against an unreachable guest API and confirm the <code>sandbox-&lt;guid&gt;-ocp4-cluster</code> namespace is gone within the retry budget. The measured failure left <code>sandbox-lkdxp-ocp4-cluster</code> holding 11 running VMs 135 minutes after the destroy failed.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">7</span>Count failure episodes, not failure rows</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>Collapse collected failure rows into episodes by (lab, guid, action, contiguous time window) before they are counted in the review, and report both numbers. A retry loop currently turns one broken provision into a dozen rows.</dd>
+    <dt>Lands in</dt>
+    <dd>The review queries behind the platform summary; not the collector, which should keep recording every observation.</dd>
+    <dt>Effort</dt>
+    <dd>A query change, no schema change.</dd>
+    <dt>Verify by</dt>
+    <dd>On the same 6-hour fleet window, the endpoint reports 274 episodes against 926 rows, matching a manual group-by. Any future count that quotes rows must quote the episode count beside it.</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">8</span>One writer for session status, and a status that reflects the floor</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>Move the 154 <code>planning</code> labs to <code>ready</code> for RH1 where the catalog is in fact usable; populate <code>labagator_status</code> from the Demolition outcome; and choose one writer for session status. Either Labagator's <code>status</code> is driven by Demolition, or the two are displayed side by side and never merged — but not both kept and neither reconciled.</dd>
+    <dt>Lands in</dt>
+    <dd>Labagator's catalog lifecycle and its session-status update path; the catalog owners own the data, StarGate only reads it.</dd>
+    <dt>Effort</dt>
+    <dd>Process, not code — which is why it is the item most likely to slip.</dd>
+    <dt>Verify by</dt>
+    <dd>Zero RH1 labs left in <code>planning</code>; no session row where <code>status = ready</code> and <code>floor_delete_outcome = deleted</code> (21 such self-contradictions today, including 11 <code>ready</code>+deleted and 1 <code>deploying</code>+deleted).</dd>
+  </dl>
+</div>
+
+<div class="fix">
+  <h4><span class="n">9</span>Decide whether RH1 sessions stop themselves</h4>
+  <dl>
+    <dt>Change</dt>
+    <dd>Decide, per event, whether RH1 room sessions get <code>auto_stop_enabled</code>. Today it is false on 53 sessions and unset on 19, and <strong>never true on any RH1 session</strong> — teardown is entirely manual or Demolition-driven. If the answer is yes, the value has to be set at schedule time, not patched afterwards.</dd>
+    <dt>Lands in</dt>
+    <dd>The event's Labagator scheduling configuration, owned by the event owners.</dd>
+    <dt>Effort</dt>
+    <dd>Policy. The mechanism already exists and is already read by StarGate.</dd>
+    <dt>Verify by</dt>
+    <dd>The decision is recorded against the event, and every new RH1 session carries an explicit value. If enabled, a session past its end time transitions without an operator touching it — measurable as the count of RH1 sessions holding VMIs more than an hour past <code>end_time</code>, which is not currently zero.</dd>
+  </dl>
+</div>
+
+<div class="callout info">
+  <strong>What is not in this list</strong>
+  <p>Items 1 and 6 cannot be done in StarGate. Item 1 blocks RH1 and belongs to the agnosticd-v2 CNV provider; item 6 is a teardown-path change shared between the destroy playbook and Demolition. Everything else is small, and items 2, 3 and 5 are the ones that convert this review from a one-off measurement into something the platform can repeat on its own.</p>
+</div>
+
+<div class="callout info">
+  <strong>Also in flight</strong>
+  <p>Six StarGate pull requests are open and unmerged, none of which touch the CNV defect: bounded lab-detail queries (#310, fixes a 500 on the lab page), lab identity dictionary (#312), AAP namespace capture (#311), canary final guard (#309), config log for scheduler revisions 18–19 (#313), and the 24-hour evaluation window (#314). They are independent of this review and cannot make RH1 provisioning succeed.</p>
+</div>
+
+<footer>
+  <p>Compiled 14 December 2026 from live reads of the AAP event0 and event1 controllers, the ocpv01–ocpv09 Kubernetes APIs, the Babylon objects on ocp-us-west-2, the StarGate production database, the Labagator API and the Demolition coordinator API. All figures are point-in-time measurements over the stated windows; no values are modelled or extrapolated. The Labagator/Demolition comparison — the Babylon identity join, the asset-existence check and the naming fallback — is regenerated by <code>rh1-labagator-demolition-compare.py</code>.</p>
+</footer>
+
+</div>
+</body>
+</html>

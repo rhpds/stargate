@@ -185,15 +185,19 @@ def admin_scheduler_status():
     if hasattr(_shared._scheduler, "_babylon_result") and _shared._scheduler._babylon_result:
         br = _shared._scheduler._babylon_result
         if "error" not in br:
-            pools = br.get("pools", {})
-            prov = br.get("provisioning", {})
+            # Same contract as the dashboards: a collector block that came back as
+            # `{"error": ...}` is unknown, not zero. `.get("total_pools", 0)` here said
+            # "0 pools" about a query that never ran.
+            pools = _shared.pools_summary(br)
+            prov = _shared.provisioning_summary(br)
+            pools_observed = pools["total_pools"] is not None
             babylon = {
-                "total_pools": pools.get("total_pools", 0),
-                "exhausted": len(pools.get("exhausted", [])),
-                "low": len(pools.get("low", [])),
-                "total_subjects": prov.get("total", 0),
-                "started": prov.get("started", 0),
-                "failed": prov.get("failed", 0),
+                "total_pools": pools["total_pools"],
+                "exhausted": len(pools["exhausted"] or []) if pools_observed else None,
+                "low": len(pools["low"] or []) if pools_observed else None,
+                "total_subjects": prov["total"],
+                "started": prov["started"],
+                "failed": prov["failed"],
             }
 
     # Include latest scan snapshot per cluster (from scan-history files)

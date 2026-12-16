@@ -4,7 +4,7 @@ import hashlib
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -405,17 +405,22 @@ def get_evaluation_history(
     ``lab_codes`` queries several identities at once — the same workload is
     recorded under different names by different collectors (Babylon slug, AAP
     job title, per-instance subject name), and one page has to show them all.
+
+    Newest-first ids come from the covering index and only those rows are
+    hydrated (see ``_newest_evaluation_ids``): a workload whose evaluations are
+    old must not make the planner walk the primary-key index backward.
     """
-    query = db.query(EvaluationRecord)
-    if lab_codes:
-        query = query.filter(EvaluationRecord.lab_code.in_(lab_codes))
-    else:
-        query = query.filter(EvaluationRecord.lab_code == lab_code)
-    if stage_id:
-        query = query.filter(EvaluationRecord.stage_id == stage_id)
-    if cluster_name:
-        query = query.filter(EvaluationRecord.cluster_name == cluster_name)
-    records = query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+    ids = _newest_evaluation_ids(
+        db, limit=limit, lab_code=lab_code, lab_codes=lab_codes,
+        stage_id=stage_id, cluster_name=cluster_name,
+    )
+    if not ids:
+        return []
+    by_id = {
+        r.id: r
+        for r in db.query(EvaluationRecord).filter(EvaluationRecord.id.in_(ids)).all()
+    }
+    records = [by_id[i] for i in ids if i in by_id]
     return [
         {
             "run_id": r.run_id,
@@ -430,16 +435,122 @@ def get_evaluation_history(
     ]
 
 
+def _identity_list(
+    lab_code: Optional[str], lab_codes: Optional[List[str]]
+) -> List[str]:
+    """The identities to query for one workload, de-duplicated.
+
+    The detail page resolves a slug to every name its evaluations are stored
+    under (see ``_evaluation_lab_codes``) and passes that list as ``lab_codes``.
+    The helper issues one query per entry, so a repeated entry is a wasted
+    round trip, and in the count paths it would double-count.
+    """
+    identities = [code for code in (lab_codes or []) if code]
+    if not identities and lab_code:
+        identities = [lab_code]
+    return list(dict.fromkeys(identities))
+
+
+def _newest_evaluation_ids(
+    db: Session,
+    *,
+    limit: int,
+    lab_code: Optional[str] = None,
+    lab_codes: Optional[List[str]] = None,
+    stage_id: Optional[str] = None,
+    cluster_name: Optional[str] = None,
+    outcome: Optional[str] = None,
+) -> List[int]:
+    """Ids of the newest evaluations matching the filters, newest first.
+
+    Two things keep this bounded on a 9.4M-row ``evaluations`` table, and both
+    are load-bearing:
+
+    It projects only ``id``. ``(lab_code, outcome, id)`` covers that, so the
+    planner sorts a few hundred index tuples instead of reading heap rows that
+    carry a full ``message`` and ``criteria_results``.
+
+    And it asks for one identity at a time rather than putting all of them in
+    one ``IN`` list. With an ``IN`` list the plan degrades to a backward
+    primary-key scan with the identity list as a filter: Postgres walks ids
+    descending, testing each row, and stops only once it has found ``limit``
+    matches. How far back that is depends entirely on how recently the workload
+    was evaluated — for a dormant workload it walks millions of rows.
+
+    Measured 2026-12-14 on the Lab Detail page for ``ocp-virt-roadshow-2026``
+    (74 identities, 1,652 evaluations, 9.4M rows): the whole-row ``IN`` query
+    cancelled at the 30 s statement timeout, and because that killed the
+    transaction every later query in the request failed too, so the page 500'd.
+    The id-only ``IN`` query still took 1.0-9.8 s (backward pkey scan, warm and
+    cold cache), whereas the same 74 identities asked one at a time cost 1.1 s
+    total and every plan was an index range scan on ``lab_code``.
+    """
+    if limit <= 0:
+        return []
+
+    identities = _identity_list(lab_code, lab_codes)
+
+    def _with_filters(query):
+        if stage_id:
+            query = query.filter(EvaluationRecord.stage_id == stage_id)
+        if cluster_name:
+            query = query.filter(EvaluationRecord.cluster_name == cluster_name)
+        if outcome:
+            query = query.filter(EvaluationRecord.outcome == outcome)
+        return query
+
+    # No lab filter at all (cluster-wide or global queries) — one bounded query
+    # is the same shape as any single identity.
+    if not identities:
+        query = _with_filters(db.query(EvaluationRecord.id))
+        return [
+            row[0]
+            for row in query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+        ]
+
+    ids: List[int] = []
+    for identity in identities:
+        query = _with_filters(
+            db.query(EvaluationRecord.id).filter(
+                EvaluationRecord.lab_code == identity
+            )
+        )
+        ids.extend(
+            row[0]
+            for row in query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+        )
+    ids.sort(reverse=True)
+    return ids[:limit]
+
+
 def count_evaluations(
     db: Session,
     lab_code: Optional[str] = None,
     cluster_name: Optional[str] = None,
     lab_codes: Optional[List[str]] = None,
+    since: Optional[datetime] = None,
 ) -> int:
     """Count evaluations for a lab (all identities when ``lab_codes`` given).
 
-    The detail page labels this "Total Evals"; it must not be the length of a
-    capped history list (that reported 50 for a workload with 250).
+    The detail header shows this beside a pass rate and a last-evaluated time; it
+    must not be the length of a capped history list (that reported 50 for a
+    workload with 250).
+
+    ``since`` bounds the count to a trailing window, and the detail page passes
+    one. An all-time count is exact but unbounded: every row the workload ever
+    wrote is a row Postgres has to visit, so its cost grows with the ledger, not
+    with the question. Measured 2026-12-14 on the ledger (9.4M rows, statement
+    timeout 30 s) with the 471 identities the page resolves for ``agd-v2``:
+    15.8 s all-time against 10 ms for the trailing 24 h, 2.3 s of it cold — the
+    window is answered from ``(lab_code, evaluated_at)``. ``zt-rhel`` (272
+    identities) was 2.56 s against 8 ms.
+
+    Counted with one ``IN`` list, unlike the newest-N queries: there is no
+    ``ORDER BY id`` here for the planner to satisfy by walking the primary key,
+    so it answers from the ``lab_code`` index entry and the cost is the number
+    of matching rows. Measured 2026-12-14: 1.3 s in one ``IN`` list, versus
+    4.2 s as separate per-identity counts. Callers that genuinely need the
+    all-time number pass no ``since`` and accept the seconds.
     """
     query = db.query(EvaluationRecord)
     if lab_codes:
@@ -448,6 +559,8 @@ def count_evaluations(
         query = query.filter(EvaluationRecord.lab_code == lab_code)
     if cluster_name:
         query = query.filter(EvaluationRecord.cluster_name == cluster_name)
+    if since is not None:
+        query = query.filter(EvaluationRecord.evaluated_at >= since)
     return query.count()
 
 
@@ -458,19 +571,27 @@ def get_failure_class_frequency(
     limit: int = 100,
     lab_codes: Optional[List[str]] = None,
 ) -> dict:
-    """Count failure class occurrences, optionally scoped to lab or cluster."""
-    query = db.query(EvaluationRecord).filter(EvaluationRecord.outcome == "fail")
-    if lab_codes:
-        query = query.filter(EvaluationRecord.lab_code.in_(lab_codes))
-    elif lab_code:
-        query = query.filter(EvaluationRecord.lab_code == lab_code)
-    if cluster_name:
-        query = query.filter(EvaluationRecord.cluster_name == cluster_name)
-    records = query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+    """Count failure class occurrences, optionally scoped to lab or cluster.
 
+    Reads the newest ``limit`` failures — the ids come from the covering index
+    (see ``_newest_evaluation_ids``) and only ``failure_class`` is hydrated, so
+    the page's failure distribution cannot drag a whole-row scan through the
+    primary-key index.
+    """
+    ids = _newest_evaluation_ids(
+        db, limit=limit, lab_code=lab_code, lab_codes=lab_codes,
+        cluster_name=cluster_name, outcome="fail",
+    )
+    if not ids:
+        return {}
+    rows = (
+        db.query(EvaluationRecord.failure_class)
+        .filter(EvaluationRecord.id.in_(ids))
+        .all()
+    )
     counts: dict = {}
-    for r in records:
-        fc = r.failure_class or "unclassified"
+    for (failure_class,) in rows:
+        fc = failure_class or "unclassified"
         counts[fc] = counts.get(fc, 0) + 1
     return counts
 
@@ -482,15 +603,17 @@ def get_last_passing_run(
     lab_codes: Optional[List[str]] = None,
 ) -> Optional[dict]:
     """Find the most recent passing evaluation for a lab."""
-    query = db.query(EvaluationRecord)
-    if lab_codes:
-        query = query.filter(EvaluationRecord.lab_code.in_(lab_codes))
-    else:
-        query = query.filter(EvaluationRecord.lab_code == lab_code)
-    query = query.filter(EvaluationRecord.outcome == "pass")
-    if stage_id:
-        query = query.filter(EvaluationRecord.stage_id == stage_id)
-    record = query.order_by(EvaluationRecord.id.desc()).first()
+    ids = _newest_evaluation_ids(
+        db, limit=1, lab_code=lab_code, lab_codes=lab_codes,
+        stage_id=stage_id, outcome="pass",
+    )
+    if not ids:
+        return None
+    record = (
+        db.query(EvaluationRecord)
+        .filter(EvaluationRecord.id == ids[0])
+        .first()
+    )
     if not record:
         return None
     return {
@@ -662,6 +785,11 @@ def refresh_pipeline_stages(db: Session) -> None:
 def refresh_lab_eval_summary(db: Session) -> None:
     from db.summary_refresh import refresh_labs
     refresh_labs(db, datetime.now(timezone.utc))
+
+
+def refresh_lab_identity_index(db: Session) -> None:
+    from db.summary_refresh import refresh_lab_identities
+    refresh_lab_identities(db, datetime.now(timezone.utc))
 
 
 def get_all_cluster_summaries(db: Session) -> dict:
@@ -839,13 +967,17 @@ def check_db_size_budget(size_bytes: int, budget_gb: int):
     return "ok", pct
 
 
-def get_latest_scan_snapshot(db: Session, scan_type: str, require_complete: bool = False) -> Optional[dict]:
-    """Get the most recent scan snapshot of a given type.
+def _select_latest_scan_record(db: Session, scan_type: str, require_complete: bool = False):
+    """The newest ScanSnapshot row for a type — the one selection rule, in one place.
 
-    require_complete: skip mid-cycle snapshots (data["_cycle_complete"]
-    is False — the worker saves core data before the slower collectors
-    finish). Walks back up to 5 snapshots to find a complete one; falls
-    back to the newest available if none are marked.
+    require_complete: skip mid-cycle snapshots (data["_cycle_complete"] is False —
+    the worker saves core data before the slower collectors finish). Walks back up
+    to 5 snapshots to find a complete one; falls back to the newest available if
+    none are marked.
+
+    Split out from the getters because two callers want different halves of the same
+    row: the data, and the `scanned_at` that says how old it is. Duplicating the
+    query for the second one is how the two would drift.
     """
     from db.models import ScanSnapshot
     query = (
@@ -854,14 +986,32 @@ def get_latest_scan_snapshot(db: Session, scan_type: str, require_complete: bool
         .order_by(ScanSnapshot.scanned_at.desc())
     )
     if not require_complete:
-        record = query.first()
-        return record.data if record else None
+        return query.first()
     for record in query.limit(5).all():
-        data = record.data or {}
-        if data.get("_cycle_complete") is not False:
-            return data
-    record = query.first()
+        if (record.data or {}).get("_cycle_complete") is not False:
+            return record
+    return query.first()
+
+
+def get_latest_scan_snapshot(db: Session, scan_type: str, require_complete: bool = False) -> Optional[dict]:
+    """Get the most recent scan snapshot of a given type (data only)."""
+    record = _select_latest_scan_record(db, scan_type, require_complete)
     return record.data if record else None
+
+
+def get_latest_scan_snapshot_with_timestamp(
+    db: Session, scan_type: str, require_complete: bool = False
+) -> Tuple[Optional[dict], Optional[datetime]]:
+    """Same snapshot as get_latest_scan_snapshot, plus when it was collected.
+
+    `scanned_at` was always on the row and every caller threw it away, so a consumer
+    reading a six-week-old scan had nothing with which to say so. Returns
+    (None, None) when the table is empty.
+    """
+    record = _select_latest_scan_record(db, scan_type, require_complete)
+    if record is None:
+        return None, None
+    return record.data, record.scanned_at
 
 
 def get_scan_timeline(db: Session, scan_type: str, limit: int = 50) -> list:
@@ -1215,6 +1365,17 @@ def save_aap_metrics(db: Session, data: Dict) -> None:
     from db.models import AAPJobMetric
     summary = data.get("summary", {})
     top_errors = data.get("top_errors", [])
+    # `top_error` is one 500-character column, so the role has to travel inside
+    # the string. Without it the stored cause is a task sentence shared by
+    # several roles: on 2026-12-15 the top error for three different labs read
+    # "Stop before creating a Subscription against an unhealthy catalog" for
+    # both an RBAC taint and a genuine catalog failure.
+    top_error = None
+    if top_errors:
+        top = top_errors[0]
+        role = str(top.get("role") or "").strip()
+        error = str(top.get("error") or "").strip()
+        top_error = (f"{role}: {error}" if role else error)[:500] or None
     metric = AAPJobMetric(
         captured_at=datetime.now(timezone.utc),
         total_jobs=summary.get("total_jobs", 0),
@@ -1224,7 +1385,7 @@ def save_aap_metrics(db: Session, data: Dict) -> None:
         success_rate=summary.get("success_rate"),
         provision_sli=summary.get("provision_sli"),
         sli_met=summary.get("sli_met"),
-        top_error=top_errors[0]["error"][:500] if top_errors else None,
+        top_error=top_error,
         by_cluster=data.get("by_cluster"),
         by_lab=data.get("by_lab"),
     )
@@ -1232,9 +1393,29 @@ def save_aap_metrics(db: Session, data: Dict) -> None:
     db.commit()
 
 
+def latest_aap_metric_age(db: Session) -> Optional[float]:
+    """Seconds since the newest stored AAP metric, or ``None`` if there is none.
+
+    ``aap_job_metrics`` is a time series whose only writer is the Babylon
+    worker, so a row that stops arriving is the whole signal. The table sat
+    unchanged from 2026-08-11 to 2026-12-15 — four months — because nothing
+    asked how old the newest row was: the dashboard timeline just rendered an
+    empty window and read as a quiet fleet. Exposing the age lets /health
+    answer the question the timeline could not.
+    """
+    from db.models import AAPJobMetric
+    from sqlalchemy import func
+
+    captured = db.query(func.max(AAPJobMetric.captured_at)).scalar()
+    if captured is None:
+        return None
+    if captured.tzinfo is None:
+        captured = captured.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - captured).total_seconds()
+
+
 def get_aap_timeline(db: Session, hours: int = 24) -> List[Dict]:
     from db.models import AAPJobMetric
-    from datetime import timedelta
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     rows = db.query(AAPJobMetric).filter(AAPJobMetric.captured_at >= cutoff).order_by(AAPJobMetric.captured_at).all()
     return [

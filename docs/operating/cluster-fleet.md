@@ -496,6 +496,94 @@ beneath it). The gauge makes this visible; selecting batches by *oldest
 last-scan* rather than by rotation index is what would make it not happen, and
 that is `#178` — this PR only makes the failure visible.
 
+### Measured 2026-12-14: the ceiling came back with the fleet
+
+The 5-CPU limit was sized for five clusters — 346m used, 12.2% of CFS periods
+throttled on 2026-11-23. Then `ocpv01`, `ocpv02` and `ocpv04` were onboarded,
+which is the scenario the "Capacity" item below predicted: a sixth, seventh and
+eighth worker in the same pod. Measured on 2026-12-14, 2d18h into helm revision
+17, the prediction landed:
+
+| | 2026-11-23 (5 clusters) | 2026-12-14 (8 clusters) |
+|---|---|---|
+| scheduler CPU used | 346m of 5 | **3,991–4,989m of 5** |
+| CFS periods throttled | 12.2% | **42.1%** (1,007,189 / 2,391,599) |
+| CPU denied vs consumed | — | 600,285 s vs 811,522 s over 66.4 h |
+| per-namespace cost `c` | 16.7 s | 11.3 s |
+| api throttling | 19.6% at 1 CPU | 0.04% at 2 CPUs |
+
+Two things are different from November and they point opposite ways.
+
+`c` *improved* (16.7 s → 11.3 s) because the fleet got faster per namespace
+while the pod got busier — every cluster collected at 5.3 namespaces/min
+regardless of size, which at `--tier3 300 --batch 25` is 25 namespaces per 300 s
+interval. That uniform rate is the tell, and it is why the next subsection had
+to correct this one: it was the **interval**, not the pod, setting the rate for
+every cluster including the largest. A sweep is `namespaces x c`, so `ocpv02`'s
+634 namespaces took **2.18 h** against the 2 h target and `/health` reported
+`tier3: stale` for that cluster and no other. `never_scanned` was 0 there — it
+is slow, not blind, and the gauge is right to say so.
+
+The API is no longer implicated: both replicas are throttled in 0.04% of
+periods at the 2-CPU limit raised in November, so the evidence uploads are not
+what is slow. The scheduler is, and the node has the room — 95.5 cores
+allocatable, 10.6 in use. So this is a limit change, not a capacity purchase,
+and `scanner.resources.limits.cpu` goes 5 → 12 (12 rather than the 8 that is
+parity with the old per-worker share, for the peaks that eight parallel cluster
+threads produce).
+
+The lesson from November's table is the one that applies again: the fixed
+resource limit is part of the cadence model, not a constant. At 1 CPU the pod
+was 76% throttled, at 3 it was 50.9%, at 5 it was 12.2%, and on 2026-12-14 it
+goes to 12 because the limit was sized for five workers and there are eight.
+`#306` adds an off-by-default `STARGATE_TIER3_CONCURRENCY`, which overlaps
+collection *waits*; it is not a substitute for the CPU budget and should be
+measured only after the throttle counter is back near zero.
+
+### Measured 2026-12-14, after the limit went to 12: the interval became the floor
+
+Deployed as helm revision 18 at 15:05Z; only the scheduler pod rolled. Nine
+minutes in, from that pod's own cgroup — `cpu.max` now `1200000 100000`,
+`nr_throttled 162 / nr_periods 5,345` = **3.0%** against 42.1% before,
+`usage_usec` 2,127 s over 534 s of wall time = **3.98 of 12 cores**, where the
+old pod sat pinned at 5. In a clean 7.5-minute window after the restart ocpv02
+collected at **5.73 namespaces/min** against 5.27, with a p50 gap between `runs`
+rows of **9.90 s** against 11.3 s. So the throttle is gone and `c` improved
+~12% — and that is all the CPU bought, because the sweep did not move: `/health`
+still reported `ocpv02 sweep_h=2.32`.
+
+The rest of the target was never in the CPU. `--tier3 300 --batch 25` at
+c ≈ 9.9 s is a **248 s** batch, which is *shorter than the interval*, so
+`max(tier3, batch duration)` was the interval and every cluster collected 25
+namespaces per 300 s whatever its size: `ceil(634/25) × 300 s` = 7,800 s =
+2.17 h for ocpv02, with the pod's throughput irrelevant to it. The limit
+change can only move `c`, and `c` was not the term setting the cadence.
+
+| batch | `batch × c` | cadence floor | ocpv02 sweep | per-cluster rate |
+|---|---|---|---|---|
+| 25 | 248 s | **interval**, 300 s | `26 × 300` = 7,800 s = 2.17 h | 5.00 ns/min |
+| **40** | **396 s** | **batch**, 396 s | `16 × 396` = 6,336 s = **1.76 h** | **6.06 ns/min** |
+| 50 | 495 s | batch, 495 s | `13 × 495` = 6,435 s = 1.79 h | 6.06 ns/min |
+
+Hence `batch: 40` — the smallest round batch that clears the interval by a
+margin worth having (1.3x), with the sweep at 1.76 h against the 7,200 s
+target. It stays work-bound until `c` falls below `300/40 = 7.5 s`, so a
+further 24% improvement in per-namespace cost will not silently put the
+interval back in charge. 50 buys nothing: the rate is identical (a batch of 50
+is 50 × 9.9 s either way) and `ceil(634/50)` leaves a partial batch that makes
+the sweep marginally *worse*.
+
+The cost is metadata load, and it is per cluster rather than per pod: 6.06 vs
+5.00 namespaces/min is **21% more collections per hour** — the same namespace
+space swept 21% more often. That is the intended trade (freshness is the
+target), but it is a trade, and it is why the batch is not simply pushed to the
+point where the pod saturates.
+
+What this does *not* buy is any further improvement at `batch 40`. The sweep
+floor is now the work itself, `634 × 9.9 s` = 1.74 h, and no CPU limit or batch
+size moves it: only a cheaper per-namespace collection or overlapping the waits
+inside one (`#306`) does. The target is met with 12% margin, not comfortably.
+
 ## What closing the gap requires
 
 1. **Credentials**: `cluster-reader` kubeconfigs for `ocpv01`, `ocpv02`,
@@ -508,18 +596,22 @@ that is `#178` — this PR only makes the failure visible.
    Do not add clusters by editing one of the two lists.
 3. **Capacity**: this is not free, and the first fix was resources, not code.
    The scheduler ran five workers in one pod with a **1-CPU limit at 76%
-   throttled**; it is now at **5 CPUs / 12% throttled**, which took `c` from
-   33.8 s to 16.7 s and, with tier 3 on its own thread at `--tier3 300`, the
-   ocpv07 sweep from 4.2 h to 1.72 h (see "Measured: the ceiling was real…" and
-   "Measured: what the remaining 15 seconds…"). Three things are still true.
-   Scheduler CPU is no longer the constraint — it sits at ~346m of 5 CPUs while
-   waiting on the **API's** 1 CPU per replica, which is 19.6% throttled and
-   absorbs every cluster's evidence uploads; moving that is the next real lever
-   and it is a build (batched evidence) before it is a limit. Adding three
-   clusters and ~330 labs, two of them CNV-heavy, would put a sixth, seventh and
-   eighth worker into that same pod, and each new cluster adds its evidence
-   stream to the same API. Adding clusters and fixing cadence are still the same
-   job, and the API now shares the ceiling with it.
+   throttled**; it went to **5 CPUs / 12% throttled** on 2026-11-23, which took
+   `c` from 33.8 s to 16.7 s and, with tier 3 on its own thread at
+   `--tier3 300`, the ocpv07 sweep from 4.2 h to 1.72 h (see "Measured: the
+   ceiling was real…" and "Measured: what the remaining 15 seconds…"). Three
+   things are still true.
+   **Correction 2026-12-14:** this item used to say the scheduler's CPU was no
+   longer the constraint and that the API's 1 CPU per replica was. Both halves
+   have since moved: the scheduler went back to being CPU-capped once the fleet
+   reached eight clusters (42.1% of CFS periods throttled at 5 CPUs; limit now
+   12), and the API was raised to 2 CPUs per replica and is throttled in 0.04%
+   of periods, so it is not the constraint either. See "Measured 2026-12-14:
+   the ceiling came back with the fleet".
+   `ocpv01`, `ocpv02` and `ocpv04` were exactly the sixth, seventh and eighth
+   worker this paragraph anticipated, two of them CNV-heavy, and each one added
+   its evidence stream to the same API. Adding clusters and fixing cadence are
+   still the same job.
 
 Until 1–3 are done, treat any fleet-wide statement from StarGate as covering
 roughly three quarters of running labs — and note that the temporal gap

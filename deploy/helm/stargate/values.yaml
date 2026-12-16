@@ -61,25 +61,36 @@ scanner:
   tier1: 300
   tier2: 900
   # Tier 3 runs on its own thread, so the cadence is
-  # max(tier3, batch duration) rather than tick + tier1 + batch. At 600 the
-  # interval *was* the floor and ocpv07 swept in 2.5 h; at 300 the floor was
-  # the batch (25 namespaces at c≈17s is ~400s) and ocpv07 swept in 1.7 h.
-  # By 2026-12-14 c had fallen to ~11s, so a 25-namespace batch is ~283s and
-  # the 300s interval is the floor again: every cluster collects 5.3
-  # namespaces/min, which is fine for the small ones and puts ocpv02's 632
-  # namespaces at 2.2 h against the 2 h target. Batch size cannot fix that
-  # (see STARGATE_TIER3_CONCURRENCY); it only decides whether the interval or
-  # the batch is the floor.
+  # max(tier3, batch duration) rather than tick + tier1 + batch. Two different
+  # things can be the floor, and which one it is decides whether CPU headroom
+  # buys any throughput at all:
+  #
+  #   batch x c > tier3  -> the batch is the floor, and the sweep is the work:
+  #                         ceil(N / batch) x batch x c, i.e. about N x c
+  #   batch x c < tier3  -> the interval is the floor, and every cluster
+  #                         collects tier3 / batch namespaces per interval
+  #                         whatever CPU it has
+  #
+  # At tier3 600 the interval was the floor and ocpv07 swept in 2.5 h. At 300
+  # with a 25-namespace batch and c≈17s (425s) the batch was, and it swept in
+  # 1.7 h. By 2026-12-14 c had fallen to ~9.9s, which made a 25-namespace batch
+  # 248s — under the interval again — so more CPU could not show up as
+  # throughput: the limit went 5 -> 12 and throttling 42.1% -> 3.0%, and every
+  # cluster still collected 5.3 namespaces/min while ocpv02's 634 namespaces
+  # sat at 2.3 h. 40 x 9.9s is 396s, 1.3x the interval, so the sweep becomes
+  # ocpv02's 634 x 9.9s ≈ 1.7 h and stays work-bound until c drops below
+  # 300/40 = 7.5s. See docs/operating/cluster-fleet.md, "Measured 2026-12-14:
+  # the interval became the floor".
   tier3: 300
   tier3Independent: true
-  batch: 25
+  batch: 40
   # Namespaces collected at once inside a batch, via `STARGATE_TIER3_CONCURRENCY`
   # in `scanner.extraEnv` (the default, 1, is the sequential collector). One
-  # namespace costs ~11s of wall time of which ~3s is the evaluation — the rest
-  # is eleven `oc` calls per namespace (ten resource fetches plus the route
-  # probe), which is waiting, not work. This is the only lever on a cluster's
-  # sweep time, since the sweep is `namespaces x wall time per namespace`.
-  # Raising it multiplies the metadata API load per cluster, so measure one
+  # namespace costs ~9.9 s of wall time of which ~3 s is the evaluation — the
+  # rest is eleven `oc` calls per namespace (ten resource fetches plus the route
+  # probe), which is waiting, not work. Since the sweep is
+  # `namespaces x wall time per namespace`, this is the lever that shortens it;
+  # raising it multiplies the metadata API load per cluster, so measure one
   # cluster before setting it fleet-wide.
   # extraEnv:
   #   - name: STARGATE_TIER3_CONCURRENCY
@@ -113,12 +124,28 @@ scanner:
   # 4Gi the measured peak uses 45%. Raising it does not fix the shape of the
   # peak — a collection that builds whole-fleet structures in memory — but it
   # stops the restarts while that is addressed. See docs/operating/cluster-fleet.md.
+  #
+  # 5 -> 12, measured 2026-12-14. The 5-CPU limit was sized for the five-cluster
+  # fleet (346m used, 12.2% throttled on 2026-11-23). ocpv01, ocpv02 and ocpv04
+  # were then onboarded and it is sized for that fleet no longer: the pod sits
+  # at 3,991-4,989m of 5 CPUs with **42.1%** of CFS periods throttled
+  # (nr_throttled 1,007,189 / nr_periods 2,391,599; 600,285 s of denied CPU
+  # against 811,522 s consumed over 66.4 h of uptime), and tier 3 costs ~11 s of
+  # wall time per namespace as a result — which is what puts ocpv02's 632
+  # namespaces at a 2.2 h sweep against the 2 h target, with `never_scanned` 0.
+  # The API is no longer the constraint: both replicas are throttled in 0.04% of
+  # periods at a 2-CPU limit, so the evidence uploads they absorb are not what
+  # is slow. The node has the room — ocp-infra01-worker03 has 95.5 cores
+  # allocatable and 10.6 in use — so this is a limit, not a capacity purchase.
+  # 12 keeps the per-worker share the 5-CPU limit gave five clusters (1 core
+  # each is 8 here) and leaves the rest for the peaks that eight parallel
+  # cluster threads produce.
   resources:
     requests:
       cpu: "1"
       memory: 1Gi
     limits:
-      cpu: "5"
+      cpu: "12"
       memory: 4Gi
 
 babylonWorker:

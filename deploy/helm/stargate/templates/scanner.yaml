@@ -162,6 +162,16 @@ spec:
               value: {{ .Values.babylonWorker.clusters | default (include "stargate.scannerClusters" .) | quote }}
             - name: STARGATE_WORKSHOP_PROVISION_NAMESPACES
               value: {{ .Values.babylonWorker.workshopProvisionNamespaces | default "-A" | quote }}
+            # This is the only deployment that persists aap_job_metrics, and it
+            # was the one deployment without the controller inventory. Without
+            # it load_aap_controllers() falls through to the legacy
+            # STARGATE_AAP_EVENT*_* variables — which this chart has never set —
+            # returns [], and save_aap_metrics() is skipped because the
+            # collection reports zero jobs. Measured 2026-12-15: the table's
+            # newest row was 2026-08-11 while the api, which does mount the
+            # inventory, kept collecting AAP into memory every five minutes.
+            - name: STARGATE_AAP_CONTROLLERS_FILE
+              value: /var/run/secrets/stargate-aap/controllers.yaml
             {{- with .Values.babylonWorker.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -175,6 +185,9 @@ spec:
               readOnly: true
             - name: scan-history
               mountPath: /opt/app-root/src/scan-history
+            - name: aap-controllers
+              mountPath: /var/run/secrets/stargate-aap
+              readOnly: true
           resources:
             {{- toYaml .Values.babylonWorker.resources | nindent 12 }}
       volumes:
@@ -184,3 +197,7 @@ spec:
         - name: scan-history
           persistentVolumeClaim:
             claimName: stargate-scan-history-pvc
+        - name: aap-controllers
+          secret:
+            secretName: stargate-aap-controllers
+            optional: true

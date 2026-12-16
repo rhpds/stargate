@@ -60,8 +60,9 @@ Lock contention is skipped, not queued. PostgreSQL sessions must use READ
 COMMITTED. Refreshes require clean, non-nested sessions. SQLite is only the
 single-writer development backend; its unit tests do not prove replica safety.
 Advisory locks are cooperative: an old writer or direct SQL writer can bypass
-them. Each aggregation has a statement snapshot; the three summary types are
-not a single atomic cross-table generation.
+them. Each aggregation has a statement snapshot; the summary tables (cluster,
+stage, lab) and the `lab_identities` dictionary take one advisory key each and
+are not a single atomic cross-table generation.
 
 ## Stop and rollback criteria
 

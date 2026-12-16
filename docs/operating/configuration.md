@@ -275,6 +275,112 @@ for, so `/health` reports it as `tier3_detail.clusters[].unobserved` and a
 missing snapshot measurement leaves the series absent rather than zero. No
 alert rule uses it yet.
 
+---
+
+## Babylon scan freshness
+
+### STARGATE_BABYLON_SCAN_STALE_SECONDS
+
+| Property    | Value                                                       |
+|-------------|-------------------------------------------------------------|
+| Default     | `600`                                                       |
+| Description | How old a Babylon scan may be before `_load_latest_babylon_inner()` logs a warning that the collectors are not landing. Default is two consecutive worker cycles at the 300 s cadence: one slow tick is not news. |
+| When to change | Raise it if the worker interval is genuinely longer than 300 s; lower it only if a missing cycle must page sooner than ten minutes. |
+
+### Babylon scan age on `/health`
+
+`GET /health` carries a `babylon` component so a dead Babylon worker can fail
+something an operator actually looks at. It is the same knob as above — the
+worker cadence, not the dashboard's generic bands:
+
+| Value | Meaning |
+|---|---|
+| `ok` | The served artifact is no older than `STARGATE_BABYLON_SCAN_STALE_SECONDS` (default 600 s). |
+| `stale` | Older than that: the collectors are not landing, and pages driven by this snapshot are stale, not live. |
+| `unknown` | No artifact, or one that cannot be dated. Never `ok` — same rule as `aap: missing`. |
+
+Alongside it, `babylon_age_minutes` (a number) and `babylon_detail`
+`{age_seconds, stale_after_seconds}` carry the measurement. The payload is a
+dict on purpose: `all_ok` in `api/routers/health.py` reads every **string**
+component as a status, so an ISO timestamp at the top level would quietly mark
+the whole platform degraded.
+
+Two labels exist for one dataset, and they answer different questions:
+`/dashboard/views` says *how old is this data* (300 s / 900 s bands), `/health`
+says *is the collector still writing* (600 s cadence). The age is the
+measurement; the label is per question.
+
+`/health` never sets a status code, so a `stale` Babylon returns 200 and turns
+`status` into `degraded` at most. The kubelet probes target `/healthz`
+(`deploy/helm/stargate/templates/api.yaml`), so this alarm cannot fail a
+rollout.
+
+**What this does not catch, stated so it is not mistaken for covered:** it
+measures whether the artifact is *recent*, not whether it is *complete*.
+`_cycle_complete` is stamped `True` when the cycle ends, whatever the collectors
+returned, and every collector call site can store `{"error": ...}` in place of a
+result. A cycle that failed every query and saved on time reports `ok` here. The
+follow-up is a failed-collector component on the same endpoint, so a
+recent-but-empty cycle is not silent.
+
+The age reported for `babylon` in `_freshness` is the **collection** time of the
+artifact being served — parsed from the `babylon-YYYYMMDD-HHMMSS.json` filename
+(UTC, written by the worker), falling back to the file's mtime for a renamed
+copy, and to the row's `scanned_at` on the database path. It is deliberately
+not the time the loader ran.
+
+That distinction was a defect until 2026-12-16: the loader stamped `now`, so a
+scan collected 2026-08-21 reported `fresh, age_seconds: 0` on every request for
+117 days. The load always succeeded, so no rule was ever violated — which is
+why nothing noticed. A read cannot renew a dataset's age.
+
+Data whose age cannot be established reports `unknown` rather than `fresh`, and
+a load that finds nothing calls `forget_source_fetch("babylon")` so the previous
+good read stops being asserted. `/dashboard/views` and
+`/dashboard/consistency` expose the result as `source_freshness` / `freshness`.
+
+The three states are still the global ones: `fresh` under 300 s, `aging` under
+900 s, `stale` beyond. Reporting the true age alone moves an idle Babylon
+worker's pages from `fresh` to `stale` — that is the measurement working, not a
+regression.
+
+### Uncollected data is null, not zero
+
+Every Babylon collector call site can store `{"error": ...}` instead of a result, and
+`_cycle_complete` is stamped `True` on the final save whatever the collectors
+returned — it answers "did the cycle finish", not "did it measure anything". A
+dashboard that read such a block with `.get("failed", 0)` published a confident zero
+about a query that never ran; the Ecosystem Health card then rendered **"All healthy"**.
+
+So the read path distinguishes *looked and found none* from *did not look*:
+
+| Response field | Measured | Not collected |
+|---|---|---|
+| `/dashboard/overview` → `pools.total`, `pools.exhausted`, `pools.low`, `provisioning.*` | the count, including `0` | `null` |
+| `/dashboard/pools` → `total_pools`, `provisioning.*` | the count, including `0` | `null` |
+| `/dashboard/provisioning` → `total`, `started`, `failed`, `provision_failed`, `teardown_failed`, `failure_rate`, `by_state` | the count, including `0` | `null` |
+| `/dashboard/stuck-instances` → `platform_stuck.*` | the count, including `0` | `null` |
+| `/admin/scheduler/status` → `babylon.*` | the count, including `0` | `null` |
+| `/dashboard/pool/{name}` | `200` / `404` for a pool that is not there | `503`, pool inventory unavailable |
+
+Those responses also carry `_cycle_errors: [{"block", "error"}]`, naming the blocks
+that came back empty. The narrowness is deliberate: the test is "no keys besides
+`error`", not "has an error", because `stuck_teardowns` sets `error` *alongside* real
+findings and is still a measurement.
+
+Three residuals, stated so they are not mistaken for fixed:
+
+- `executive_summary.overall_readiness_pct` still averages over known inputs only.
+  What readiness means when an input is unknown is a separate design question; until
+  it is answered, `_cycle_errors` is the way to notice.
+- `/dashboard/pool/{name}` and `/dashboard/catalog/{name}` still return numeric
+  `instance_summary` counts when the instance mapping is unavailable, because their
+  components index `instance_summary.by_state` unguarded. `_cycle_errors` names the
+  gap; the null contract for those two pages is a follow-up.
+- `collect_all_instance_mapping()` returns `{}` — not an error block — when its `oc`
+  query fails, so an empty instance list cannot be told from a failed collection by
+  shape alone. Fixing that changes the block's type and belongs with the health alarm.
+
 ## Evidence write path
 
 ### STARGATE_EVIDENCE_BATCH

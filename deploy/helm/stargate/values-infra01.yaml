@@ -88,7 +88,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:b80e2e3e2570745ef6d88d889e77fa0be705395f3e19891dd00a632c6800c94a
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:a4eb732d2786f55c6c14cadc6299720eaf1625ea23fd3b590938f295d9066caf
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -227,7 +227,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:588c7724f141912c6d212b0abe231ee752752a1b13c3994be22e318865e229aa
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:b24862d97b178c08e32098ea809c7b56e3fe6732952d6a6ecee13ba92579451e
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -249,10 +249,16 @@ scanner:
   # become the cadence floor again (ocpv07 2.5h instead of 1.7h).
   tier3: 300
   tier3Independent: true
-  batch: 25
+  # 40, not 25. At the c≈9.9s measured on 2026-12-14 a 25-namespace batch is
+  # 248s, so the 300s interval is the cadence floor and every cluster collects
+  # 5.0 namespaces/min regardless of size — which caps ocpv02 at 2.3h against
+  # the 2h target even with the CPU it now has. 40 x 9.9s = 396s puts the batch
+  # back over the interval, so the sweep is the work: 634 x 9.9s ≈ 1.7h. The
+  # cost is ~21% more collections per hour per cluster (5.0 -> 6.06 ns/min).
+  batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:588c7724f141912c6d212b0abe231ee752752a1b13c3994be22e318865e229aa
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:b24862d97b178c08e32098ea809c7b56e3fe6732952d6a6ecee13ba92579451e
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it

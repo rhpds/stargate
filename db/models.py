@@ -354,6 +354,26 @@ class MVLabEvalSummary(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False)
 
 
+class LabIdentity(Base):
+    """Every workload identity the evaluations ledger has ever recorded.
+
+    The lab detail page resolves a slug to the names its evaluations are stored
+    under (`_evaluation_lab_codes`). Asking `evaluations` for that is a
+    substring match with no usable index, so it scans every row — 9.4M of them,
+    12-22 s per request, measured 2026-12-14. This table holds the same
+    answer and is refreshed incrementally by `db.summary_refresh`.
+
+    Ephemeral `sandbox-*` / `guid:*` codes are not stored; see the migration
+    for why.
+    """
+    __tablename__ = "lab_identities"
+
+    lab_code = Column(String(255), primary_key=True)
+    first_seen_at = Column(DateTime(timezone=True), nullable=True)
+    last_seen_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class MVEvaluationTrends(Base):
     """Hourly evaluation trend buckets for /dashboard/trends."""
     __tablename__ = "mv_evaluation_trends"

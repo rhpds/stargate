@@ -98,10 +98,12 @@ supersedes it rather than editing it.
 
 | Document | Description |
 |----------|-------------|
+| [RH1 2027 Readiness Review 2026-12-14](reports/rh1-2027-provisioning-readiness-2026-12-14.html) | Why RH1 provisioning fails: one CNV defect (worker VMs created where their Multus NAD does not exist), the guest-API destroy leak, the fleet's held capacity, and the Labagator/Demolition join measured both ways — the exact Babylon `workshop-id` chain (20 sessions, 44% of 1,379 assets still present after teardown) and the naming fallback (81 of 244, 50 contradictions). Nine remediation items, each with owner and verification |
 | [Top Failures 2026-12-09](reports/top-failures-2026-12-09.md) | The corrected top five: teardown and provisioning warm-up both removed. `showroom_not_reachable` falls from 955 labs to 13 — measurement, sensitivity, and reconciliation with the 8 Dec counts. [HTML version](reports/top-failures-2026-12-09.html) with charts |
 | [Remediation Suggestions 2026-12-09](reports/remediation-suggestions-2026-12-09.md) | Multiple options per surviving class, each with its measurement, risk, reversibility and verification — and what not to do |
 | [Absent Evidence Measurement](reports/absent-evidence-measurement.md) | How much of the observed failure rate is manufactured by evidence that was never collected: the 24-hour sample, the clustering, and the uncertainty that is a floor rather than a range |
-| [Handoff (9 Dec 2026)](reports/handoff-2026-12-09.md) | Where the platform stands after the 9 December release: live digests, the open Helm reconciliation, and the next work in order |
+| [Handoff (15 Dec 2026)](reports/handoff-2026-12-15.md) | Where the platform stands after the 15 December out-of-band release: two `provision-failed` QA seats that `autoDetach` never reclaimed and the LB1543 gap in today's live session, three AAP taxonomy gaps, tier-3 writes lost on two clusters, and why every AAP number moves with controller coverage |
+| [Handoff (9 Dec 2026)](reports/handoff-2026-12-09.md) | Superseded: where the platform stood after the 9 December release, live digests and the open Helm reconciliation |
 | [Top Failures 2026-12-08](reports/top-failures-2026-12-08.md) | Superseded: the top five failure classes ranked by labs, not events, with teardown separated from failure. [HTML version](reports/top-failures-2026-12-08.html) with charts |
 | [Review and Plan (23 Nov 2026)](reports/review-2026-11-23.md) | A full static review of the tree at `b681105` with a prioritized plan. Internal: deliberately excluded from the `ask` corpus |
 | [Status Update (Nov 2026)](reports/status-update-2026-11.md) | The November platform status |
