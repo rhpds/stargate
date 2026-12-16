@@ -7,7 +7,8 @@ There are two, and they answer different questions on purpose:
   seconds and must not be spent on dependencies.
 * `/health` — what does the platform see? Database, scanner snapshot age, LLM
   circuit, executor kubeconfig, sandbox API, Tier-3 freshness, Babylon scan
-  age. This one is allowed to be slow and is read by humans and dashboards.
+  age, and which Babylon collectors came back with an error. This one is
+  allowed to be slow and is read by humans and dashboards.
 
 The split exists because `/health` never sets a status code: it reports
 `degraded` and `error` in the body and returns 200 either way, so a probe
@@ -34,6 +35,7 @@ from api.routers._shared import (
     _babylon_scan_stale_seconds,
     _load_latest_babylon,
     _load_latest_scan,
+    cycle_errors,
 )
 
 router = APIRouter()
@@ -131,6 +133,34 @@ def _babylon_scan_age() -> Optional[int]:
     return (contracts.get_freshness().get("babylon") or {}).get("age_seconds")
 
 
+def _collector_health(scan) -> tuple[str, dict]:
+    """Which collector blocks failed in the last complete Babylon cycle.
+
+    `_cycle_complete` answers "did the cycle finish", not "did it measure
+    anything": the worker stamps it `True` on the final save whatever the
+    collectors returned, and every collector call site can store `{"error": ...}`
+    instead of a result. `cycle_errors` names those blocks, and the four
+    dashboard endpoints that already publish it can say which collection is
+    missing. `/health` could not, so a failed collector was invisible here — on
+    2026-12-16 it answered `ok` for seven minutes while `tier3` was stale
+    underneath, because a check that has not reported yet contributes nothing to
+    `all_ok`.
+
+    A missing artifact is `unknown`, never `ok`: an absent scan means we did not
+    look, which is not the same as looking and finding every collector healthy.
+
+    Returns the component status and its payload. The payload is a dict because
+    `all_ok` reads every string component as a status.
+    """
+    if not isinstance(scan, dict) or not scan:
+        return "unknown", {}
+    failed = cycle_errors(scan)
+    return ("error" if failed else "ok"), {
+        "failed": failed,
+        "cycle_complete": bool(scan.get("_cycle_complete")),
+    }
+
+
 @router.get("/health")
 def health(db: Session = Depends(get_db)):
     components = {"api": "ok", "database": "unknown", "scanners": "unknown"}
@@ -178,6 +208,17 @@ def health(db: Session = Depends(get_db)):
             "age_seconds": babylon_age,
             "stale_after_seconds": babylon_stale_after,
         }
+
+    # Which collector blocks failed (phase 3b). Shares the artifact the Babylon
+    # age above already loaded, so this costs no extra read.
+    try:
+        collectors, collectors_detail = _collector_health(_load_latest_babylon())
+        components["collectors"] = collectors
+        if collectors_detail:
+            components["collectors_detail"] = collectors_detail
+    except Exception as e:
+        logger.warning("Collector status unavailable: %s", e)
+        components["collectors"] = "unknown"
 
     components["llm"] = _check_llm_status()
     components["executor_kubeconfig"] = _check_executor_kubeconfig()

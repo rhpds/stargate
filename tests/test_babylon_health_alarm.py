@@ -84,6 +84,15 @@ def _health(monkeypatch):
     monkeypatch.setattr(health_mod, "_load_latest_scan", lambda: [
         {"timestamp": datetime.now(timezone.utc).isoformat()},
     ])
+    # Phase 3b added a `collectors` component that reads the same artifact. This
+    # suite asks only "is the Babylon scan age reported correctly", so the
+    # collector verdict is pinned fresh rather than derived from the fixture
+    # below — `STALE_SCAN` genuinely has two failed collectors, and asserting
+    # `ok` against it would be asserting a falsehood. That case lives in
+    # `test_health_failed_collectors.py`.
+    monkeypatch.setattr(
+        health_mod, "_collector_health", lambda scan: ("ok", {"failed": []})
+    )
     monkeypatch.setattr(health_mod, "_check_llm_status", lambda: "ok")
     monkeypatch.setattr(health_mod, "_check_executor_kubeconfig", lambda: "ok")
     monkeypatch.setattr(health_mod, "_check_sandbox_api", lambda: "ok")
@@ -251,7 +260,7 @@ def test_detail_carries_the_measurement_not_a_status_string(monkeypatch):
     assert all(
         not isinstance(v, str) or k in {
             "api", "database", "scanners", "babylon", "llm",
-            "executor_kubeconfig", "sandbox_api", "aap", "tier3",
+            "executor_kubeconfig", "sandbox_api", "aap", "tier3", "collectors",
         }
         for k, v in components.items()
     ), components

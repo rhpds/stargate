@@ -19,7 +19,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from cli.kubeconfigs import resolve_kubeconfig
 from contracts.outcome_contracts import ProvisionOutcome, resolve_provision_outcome
@@ -499,13 +499,21 @@ def collect_summit_namespace_mapping() -> Dict[str, List[Dict]]:
     return by_lab
 
 
-def collect_all_instance_mapping() -> Dict[str, List[Dict]]:
+def collect_all_instance_mapping() -> Dict[str, Any]:
     """Map ALL labs to their provisioned instances via AnarchySubjects across all namespaces."""
     raw = _oc([
         "get", "anarchysubjects", "-A",
         "--no-headers", "-o", f"custom-columns={_SUBJECT_COLUMNS}",
     ], timeout=90)
-    if not raw:
+    # `_oc` returns `None` for a failed query and `""` for a successful one with
+    # no rows. `if not raw` treated both as "no instances", so an expired token or
+    # a refused API produced an empty mapping that every dashboard rendered as a
+    # fleet with no labs mapped. Store the failure as a collector error block
+    # instead: `cycle_errors` names it, `instances_by_lab` degrades to `{}` on
+    # purpose, and `/health` reports a failed collector rather than a quiet one.
+    if raw is None:
+        return {"error": "oc get anarchysubjects failed"}
+    if not raw.strip():
         return {}
 
     by_lab: Dict[str, List[Dict]] = {}
@@ -704,7 +712,10 @@ def run_collection() -> Dict:
     print("  Collecting all lab-to-instance mapping...")
     results["instance_mapping"] = collect_all_instance_mapping()
     im = results["instance_mapping"]
-    print(f"    {len(im)} labs mapped, {sum(len(v) for v in im.values())} total instances")
+    if im.get("error"):
+        print(f"    instance mapping failed: {im['error']}")
+    else:
+        print(f"    {len(im)} labs mapped, {sum(len(v) for v in im.values())} total instances")
 
     print("  Collecting summit lab-to-namespace mapping...")
     results["summit_mapping"] = collect_summit_namespace_mapping()
