@@ -405,17 +405,22 @@ def get_evaluation_history(
     ``lab_codes`` queries several identities at once — the same workload is
     recorded under different names by different collectors (Babylon slug, AAP
     job title, per-instance subject name), and one page has to show them all.
+
+    Newest-first ids come from the covering index and only those rows are
+    hydrated (see ``_newest_evaluation_ids``): a workload whose evaluations are
+    old must not make the planner walk the primary-key index backward.
     """
-    query = db.query(EvaluationRecord)
-    if lab_codes:
-        query = query.filter(EvaluationRecord.lab_code.in_(lab_codes))
-    else:
-        query = query.filter(EvaluationRecord.lab_code == lab_code)
-    if stage_id:
-        query = query.filter(EvaluationRecord.stage_id == stage_id)
-    if cluster_name:
-        query = query.filter(EvaluationRecord.cluster_name == cluster_name)
-    records = query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+    ids = _newest_evaluation_ids(
+        db, limit=limit, lab_code=lab_code, lab_codes=lab_codes,
+        stage_id=stage_id, cluster_name=cluster_name,
+    )
+    if not ids:
+        return []
+    by_id = {
+        r.id: r
+        for r in db.query(EvaluationRecord).filter(EvaluationRecord.id.in_(ids)).all()
+    }
+    records = [by_id[i] for i in ids if i in by_id]
     return [
         {
             "run_id": r.run_id,
@@ -430,6 +435,94 @@ def get_evaluation_history(
     ]
 
 
+def _identity_list(
+    lab_code: Optional[str], lab_codes: Optional[List[str]]
+) -> List[str]:
+    """The identities to query for one workload, de-duplicated.
+
+    The detail page resolves a slug to every name its evaluations are stored
+    under (see ``_evaluation_lab_codes``) and passes that list as ``lab_codes``.
+    The helper issues one query per entry, so a repeated entry is a wasted
+    round trip, and in the count paths it would double-count.
+    """
+    identities = [code for code in (lab_codes or []) if code]
+    if not identities and lab_code:
+        identities = [lab_code]
+    return list(dict.fromkeys(identities))
+
+
+def _newest_evaluation_ids(
+    db: Session,
+    *,
+    limit: int,
+    lab_code: Optional[str] = None,
+    lab_codes: Optional[List[str]] = None,
+    stage_id: Optional[str] = None,
+    cluster_name: Optional[str] = None,
+    outcome: Optional[str] = None,
+) -> List[int]:
+    """Ids of the newest evaluations matching the filters, newest first.
+
+    Two things keep this bounded on a 9.4M-row ``evaluations`` table, and both
+    are load-bearing:
+
+    It projects only ``id``. ``(lab_code, outcome, id)`` covers that, so the
+    planner sorts a few hundred index tuples instead of reading heap rows that
+    carry a full ``message`` and ``criteria_results``.
+
+    And it asks for one identity at a time rather than putting all of them in
+    one ``IN`` list. With an ``IN`` list the plan degrades to a backward
+    primary-key scan with the identity list as a filter: Postgres walks ids
+    descending, testing each row, and stops only once it has found ``limit``
+    matches. How far back that is depends entirely on how recently the workload
+    was evaluated — for a dormant workload it walks millions of rows.
+
+    Measured 2026-12-14 on the Lab Detail page for ``ocp-virt-roadshow-2026``
+    (74 identities, 1,652 evaluations, 9.4M rows): the whole-row ``IN`` query
+    cancelled at the 30 s statement timeout, and because that killed the
+    transaction every later query in the request failed too, so the page 500'd.
+    The id-only ``IN`` query still took 1.0-9.8 s (backward pkey scan, warm and
+    cold cache), whereas the same 74 identities asked one at a time cost 1.1 s
+    total and every plan was an index range scan on ``lab_code``.
+    """
+    if limit <= 0:
+        return []
+
+    identities = _identity_list(lab_code, lab_codes)
+
+    def _with_filters(query):
+        if stage_id:
+            query = query.filter(EvaluationRecord.stage_id == stage_id)
+        if cluster_name:
+            query = query.filter(EvaluationRecord.cluster_name == cluster_name)
+        if outcome:
+            query = query.filter(EvaluationRecord.outcome == outcome)
+        return query
+
+    # No lab filter at all (cluster-wide or global queries) — one bounded query
+    # is the same shape as any single identity.
+    if not identities:
+        query = _with_filters(db.query(EvaluationRecord.id))
+        return [
+            row[0]
+            for row in query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+        ]
+
+    ids: List[int] = []
+    for identity in identities:
+        query = _with_filters(
+            db.query(EvaluationRecord.id).filter(
+                EvaluationRecord.lab_code == identity
+            )
+        )
+        ids.extend(
+            row[0]
+            for row in query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+        )
+    ids.sort(reverse=True)
+    return ids[:limit]
+
+
 def count_evaluations(
     db: Session,
     lab_code: Optional[str] = None,
@@ -440,6 +533,13 @@ def count_evaluations(
 
     The detail page labels this "Total Evals"; it must not be the length of a
     capped history list (that reported 50 for a workload with 250).
+
+    Counted with one ``IN`` list, unlike the newest-N queries: there is no
+    ``ORDER BY id`` here for the planner to satisfy by walking the primary key,
+    so it answers from the ``lab_code`` index entry and the cost is the number
+    of matching rows. Measured 2026-12-14 with the 273 identities the page
+    resolves for ``zt-rhel``: 1.3 s in one ``IN`` list, versus 4.2 s as 273
+    separate counts.
     """
     query = db.query(EvaluationRecord)
     if lab_codes:
@@ -458,19 +558,27 @@ def get_failure_class_frequency(
     limit: int = 100,
     lab_codes: Optional[List[str]] = None,
 ) -> dict:
-    """Count failure class occurrences, optionally scoped to lab or cluster."""
-    query = db.query(EvaluationRecord).filter(EvaluationRecord.outcome == "fail")
-    if lab_codes:
-        query = query.filter(EvaluationRecord.lab_code.in_(lab_codes))
-    elif lab_code:
-        query = query.filter(EvaluationRecord.lab_code == lab_code)
-    if cluster_name:
-        query = query.filter(EvaluationRecord.cluster_name == cluster_name)
-    records = query.order_by(EvaluationRecord.id.desc()).limit(limit).all()
+    """Count failure class occurrences, optionally scoped to lab or cluster.
 
+    Reads the newest ``limit`` failures — the ids come from the covering index
+    (see ``_newest_evaluation_ids``) and only ``failure_class`` is hydrated, so
+    the page's failure distribution cannot drag a whole-row scan through the
+    primary-key index.
+    """
+    ids = _newest_evaluation_ids(
+        db, limit=limit, lab_code=lab_code, lab_codes=lab_codes,
+        cluster_name=cluster_name, outcome="fail",
+    )
+    if not ids:
+        return {}
+    rows = (
+        db.query(EvaluationRecord.failure_class)
+        .filter(EvaluationRecord.id.in_(ids))
+        .all()
+    )
     counts: dict = {}
-    for r in records:
-        fc = r.failure_class or "unclassified"
+    for (failure_class,) in rows:
+        fc = failure_class or "unclassified"
         counts[fc] = counts.get(fc, 0) + 1
     return counts
 
@@ -482,15 +590,17 @@ def get_last_passing_run(
     lab_codes: Optional[List[str]] = None,
 ) -> Optional[dict]:
     """Find the most recent passing evaluation for a lab."""
-    query = db.query(EvaluationRecord)
-    if lab_codes:
-        query = query.filter(EvaluationRecord.lab_code.in_(lab_codes))
-    else:
-        query = query.filter(EvaluationRecord.lab_code == lab_code)
-    query = query.filter(EvaluationRecord.outcome == "pass")
-    if stage_id:
-        query = query.filter(EvaluationRecord.stage_id == stage_id)
-    record = query.order_by(EvaluationRecord.id.desc()).first()
+    ids = _newest_evaluation_ids(
+        db, limit=1, lab_code=lab_code, lab_codes=lab_codes,
+        stage_id=stage_id, outcome="pass",
+    )
+    if not ids:
+        return None
+    record = (
+        db.query(EvaluationRecord)
+        .filter(EvaluationRecord.id == ids[0])
+        .first()
+    )
     if not record:
         return None
     return {
