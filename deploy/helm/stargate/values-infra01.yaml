@@ -164,6 +164,31 @@ api:
     # --- core knobs the template does not name -----------------------------
     # Promoting the ones OSS users actually need to first-class values is a
     # later, deliberate change; two places of truth is worse than one list.
+    #
+    # How old a Babylon artifact may be before /health calls the collector
+    # stalled. The 600 s code default was chosen against the worker's *sleep*
+    # interval (babylonWorker.interval, 180 s), which is not its cadence: one
+    # collection is a minute or two of work followed by that sleep, and the
+    # artifact the API serves is only the COMPLETE one -- the worker saves a
+    # 7-key mid-cycle artifact every few minutes that `_load_latest_babylon`
+    # deliberately skips.
+    #
+    # Measured 2026-12-16 from five consecutive complete artifacts:
+    #
+    #   12:58:46 -> 13:07:03    497 s
+    #   13:07:03 -> 13:21:02    839 s
+    #   13:21:02 -> 13:35:04    842 s
+    #   13:35:04 -> 13:59:14  1,450 s   (worker restarted 13:47:52 for this
+    #                                    release; the pod was down six minutes)
+    #
+    # At the 600 s default the alarm fires inside a healthy cycle, which is how
+    # an alarm becomes wallpaper. 2400 s is 2.9x the worst clean gap and 1.65x
+    # the worst gap observed at all (a rollout), so it fires on a writer that
+    # has stopped and stays quiet through a deploy. The tighter question --
+    # how old is the data -- is still answered on /dashboard/views by the
+    # generic 300/900 s bands; this number only answers "is it still writing".
+    - name: STARGATE_BABYLON_SCAN_STALE_SECONDS
+      value: "2400"
     - name: STARGATE_LLM_MODEL
       value: llama-scout-17b
     - name: STARGATE_AGENT_MODEL
