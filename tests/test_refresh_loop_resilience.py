@@ -43,6 +43,16 @@ def health_env(monkeypatch):
     # fresh for the same reason AAP is pinned: a test about Tier-3 must not be
     # decoded by an unrelated component's `unknown`.
     monkeypatch.setattr(health_mod, "_babylon_scan_age", lambda: 60)
+    # Phase 3b's `collectors` component reads the Babylon artifact itself, so it
+    # needs the same treatment for the same reason: an absent artifact is
+    # `unknown`, and a test about Tier-3 must not be decided by it. A clean,
+    # complete artifact pins the component `ok`; `test_health_failed_collectors.py`
+    # covers the failed and absent cases.
+    monkeypatch.setattr(
+        health_mod,
+        "_load_latest_babylon",
+        lambda: {"_cycle_complete": True, "pools": {"total_pools": 1}},
+    )
     # AAP metric freshness asks the database for the newest row's age. This
     # suite's _StubDB cannot answer that (it only implements the SELECT 1
     # probe), and the `unknown` fallback would degrade the overall verdict in a
