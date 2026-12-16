@@ -11,6 +11,21 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # Documentation and report-only changes cannot change an image: no
+    # Containerfile copies `docs/` or a markdown file, so a docs-only merge
+    # rebuilt all three images and republished `latest` from code identical to
+    # what was already deployed. On 2026-12-16 three docs-only pushes did that
+    # (`d84e095`, `b01c2ca`, `9689906`), each spending a full verify plus three
+    # builds to move `latest` not at all.
+    #
+    # This cannot silence a release. GitHub does not evaluate path filters for
+    # tag pushes — "Path filters are not evaluated for pushes of tags" — so a
+    # `v*` tag still publishes even when the commit it points at is docs-only.
+    # That is the only reason a filter is safe here, and
+    # `tests/test_publish_workflow.py` asserts the tag trigger alongside it.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 permissions:

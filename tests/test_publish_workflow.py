@@ -68,6 +68,41 @@ class TestAPullRequestCannotPublish:
         }
 
 
+class TestADocsOnlyChangeDoesNotPublish:
+    """A docs-only merge must not rebuild images, but must not silence a release.
+
+    Both halves matter and they pull in opposite directions. No Containerfile
+    copies `docs/` or a markdown file, so a docs-only push republishes `latest`
+    from code identical to what is already there; on 2026-12-16 three such
+    pushes each paid for a verify plus three builds to move `latest` not at all.
+
+    The filter is only safe because GitHub does not evaluate path filters for
+    tag pushes (`paths` section of the workflow-syntax reference: "Path filters
+    are not evaluated for pushes of tags"). A `v*` tag still publishes. If
+    anyone moves this filter somewhere it also gates tags, releases stop
+    publishing silently, which is why the tag trigger is asserted here and not
+    only in the trigger test above.
+    """
+
+    def test_docs_and_markdown_are_ignored_on_a_branch_push(self, workflow):
+        push = _triggers(workflow)["push"]
+        assert push["paths-ignore"] == ["docs/**", "**/*.md"]
+
+    def test_the_filter_does_not_use_paths_because_that_is_exclusive(self, workflow):
+        # `paths` and `paths-ignore` cannot both be set for one event; setting
+        # both is a workflow-file error, so this catches a partial edit.
+        assert "paths" not in _triggers(workflow)["push"]
+
+    def test_a_tag_push_is_still_unfiltered(self, workflow):
+        push = _triggers(workflow)["push"]
+        assert push["tags"] == ["v*"], (
+            "GitHub skips path filters for tag pushes, which is the only reason "
+            "`paths-ignore` is safe on this workflow. A filter that also gated "
+            "tags would stop releases from publishing."
+        )
+        assert push["branches"] == ["main"]
+
+
 class TestAPublishedImageWasTested:
     def test_publish_depends_on_the_verify_job(self, workflow):
         publish = workflow["jobs"]["publish"]
