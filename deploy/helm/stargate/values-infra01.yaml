@@ -5,32 +5,54 @@
 # re-resolved both images to whatever the tag held when the template was
 # rendered.
 #
-# The digests below are the ones built for revision 21 at 2026-12-16 from merge
-# commit fb0668d: api build 381, scanner build 67, frontend build 141.
+# The digests below are the ones built for revision 21 on 2026-12-16, and only
+# two of the four build rounds can name their source: api 381 and scanner 67
+# came from a clean `git archive` of fb0668d, and frontend 141 from an archive
+# of 9fe65cf, which is still the frontend tree because nothing in `frontend/`
+# moved afterwards. Those are the images that deploy.
 #
-# main moved four times inside this release, and the pin moved with it, which
-# is the point of pinning:
+# The earlier rounds — api 378 / scanner 64 / frontend 140 at 13:26Z, then api
+# 379 / scanner 65 at 13:29Z — record no source at all. The BuildConfigs are
+# `spec.source.type: Binary`; a binary build stores no commit, no archive and
+# no annotating label, so nothing in the cluster says which tree they hold.
+# Their order is consistent with a27b21e and then 22592ef, but that is
+# inference from timestamps, and this namespace is shared — a round here need
+# not belong to this release at all. They are not cited as evidence.
 #
-#   a27b21e  #329                    api 378 / scanner 64 / frontend 140
-#   22592ef  #310, #311, #312        api 379 / scanner 65 / frontend 140
-#   9fe65cf  #314                    api 380 / scanner 66 / frontend 141
-#   fb0668d  #306, #331              api 381 / scanner 67 / frontend 141
+# The pin moved with main, which is the point of pinning:
 #
-# Each move touched a directory a different Containerfile copies — `engine/` +
-# `db/` for the scanner, `api/` + `db/` for the api, `frontend/` for the
+#   a27b21e  #329                13:23:17Z
+#   22592ef  #310, #311, #312    13:24:36Z
+#   9fe65cf  #314                13:28:32Z  -> api 380 / scanner 66 / frontend 141
+#   dd107db  #306                13:32:18Z  (cli/worker.py)
+#   fb0668d  #331                13:41:36Z  -> api 381 / scanner 67
+#   17d28bd  #332                13:47:25Z  this pin, pointed at the tree above
+#   c055734  #333                14:02:54Z  values only: the 2400s threshold
+#
+# Each move touched a directory a different Containerfile copies — `cli/` for
+# both api and scanner, `api/` + `db/` for the api, `frontend/` for the
 # frontend — so the digest that was right at one commit was not the tree at the
-# next. The last move is the clearest case: #306 changes `cli/worker.py`, and
-# both `Containerfile` and `Containerfile.scanner` copy `cli/`, so the api and
-# scanner were rebuilt a fourth time while the frontend, untouched since
-# 9fe65cf, kept its build. Images are built from a clean `git archive` of the
-# merge commit, never `--from-dir=.`, so image content is the commit and
-# nothing else.
+# next. #306 is the clearest case: it changes `cli/worker.py`, which both
+# `Containerfile` and `Containerfile.scanner` copy, so the api and scanner were
+# rebuilt a fourth time while the frontend, untouched since 9fe65cf, kept its
+# build.
+#
+# Images are built from a clean `git archive` of a named commit, never
+# `--from-dir=.`, so an image's content is exactly that commit and nothing
+# else. "Named" is the operative word: the archive is the only record of which
+# commit an image holds, and a round built without one cannot be attributed
+# afterwards.
 #
 # Revision 21 is #309, #310, #311, #312, #314, #329 and #330. Two of those are
 # the end of a four-month silence: #329 makes an uncollected Babylon block
 # render `null` instead of `0`, and #330 turns a stale Babylon scan into a
 # `degraded` /health instead of a number nobody read. #312 adds the lab
 # identity table, which `init_db()` applies on api startup.
+#
+# Revision 22 changes no image: #333 raises STARGATE_BABYLON_SCAN_STALE_SECONDS
+# from 600 — the worker's sleep interval, not its cadence — to 2400, which is
+# 2.9x the worst clean gap (842s) and 1.65x the worst observed (1,450s). A
+# values-only upgrade, so the digests above carried straight over.
 #
 # Revision 20 was api build 377 (`a4eb732d…`), scanner build 63 (`b24862d9…`),
 # frontend build 139 (`386f55df…`).
