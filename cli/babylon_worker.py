@@ -119,49 +119,60 @@ def collect_pool_summary() -> Dict:
 
 
 def collect_provision_summary() -> Dict:
-    """Collect AnarchySubject provisioning summary."""
-    from collectors.babylon.collect_anarchy_state import collect_anarchysubject
+    """Collect AnarchySubject provisioning summary, including measured waste.
 
-    raw = _oc(["get", "anarchysubjects", "-A", "--no-headers"])
-    if not raw:
-        return {"error": "failed to get anarchysubjects"}
+    Reads JSON, not the table. The table has state and age and nothing else, which
+    is the reason the provisioning-waste estimate was a hardcoded 15 for so long:
+    the attempt timestamps the number needs were discarded before anyone could
+    compute it. `oc get -o json` carries `status.actions` / `status.towerJobs`, and
+    the collector turns the failing attempt's start->complete wall clock into
+    `avg_wasted_minutes` plus the sample size it was computed over.
 
-    by_state: Dict[str, int] = {}
-    total = 0
-    failed = 0
-    started = 0
+    The failure count also now matches the footnote the Provisioning page already
+    made: failed-OR-error, which is what `summarize_subjects` counts. Counting only
+    `*-failed` under-reported failures that carry `*-error`.
+    """
+    doc, status = _oc_json_with_status(
+        ["get", "anarchysubjects", "-A", "-o", "json"], timeout=120,
+    )
+    if doc is None:
+        return {"error": status.get("error") or "failed to get anarchysubjects"}
+
+    from collectors.babylon.collect_anarchy_state import (
+        collect_anarchysubject,
+        summarize_subjects,
+    )
+
+    items = doc.get("items") or []
+    summary = summarize_subjects(items)
+
     summit = {"total": 0, "started": 0, "failed": 0}
-
-    for line in raw.strip().split("\n"):
-        if not line:
+    for subject in items:
+        meta = subject.get("metadata") or {}
+        governor = str((subject.get("spec") or {}).get("governor") or "")
+        name = str(meta.get("name") or "")
+        if "summit-2026" not in name and "summit-2026" not in governor:
             continue
-        parts = line.split()
-        if len(parts) < 4:
-            continue
-
-        ns, name, governor, state = parts[0], parts[1], parts[2], parts[3]
-        total += 1
-        by_state[state] = by_state.get(state, 0) + 1
-
-        if "failed" in state:
-            failed += 1
+        state = collect_anarchysubject(subject).observed.get("current_state", "unknown")
+        summit["total"] += 1
         if state == "started":
-            started += 1
-
-        if "summit-2026" in name or "summit-2026" in governor:
-            summit["total"] += 1
-            if state == "started":
-                summit["started"] += 1
-            if "failed" in state:
-                summit["failed"] += 1
+            summit["started"] += 1
+        if "failed" in state or "error" in state:
+            summit["failed"] += 1
 
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "total": total,
-        "started": started,
-        "failed": failed,
-        "by_state": by_state,
-        "failure_rate": round(failed / max(total, 1) * 100, 1),
+        "total": summary["total_subjects"],
+        "started": summary["started"],
+        "failed": summary["failed"],
+        "by_state": summary["by_state"],
+        "failure_rate": summary["failure_rate"],
+        "provision_failed": summary["provision_failed"],
+        "teardown_failed": summary["teardown_failed"],
+        # Measured, and null rather than 0 when no failed subject carried timings:
+        # an unmeasurable sample must not look like a free one.
+        "avg_wasted_minutes": summary["avg_wasted_minutes"],
+        "failed_with_timings": summary["failed_with_timings"],
         "summit_2026": summit,
     }
 
@@ -614,6 +625,11 @@ def run_collection() -> Dict:
     results["provisioning"] = collect_provision_summary()
     prov = results["provisioning"]
     print(f"    {prov.get('total', 0)} subjects, {prov.get('started', 0)} started, {prov.get('failed', 0)} failed ({prov.get('failure_rate', 0)}%)")
+    if prov.get("avg_wasted_minutes") is not None:
+        print(
+            f"    measured waste: {prov['avg_wasted_minutes']} min/failure over "
+            f"{prov.get('failed_with_timings', 0)} of {prov.get('failed', 0)} failures"
+        )
     summit = prov.get("summit_2026", {})
     if summit.get("total", 0) > 0:
         print(f"    Summit 2026: {summit['total']} total, {summit['started']} started, {summit['failed']} failed")
