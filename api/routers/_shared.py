@@ -319,18 +319,43 @@ def _load_latest_babylon_inner() -> Dict:
 
     # Try scan-history files first — newest COMPLETE snapshot (the worker
     # saves mid-cycle with _cycle_complete=False before the slower
-    # collectors land; a half-collected cycle must never be "latest")
-    scan_dir = Path(__file__).parent.parent.parent / "scan-history"
+    # collectors land; a half-collected cycle must never be "latest").
+    #
+    # Two guards, both learned from a real defect: `run_collection` always writes
+    # `pools` (its first collector, before either save), so an artifact without it
+    # did not come from the worker. Without the shape check, 215 fabricated
+    # `babylon-*.json` files written by `tests/test_scan_history_lifecycle.py` —
+    # which called the real `_save_results` with a `{"provisioning": {"total": 5}}`
+    # fixture — sorted newest and shadowed every real scan, so the Provisioning page
+    # rendered a five-subject unit test. Skipping them, and scanning past the first
+    # few, means one bad file cannot hide good ones and the DB fallback still runs.
+    scan_dir = Path(
+        os.environ.get(
+            "STARGATE_SCAN_HISTORY_DIR",
+            str(Path(__file__).parent.parent.parent / "scan-history"),
+        )
+    )
     babylon_files = sorted(scan_dir.glob("babylon-*.json"), reverse=True)
-    for bf in babylon_files[:3]:
+    skipped_not_scan_shaped = 0
+    for bf in babylon_files[:25]:
         try:
             with open(bf) as f:
                 candidate = json.load(f)
-            if candidate.get("_cycle_complete") is not False:
-                data = candidate
-                break
+            if candidate.get("_cycle_complete") is False:
+                continue
+            if "pools" not in candidate:
+                skipped_not_scan_shaped += 1
+                continue
+            data = candidate
+            break
         except Exception:
             continue
+    if skipped_not_scan_shaped:
+        logging.getLogger("stargate").warning(
+            "Ignored %s babylon scan artifact(s) with no `pools` block — not written "
+            "by run_collection (a test fixture or a corrupt save).",
+            skipped_not_scan_shaped,
+        )
 
     # Fall back to database (same completeness rule)
     if not data:

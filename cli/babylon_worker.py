@@ -38,6 +38,20 @@ WORKSHOP_PROVISION_CLASSES = {
 # dead credentials instead of reporting them missing.
 KUBECONFIG = str(resolve_kubeconfig("ocp-us-east-1"))
 
+#: Where babylon scan artifacts land. Overridable so a TEST never writes into the
+#: real directory: `tests/test_scan_history_lifecycle.py` called the real
+#: `_save_results` with a `{"provisioning": {"total": 5}}` fixture, and because this
+#: path was hardcoded it wrote 215 fabricated `babylon-*.json` files into
+#: `scan-history/` between Nov 16 and Dec 16 2026. `_load_latest_babylon()` sorts
+#: those files by name and takes the newest complete one, so the Provisioning page
+#: was reading a five-subject unit-test fixture in preference to real data.
+SCAN_HISTORY_DIR = Path(
+    os.environ.get(
+        "STARGATE_SCAN_HISTORY_DIR",
+        str(Path(__file__).parent.parent / "scan-history"),
+    )
+)
+
 
 def _oc(args: List[str], timeout: int = 30) -> Optional[str]:
     env = {**os.environ, "KUBECONFIG": KUBECONFIG}
@@ -793,8 +807,8 @@ def _save_results(results: Dict, complete: bool = True):
     """
     results["_cycle_complete"] = complete
     # Save to history
-    history_dir = Path(__file__).parent.parent / "scan-history"
-    history_dir.mkdir(exist_ok=True)
+    history_dir = SCAN_HISTORY_DIR
+    history_dir.mkdir(parents=True, exist_ok=True)
     ts_file = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     (history_dir / f"babylon-{ts_file}.json").write_text(json.dumps(results, indent=2))
 

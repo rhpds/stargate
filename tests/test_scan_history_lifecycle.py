@@ -116,16 +116,23 @@ class TestCompleteSnapshotPreference:
         assert result is not None and result["provisioning"]["total"] == 7
 
     def test_worker_marks_saves(self, tmp_path, monkeypatch):
-        """_save_results stamps _cycle_complete; the mid-cycle save is False."""
+        """_save_results stamps _cycle_complete; the mid-cycle save is False.
+
+        The history dir MUST be redirected: this test previously exercised the real
+        `_save_results` against the repo's hardcoded `scan-history/`, which wrote 215
+        fabricated `babylon-*.json` files (each `{"provisioning": {"total": 5}}`) that
+        sorted newest and shadowed every real scan in `_load_latest_babylon()`.
+        """
         from cli.babylon_worker import _save_results
 
+        monkeypatch.setattr("cli.babylon_worker.SCAN_HISTORY_DIR", tmp_path)
         calls = []
         monkeypatch.setattr("cli.babylon_worker._persist_babylon_snapshots",
                             lambda results: calls.append(dict(results)) or True)
         monkeypatch.setattr(
             "cli.babylon_worker.collect_aap_jobs", lambda: None, raising=False)
 
-        results = {"provisioning": {"total": 5}}
+        results = {"pools": {}, "provisioning": {"total": 5}}
         _save_results(results, complete=False)
         assert results["_cycle_complete"] is False
         assert calls[-1]["_cycle_complete"] is False
@@ -133,3 +140,69 @@ class TestCompleteSnapshotPreference:
         _save_results(results, complete=True)
         assert results["_cycle_complete"] is True
         assert calls[-1]["_cycle_complete"] is True
+
+    def test_the_worker_writes_no_file_outside_its_history_dir(self, tmp_path, monkeypatch):
+        """A unit test must not be able to write into the repo's scan-history."""
+        from cli.babylon_worker import _save_results
+
+        monkeypatch.setattr("cli.babylon_worker.SCAN_HISTORY_DIR", tmp_path)
+        monkeypatch.setattr("cli.babylon_worker._persist_babylon_snapshots", lambda r: True)
+        monkeypatch.setattr("cli.babylon_worker.collect_aap_jobs", lambda: None, raising=False)
+
+        before = len(list((Path(__file__).parent.parent / "scan-history").glob("babylon-*.json")))
+        _save_results({"pools": {}, "provisioning": {"total": 5}}, complete=True)
+        after = len(list((Path(__file__).parent.parent / "scan-history").glob("babylon-*.json")))
+
+        assert after == before, "the test wrote into the real scan-history directory"
+        assert len(list(tmp_path.glob("babylon-*.json"))) == 1
+
+
+class TestALoaderIgnoresNonScanArtifacts:
+    """`_load_latest_babylon` must not prefer a fixture-shaped file to a real scan."""
+
+    def _write(self, directory, name, payload):
+        (directory / name).write_text(json.dumps(payload))
+
+    def test_a_fixture_shaped_newest_file_does_not_shadow_a_real_scan(self, tmp_path, monkeypatch):
+        import api.routers._shared as shared
+
+        self._write(tmp_path, "babylon-20261216-041045.json",
+                    {"provisioning": {"total": 5}, "_cycle_complete": True})
+        self._write(tmp_path, "babylon-20261216-030000.json",
+                    {"pools": {"total_pools": 12}, "provisioning": {"total": 2900},
+                     "_cycle_complete": True})
+
+        monkeypatch.setenv("STARGATE_SCAN_HISTORY_DIR", str(tmp_path))
+        monkeypatch.setattr(shared, "_babylon_cache", {"data": {}, "ts": 0.0})
+
+        data = shared._load_latest_babylon_inner()
+        assert data["provisioning"]["total"] == 2900, "fixture shadowed the real scan"
+
+    def test_with_only_fixtures_it_does_not_silently_serve_one(self, tmp_path, monkeypatch):
+        import api.routers._shared as shared
+
+        self._write(tmp_path, "babylon-20261216-041045.json",
+                    {"provisioning": {"total": 5}, "_cycle_complete": True})
+
+        monkeypatch.setenv("STARGATE_SCAN_HISTORY_DIR", str(tmp_path))
+        monkeypatch.setattr(shared, "_babylon_cache", {"data": {}, "ts": 0.0})
+        monkeypatch.setattr(shared, "get_db", lambda: iter([None]))
+        monkeypatch.setattr(shared.repository, "get_latest_scan_snapshot",
+                            lambda db, t, require_complete=True: None)
+
+        assert shared._load_latest_babylon_inner() == {}
+
+    def test_a_real_scan_with_no_pools_is_still_ignored(self, tmp_path, monkeypatch):
+        """`run_collection` always writes `pools` first, so its absence means the file
+        did not come from the worker — even if it carries other collector blocks."""
+        import api.routers._shared as shared
+
+        self._write(tmp_path, "babylon-20261216-041045.json",
+                    {"provisioning": {"total": 3}, "catalog": {}, "_cycle_complete": True})
+        monkeypatch.setenv("STARGATE_SCAN_HISTORY_DIR", str(tmp_path))
+        monkeypatch.setattr(shared, "_babylon_cache", {"data": {}, "ts": 0.0})
+        monkeypatch.setattr(shared, "get_db", lambda: iter([None]))
+        monkeypatch.setattr(shared.repository, "get_latest_scan_snapshot",
+                            lambda db, t, require_complete=True: None)
+
+        assert shared._load_latest_babylon_inner() == {}
