@@ -1213,6 +1213,51 @@ is 5 and a systemic event is 7.5, so almost every failure clears it.
 
 ---
 
+## Catalogue Entity Health
+
+`GET /dashboard/catalogue-entities` answers *which catalogue items are failing
+right now*, keyed on `program.item`. It reads `mv_lab_eval_summary` — a 24 h
+rolling window rebuilt every 60 s — and never `evaluations`; a live aggregate
+over the evaluations ledger was measured at ~81 s for the windowed join on
+2026-12-16. Identity is resolved in Python from a cached `sid -> ci_slug` map.
+
+### STARGATE_CATALOGUE_ERROR_RATE
+
+| Property    | Value                                                       |
+|-------------|-------------------------------------------------------------|
+| Default     | `0.10`                                                      |
+| Description | Failure ratio at which an entity becomes `error` rather than `warning`. A fraction, not a percentage: `10` is rejected and the default is used. `health_rate` in the same payload keeps the app-wide convention that a warning is still healthy, so the two numbers can disagree on purpose. |
+| When to change | Lower it when the page is used for triage and an owner should look sooner; raise it when the fleet is noisy enough that `warning` is the working state. |
+
+### STARGATE_CATALOGUE_MAPPING_TTL_SECONDS
+
+| Property    | Value                                                       |
+|-------------|-------------------------------------------------------------|
+| Default     | `300`                                                       |
+| Description | How long a process keeps the `sid -> ci_slug` map. The cold path is a 177 k-row scan of `lab_mappings` (~91 ms in the database, 506 ms end to end on 2026-12-16); the warm path is 32 ms. Two API replicas each pay one scan per TTL. |
+| When to change | Raise it during an incident where the page is hit hard; lower it when a mapping fix must be visible immediately (`reset_mapping_cache()` is the targeted alternative). |
+
+### STARGATE_CATALOGUE_STALE_SECONDS
+
+| Property    | Value                                                       |
+|-------------|-------------------------------------------------------------|
+| Default     | `600`                                                       |
+| Description | How old the newest `mv_lab_eval_summary.updated_at` may be before the response reports `stale: true`. Ten minutes is ten failed 60 s refresh cycles; one skipped cycle is not news. |
+| When to change | Raise it only if the refresh loop is legitimately slower than 60 s. A stale window is reported, never silently rendered as current, and an empty window is stale rather than healthy. |
+
+**What this does not catch, stated so it is not mistaken for covered:**
+attribution. `lab_mappings` is written by a separate refresh and lags live
+namespaces by roughly twelve days at the median, so part of each window is
+named from the namespace suffix rather than from a mapping. The payload reports
+that split in `coverage` (`evaluations_mapped_pct`, `evaluations_resolved_pct`,
+and the per-route lab-code counts) instead of hiding it; it does not fix it.
+Lab codes that are StarGate's own instrumentation rather than catalogue items
+are classified `infrastructure` and excluded from the ranking by default —
+`coverage.lab_codes_infrastructure` and `summary.infrastructure` keep the count
+visible.
+
+---
+
 ## Configuration Summary
 
 | Variable                                  | Default                 | Required    |
@@ -1256,6 +1301,9 @@ is 5 and a systemic event is 7.5, so almost every failure clears it.
 | `STARGATE_TIER3_FRESHNESS_TARGET_SECONDS` | `7200`                | No          |
 | `STARGATE_API_BABYLON_COLLECTION`       | `false`                 | No          |
 | `STARGATE_API_CORPUS_MINING`             | `false`                 | No          |
+| `STARGATE_CATALOGUE_ERROR_RATE`          | `0.10`                  | No          |
+| `STARGATE_CATALOGUE_MAPPING_TTL_SECONDS` | `300`                   | No          |
+| `STARGATE_CATALOGUE_STALE_SECONDS`       | `600`                   | No          |
 
 "Required" column indicates:
 - **Yes (prod)**: Must be set in production deployments
