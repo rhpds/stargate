@@ -6,13 +6,25 @@
 # rendered.
 #
 # The digests below are the ones built for revision 21 at 2026-12-16 from merge
-# commit 9fe65cf: api build 380, scanner build 66, frontend build 141. All
-# three are rebuilt because main moved three times during this release —
-# a27b21e -> 22592ef (#310/#311/#312) -> 9fe65cf (#314) — and each move touched
-# a directory a different Containerfile copies: `engine/`+`db/` for the
-# scanner, `api/`+`db/` for the api, `frontend/` for the frontend. Images are
-# built from a clean `git archive` of the merge commit, never `--from-dir=.`,
-# so the image content is the commit and nothing else.
+# commit fb0668d: api build 381, scanner build 67, frontend build 141.
+#
+# main moved four times inside this release, and the pin moved with it, which
+# is the point of pinning:
+#
+#   a27b21e  #329                    api 378 / scanner 64 / frontend 140
+#   22592ef  #310, #311, #312        api 379 / scanner 65 / frontend 140
+#   9fe65cf  #314                    api 380 / scanner 66 / frontend 141
+#   fb0668d  #306, #331              api 381 / scanner 67 / frontend 141
+#
+# Each move touched a directory a different Containerfile copies — `engine/` +
+# `db/` for the scanner, `api/` + `db/` for the api, `frontend/` for the
+# frontend — so the digest that was right at one commit was not the tree at the
+# next. The last move is the clearest case: #306 changes `cli/worker.py`, and
+# both `Containerfile` and `Containerfile.scanner` copy `cli/`, so the api and
+# scanner were rebuilt a fourth time while the frontend, untouched since
+# 9fe65cf, kept its build. Images are built from a clean `git archive` of the
+# merge commit, never `--from-dir=.`, so image content is the commit and
+# nothing else.
 #
 # Revision 21 is #309, #310, #311, #312, #314, #329 and #330. Two of those are
 # the end of a four-month silence: #329 makes an uncollected Babylon block
@@ -110,7 +122,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:88a2c2dbe18f7e08a57987b58e28eb0b6ed485e36789e9c190e91f86d0c4ad1f
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:6f9547909716d87ffebaaf87fbadacce680587b9222d8874b9aabc739d6615b8
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -249,7 +261,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:d2659da89e9d08a8848c0076fc96d7fd2d98d1263983f2adf5796653ad979d6e
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:c23c27522d077dddfea8596cb584688d1a35f93dc8127b47f61e6b523d72213a
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -286,7 +298,7 @@ scanner:
   batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:d2659da89e9d08a8848c0076fc96d7fd2d98d1263983f2adf5796653ad979d6e
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:c23c27522d077dddfea8596cb584688d1a35f93dc8127b47f61e6b523d72213a
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
