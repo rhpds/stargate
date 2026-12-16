@@ -84,6 +84,17 @@ scanner:
   tier3: 300
   tier3Independent: true
   batch: 40
+  # Namespaces collected at once inside a batch, via `STARGATE_TIER3_CONCURRENCY`
+  # in `scanner.extraEnv` (the default, 1, is the sequential collector). One
+  # namespace costs ~9.9 s of wall time of which ~3 s is the evaluation — the
+  # rest is eleven `oc` calls per namespace (ten resource fetches plus the route
+  # probe), which is waiting, not work. Since the sweep is
+  # `namespaces x wall time per namespace`, this is the lever that shortens it;
+  # raising it multiplies the metadata API load per cluster, so measure one
+  # cluster before setting it fleet-wide.
+  # extraEnv:
+  #   - name: STARGATE_TIER3_CONCURRENCY
+  #     value: "4"
   # Nested-API and route probes are on by default: they are what tells a
   # namespace_missing lab apart from an API endpoint that answers but whose
   # backing route is gone. Turning them off makes tier 3 cheaper and blinder.

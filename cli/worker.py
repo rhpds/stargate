@@ -6,7 +6,9 @@ so they never hit the API server simultaneously.
 Tiers:
   Tier 1 (every 5 min):  Node metrics only — 1 API call, 300ms
   Tier 2 (every 15 min): Pod delta scan — 1 API call, detect new failures
-  Tier 3 (every hour):   Namespace evidence — 5 namespaces at a time, rotated
+  Tier 3 (every 5 min):  Namespace evidence — 25 namespaces per batch, rotated
+                         by attempt time; a cluster's full sweep is
+                         `namespaces x ~11 s` of collection
 
 Usage:
   # Single worker for one cluster
@@ -26,6 +28,7 @@ import sys
 import tempfile
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +38,27 @@ from cli.kubeconfigs import SECRETS_DIR, resolve_kubeconfig
 from db.lab_identity import is_lab_namespace
 
 logger = logging.getLogger(__name__)
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    """Read a positive integer from the environment, or fall back to `default`.
+
+    A typo in a deployment env var must not take the scheduler down at import
+    time: this module is imported by every pod, and an exception here is a
+    crashloop, not a warning.
+    """
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        logger.warning("%s=%r is not an integer; using %d", name, raw, default)
+        return default
+    if value < 1:
+        logger.warning("%s=%r is below 1; using %d", name, raw, default)
+        return default
+    return value
 
 
 def _pick_showroom_host(stdout: str) -> str:
@@ -246,6 +270,38 @@ class ClusterWorker:
     TIER2_INTERVAL = 300    # 5 minutes
     TIER3_INTERVAL = 300    # 5 minutes
     TIER3_BATCH_SIZE = 150  # namespaces per tier 3 cycle
+    # How many namespaces a batch collects at once.
+    #
+    # One namespace costs ~11 s of wall time and does not vary with cluster
+    # size: measured 2026-12-14 on the live scheduler, every cluster ran at
+    # 5.3 namespaces/min — ocpv01 with 38 namespaces and ocpv02 with 632
+    # alike. Only ~3 s of that is the evaluation itself (`runs` rows average
+    # 2.8 s); the rest is eleven `oc` calls per namespace — ten resource
+    # fetches plus the route probe — which cost CPU more than latency (see
+    # below), and none of them depends on another.
+    # So a cluster's sweep is `namespaces x 11 s`, and ocpv02's 632 namespaces
+    # come to 2.2 h against the 2 h tier-3 freshness target — the only cluster
+    # that misses it, and `never_scanned` is 0 there: it is slow, not blind.
+    #
+    # Batch size cannot fix that. `--tier3 300 --batch 25` is already ~283 s
+    # of collection per 300 s interval, so a larger batch moves the cadence
+    # from `max(interval, batch)` to `batch` and leaves the sweep at
+    # `namespaces x 11 s` regardless.
+    #
+    # Nor is this the first lever on that 11 s. Measured the same day, the
+    # scheduler pod is pinned at its 5-CPU limit — `oc adm top pod` between
+    # 3,991m and 4,989m — with **42.1%** of CFS periods throttled
+    # (nr_throttled 1,007,189 / nr_periods 2,391,599; 600,285 s of denied CPU
+    # against 811,522 s consumed over 66.4 h of uptime). The eleven `oc` calls
+    # are cheap in latency and expensive in CPU: `oc get vm/vmi` on a
+    # 1,439-VM cluster is a large JSON parse per namespace. So the wall time
+    # is mostly a CPU budget, and the pod does not have it. Raise the limit
+    # first (see scanner.resources in values.yaml); this knob is only worth
+    # measuring once the throttle counter is near zero.
+    #
+    # 1 (the default) reproduces the sequential collector exactly: same order,
+    # same results, same per-namespace exception behaviour.
+    TIER3_CONCURRENCY = _positive_int_env("STARGATE_TIER3_CONCURRENCY", 1)
     # When set, tier 3 is not run inside `tick()`; the scheduler drives it from
     # its own thread (`WorkerThread._run_tier3`). Off by default, which
     # reproduces the old behaviour exactly. See `run_tier3_batch` for why it
@@ -565,6 +621,77 @@ class ClusterWorker:
         self.last_tier3_result = result
         return result
 
+    def _collect_batch(self, batch: List[str]) -> List[tuple]:
+        """Collect every namespace in `batch`, at most `TIER3_CONCURRENCY` at once.
+
+        Returns `[(namespace, result)]` **in batch order**, not completion
+        order. The fold that consumes it accumulates counters and builds
+        `outcome_changes` in the order it sees, so completing out of order
+        would reorder a batch's results and make two runs over the same
+        evidence describe it differently.
+
+        With the default concurrency of 1 this is the bare for-loop the
+        collector always was, exceptions included: a namespace whose
+        collection raises propagates and aborts the batch, which is what the
+        caller's `except` in `run_tier3_batch` has always handled.
+
+        With concurrency > 1 that is no longer true, and cannot be: three
+        other collections are already in flight, so there is nothing to abort
+        to. A raising namespace is logged and reported as a failed collection,
+        and the rest of the batch is still folded. One broken lab must not
+        cost the cluster the other namespaces in its sweep.
+        """
+        if self.TIER3_CONCURRENCY <= 1 or len(batch) <= 1:
+            return [(ns, self._collect_one(ns)) for ns in batch]
+
+        results: List[tuple] = []
+        with ThreadPoolExecutor(
+            max_workers=self.TIER3_CONCURRENCY,
+            thread_name_prefix=f"tier3-{self.state.name}",
+        ) as pool:
+            futures = [(ns, pool.submit(self._collect_one, ns)) for ns in batch]
+            for ns, future in futures:
+                try:
+                    results.append((ns, future.result()))
+                except Exception as e:
+                    # The attempt is already stamped by _collect_one; only the
+                    # result is lost, exactly as if the collection had failed.
+                    logger.exception(
+                        "Tier 3 collection raised for %s on %s: %s",
+                        ns, self.state.name, e,
+                    )
+                    results.append((ns, None))
+        return results
+
+    def _collect_one(self, ns: str) -> Optional[Dict]:
+        """Collect one namespace and stamp the attempt, success or failure.
+
+        The lab identity IS the namespace — that is the key `live_labs`,
+        `EvaluationRecord.lab_code` and every report group on.
+
+        This used to be resolved through LabMapping, which holds one row per
+        namespace that has ever existed, each carrying a *wildcard* pattern
+        (`sandbox-*-zt-rhelbu`) and its own namespace as lab_code.
+        `match_namespace_to_lab` returns the first pattern that matches, so
+        every member of a family resolved to one arbitrary sibling. Measured
+        against the live table: all 621 sandbox namespaces resolved to just 6
+        lab codes, with 444 of them writing into the single stale namespace
+        `sandbox-5vpl6-ocp4-cluster`. The lab that was actually collected never
+        received the evaluation, so it aged out of `live_labs` while a dead
+        namespace kept looking healthy.
+
+        LabMapping is for *enrichment* (owner, catalog item); it must not
+        decide who the evidence belongs to.
+
+        The stamp is written in a `finally` because the rotation orders by it:
+        a namespace whose collection keeps failing is retried when it is the
+        oldest, not every tick, which would crowd out everything else.
+        """
+        try:
+            return self._collect_namespace(ns, lab_code=ns)
+        finally:
+            self.state.last_scanned_at[ns] = time.time()
+
     def _tier3_namespaces(self) -> Dict:
         """Tier 3: Namespace evidence collection — rotated batch, persisted."""
         if not self.api_url:
@@ -591,29 +718,7 @@ class ClusterWorker:
 
         outcome_changes = []
         uuid_map: Dict[str, str] = {}  # serviceUuid -> namespace
-        for ns in batch:
-            # The lab identity IS the namespace — that is the key `live_labs`,
-            # `EvaluationRecord.lab_code` and every report group on.
-            #
-            # This used to be resolved through LabMapping, which holds one row
-            # per namespace that has ever existed, each carrying a *wildcard*
-            # pattern (`sandbox-*-zt-rhelbu`) and its own namespace as lab_code.
-            # `match_namespace_to_lab` returns the first pattern that matches,
-            # so every member of a family resolved to one arbitrary sibling.
-            # Measured against the live table: all 621 sandbox namespaces
-            # resolved to just 6 lab codes, with 444 of them writing into the
-            # single stale namespace `sandbox-5vpl6-ocp4-cluster`. The lab that
-            # was actually collected never received the evaluation, so it aged
-            # out of `live_labs` while a dead namespace kept looking healthy.
-            #
-            # LabMapping is for *enrichment* (owner, catalog item); it must not
-            # decide who the evidence belongs to.
-            result = self._collect_namespace(ns, lab_code=ns)
-            # Stamp the attempt, success or failure. The rotation orders by
-            # this, so a namespace whose collection keeps failing is retried
-            # when it is the oldest — not every tick, which would crowd out
-            # everything else.
-            self.state.last_scanned_at[ns] = time.time()
+        for ns, result in self._collect_batch(batch):
             if result:
                 if result.get("service_uuid"):
                     uuid_map[result["service_uuid"]] = ns
