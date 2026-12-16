@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
@@ -302,6 +302,55 @@ def _load_latest_scan_inner() -> List[Dict]:
     return data
 
 
+#: How old a Babylon scan may be before the loader says so out loud. The worker
+#: runs every 300 s, so this is two consecutive missed cycles: late enough not to
+#: fire on one slow tick, early enough to be logged before a page goes stale.
+BABYLON_SCAN_STALE_SECONDS_DEFAULT = 600
+
+
+def _babylon_scan_stale_seconds() -> float:
+    """Threshold from env, defaulting rather than failing on a bad value."""
+    raw = os.environ.get("STARGATE_BABYLON_SCAN_STALE_SECONDS", "")
+    if not raw.strip():
+        return float(BABYLON_SCAN_STALE_SECONDS_DEFAULT)
+    try:
+        return float(raw)
+    except ValueError:
+        logging.getLogger("stargate").warning(
+            "STARGATE_BABYLON_SCAN_STALE_SECONDS=%r is not a number; using %ss",
+            raw, BABYLON_SCAN_STALE_SECONDS_DEFAULT,
+        )
+        return float(BABYLON_SCAN_STALE_SECONDS_DEFAULT)
+
+
+def _artifact_collected_at(path: Path) -> Tuple[Optional[datetime], str]:
+    """When an artifact's data was produced, and which signal established it.
+
+    The worker names files `babylon-<UTC %Y%m%d-%H%M%S>.json` at save time, so the
+    name carries the collection time even if the file is later copied around; mtime
+    is the fallback for a renamed or hand-placed file. What this is deliberately
+    *not* is the time we read it — reading is what let a 117-day-old scan report
+    `fresh, age_seconds: 0`.
+
+    Returns (None, "unavailable") when neither signal can be trusted (an unreadable
+    mtime). The caller must then decline to claim freshness at all rather than
+    substituting "now": a label asserting a measurement never taken is the defect.
+    """
+    stem = path.name[:-len(".json")] if path.name.endswith(".json") else path.name
+    try:
+        # The name is written from `datetime.now(timezone.utc)`, so it is UTC.
+        return (
+            datetime.strptime(stem, "babylon-%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc),
+            "filename",
+        )
+    except ValueError:
+        pass
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc), "mtime"
+    except OSError:
+        return None, "unavailable"
+
+
 def _load_latest_babylon() -> Dict:
     """Load the most recent babylon scan. Cached 30s. Tries files first, falls back to DB."""
     if time.time() - _babylon_cache["ts"] < _FILE_CACHE_TTL:
@@ -337,6 +386,8 @@ def _load_latest_babylon_inner() -> Dict:
     )
     babylon_files = sorted(scan_dir.glob("babylon-*.json"), reverse=True)
     skipped_not_scan_shaped = 0
+    collected_at: Optional[datetime] = None
+    collected_basis = ""
     for bf in babylon_files[:25]:
         try:
             with open(bf) as f:
@@ -347,6 +398,7 @@ def _load_latest_babylon_inner() -> Dict:
                 skipped_not_scan_shaped += 1
                 continue
             data = candidate
+            collected_at, collected_basis = _artifact_collected_at(bf)
             break
         except Exception:
             continue
@@ -361,17 +413,46 @@ def _load_latest_babylon_inner() -> Dict:
     if not data:
         try:
             db = next(get_db())
-            db_data = repository.get_latest_scan_snapshot(db, "babylon_scan", require_complete=True)
+            db_data, db_scanned_at = repository.get_latest_scan_snapshot_with_timestamp(
+                db, "babylon_scan", require_complete=True
+            )
             db.close()
             if db_data and isinstance(db_data, dict):
                 data = db_data
+                collected_at, collected_basis = db_scanned_at, "database_row"
         except Exception:
             pass
 
     _babylon_cache["data"] = data
     _babylon_cache["ts"] = time.time()
-    from api.contracts import record_source_fetch
-    record_source_fetch("babylon")
+
+    # Freshness is a property of the data, not of this read. Stamping `now` here
+    # reported `fresh, age_seconds: 0` for a scan collected 117 days earlier, on
+    # every request, forever — the load succeeded, so the label was never wrong by
+    # its own rules and nothing ever noticed. Report the age the artifact carries.
+    from api.contracts import forget_source_fetch, record_source_fetch
+    if not data:
+        # Nothing served: there is nothing to be fresh about, and the previous
+        # stamp would keep asserting the last good read.
+        forget_source_fetch("babylon")
+    elif collected_at is None:
+        # Served data we cannot date. `unknown` is the honest answer; "now" is not.
+        forget_source_fetch("babylon")
+        logging.getLogger("stargate").warning(
+            "Serving a babylon scan of unknown age — no usable timestamp from %s.",
+            collected_basis or "the artifact name or mtime",
+        )
+    else:
+        record_source_fetch("babylon", observed_at=collected_at)
+        age = (datetime.now(timezone.utc) - collected_at).total_seconds()
+        stale_after = _babylon_scan_stale_seconds()
+        if age > stale_after:
+            logging.getLogger("stargate").warning(
+                "Babylon scan is %.1f h old (threshold %.0f s, basis=%s). The worker "
+                "writes every 300 s, so collectors are not landing — pages driven by "
+                "this snapshot are stale, not live.",
+                age / 3600.0, stale_after, collected_basis,
+            )
     return data
 
 

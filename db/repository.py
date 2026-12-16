@@ -4,7 +4,7 @@ import hashlib
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -839,13 +839,17 @@ def check_db_size_budget(size_bytes: int, budget_gb: int):
     return "ok", pct
 
 
-def get_latest_scan_snapshot(db: Session, scan_type: str, require_complete: bool = False) -> Optional[dict]:
-    """Get the most recent scan snapshot of a given type.
+def _select_latest_scan_record(db: Session, scan_type: str, require_complete: bool = False):
+    """The newest ScanSnapshot row for a type — the one selection rule, in one place.
 
-    require_complete: skip mid-cycle snapshots (data["_cycle_complete"]
-    is False — the worker saves core data before the slower collectors
-    finish). Walks back up to 5 snapshots to find a complete one; falls
-    back to the newest available if none are marked.
+    require_complete: skip mid-cycle snapshots (data["_cycle_complete"] is False —
+    the worker saves core data before the slower collectors finish). Walks back up
+    to 5 snapshots to find a complete one; falls back to the newest available if
+    none are marked.
+
+    Split out from the getters because two callers want different halves of the same
+    row: the data, and the `scanned_at` that says how old it is. Duplicating the
+    query for the second one is how the two would drift.
     """
     from db.models import ScanSnapshot
     query = (
@@ -854,14 +858,32 @@ def get_latest_scan_snapshot(db: Session, scan_type: str, require_complete: bool
         .order_by(ScanSnapshot.scanned_at.desc())
     )
     if not require_complete:
-        record = query.first()
-        return record.data if record else None
+        return query.first()
     for record in query.limit(5).all():
-        data = record.data or {}
-        if data.get("_cycle_complete") is not False:
-            return data
-    record = query.first()
+        if (record.data or {}).get("_cycle_complete") is not False:
+            return record
+    return query.first()
+
+
+def get_latest_scan_snapshot(db: Session, scan_type: str, require_complete: bool = False) -> Optional[dict]:
+    """Get the most recent scan snapshot of a given type (data only)."""
+    record = _select_latest_scan_record(db, scan_type, require_complete)
     return record.data if record else None
+
+
+def get_latest_scan_snapshot_with_timestamp(
+    db: Session, scan_type: str, require_complete: bool = False
+) -> Tuple[Optional[dict], Optional[datetime]]:
+    """Same snapshot as get_latest_scan_snapshot, plus when it was collected.
+
+    `scanned_at` was always on the row and every caller threw it away, so a consumer
+    reading a six-week-old scan had nothing with which to say so. Returns
+    (None, None) when the table is empty.
+    """
+    record = _select_latest_scan_record(db, scan_type, require_complete)
+    if record is None:
+        return None, None
+    return record.data, record.scanned_at
 
 
 def get_scan_timeline(db: Session, scan_type: str, limit: int = 50) -> list:

@@ -14,9 +14,30 @@ from typing import Any, Dict, List, Optional
 _source_timestamps: Dict[str, float] = {}
 
 
-def record_source_fetch(source: str):
-    """Record when a data source was last fetched."""
-    _source_timestamps[source] = time.time()
+def record_source_fetch(source: str, observed_at: Optional[datetime] = None):
+    """Record when a data source's data was produced.
+
+    `observed_at` is the age that matters. Without it this stamps the moment the
+    loader ran, which is not a property of the data at all — `babylon` was stamped
+    that way and reported `fresh, age_seconds: 0` while serving a scan collected 117
+    days earlier. A read cannot renew a dataset's age; that is the same defect as
+    calling a hardcoded 15 an average.
+    """
+    if observed_at is None:
+        _source_timestamps[source] = time.time()
+        return
+    if observed_at.tzinfo is None:
+        observed_at = observed_at.replace(tzinfo=timezone.utc)
+    _source_timestamps[source] = observed_at.timestamp()
+
+
+def forget_source_fetch(source: str):
+    """Drop a source's timestamp so it reports `unknown` rather than a stale truth.
+
+    Used when a load produced no data at all: there is nothing to be fresh about,
+    and leaving the previous stamp would keep asserting the last good read.
+    """
+    _source_timestamps.pop(source, None)
 
 
 def get_freshness() -> Dict[str, Dict]:

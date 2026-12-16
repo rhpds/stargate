@@ -187,8 +187,8 @@ class TestALoaderIgnoresNonScanArtifacts:
         monkeypatch.setenv("STARGATE_SCAN_HISTORY_DIR", str(tmp_path))
         monkeypatch.setattr(shared, "_babylon_cache", {"data": {}, "ts": 0.0})
         monkeypatch.setattr(shared, "get_db", lambda: iter([None]))
-        monkeypatch.setattr(shared.repository, "get_latest_scan_snapshot",
-                            lambda db, t, require_complete=True: None)
+        monkeypatch.setattr(shared.repository, "get_latest_scan_snapshot_with_timestamp",
+                            lambda db, t, require_complete=True: (None, None))
 
         assert shared._load_latest_babylon_inner() == {}
 
@@ -202,7 +202,7 @@ class TestALoaderIgnoresNonScanArtifacts:
         monkeypatch.setenv("STARGATE_SCAN_HISTORY_DIR", str(tmp_path))
         monkeypatch.setattr(shared, "_babylon_cache", {"data": {}, "ts": 0.0})
         monkeypatch.setattr(shared, "get_db", lambda: iter([None]))
-        monkeypatch.setattr(shared.repository, "get_latest_scan_snapshot",
-                            lambda db, t, require_complete=True: None)
+        monkeypatch.setattr(shared.repository, "get_latest_scan_snapshot_with_timestamp",
+                            lambda db, t, require_complete=True: (None, None))
 
         assert shared._load_latest_babylon_inner() == {}
