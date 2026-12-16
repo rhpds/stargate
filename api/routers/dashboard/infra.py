@@ -17,6 +17,10 @@ from api.routers._shared import (
     _load_latest_babylon,
     _scan_to_worker_format,
     PIPELINE_STAGES,
+    cycle_errors,
+    instances_by_lab,
+    pools_summary,
+    provisioning_summary,
 )
 
 router = APIRouter()
@@ -29,15 +33,21 @@ logger = logging.getLogger("stargate.dashboard.infra")
 
 @router.get("/dashboard/pools")
 def dashboard_pools():
-    """Pool capacity and provisioning state from Babylon cache — all pools."""
+    """Pool capacity and provisioning state from Babylon cache — all pools.
+
+    Unmeasured fields come back `null`, not `0`: a failed `oc get resourcepools` used
+    to publish `total_pools: 0` and an empty list, which reads as "no capacity
+    configured" rather than "we could not look". `_cycle_errors` names the failure.
+    """
     babylon = _load_latest_babylon()
-    pools_data = babylon.get("pools", {})
-    prov = babylon.get("provisioning", {})
+    pools_view = pools_summary(babylon)
+    prov = provisioning_summary(babylon)
+    pools_observed = pools_view["total_pools"] is not None
 
-    exhausted_names = {p.get("name") for p in pools_data.get("exhausted", []) if isinstance(p, dict)}
-    low_names = {p.get("name") for p in pools_data.get("low", []) if isinstance(p, dict)}
+    exhausted_names = {p.get("name") for p in pools_view["exhausted"] or [] if isinstance(p, dict)}
+    low_names = {p.get("name") for p in pools_view["low"] or [] if isinstance(p, dict)}
 
-    all_pools_raw = pools_data.get("all_pools", pools_data.get("summit_pools", []))
+    all_pools_raw = pools_view["all_pools"] or pools_view["summit_pools"] or []
 
     pool_list = []
     for p in all_pools_raw:
@@ -63,9 +73,8 @@ def dashboard_pools():
             "is_summit": p.get("is_summit", "summit-2026" in name),
         })
 
-    instance_mapping = babylon.get("instance_mapping", babylon.get("summit_mapping", {}))
     labs_by_pool: Dict[str, set] = {}
-    for lc, instances in instance_mapping.items():
+    for lc, instances in instances_by_lab(babylon).items():
         for inst in instances:
             pool_name = inst.get("pool_name", "")
             if pool_name:
@@ -77,16 +86,11 @@ def dashboard_pools():
 
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "total_pools": pools_data.get("total_pools", len(pool_list)),
+        "total_pools": pools_view["total_pools"] if pools_observed else None,
         "pools": pool_list,
         "summit_pools": pool_list,
-        "provisioning": {
-            "total": prov.get("total", 0),
-            "started": prov.get("started", 0),
-            "failed": prov.get("failed", 0),
-            "failure_rate": prov.get("failure_rate", 0),
-            "by_state": prov.get("by_state", {}),
-        },
+        "provisioning": prov,
+        "_cycle_errors": cycle_errors(babylon),
     }
 
 
@@ -98,8 +102,17 @@ def dashboard_pools():
 def dashboard_pool_detail(pool_name: str):
     """Single pool deep-dive — capacity, consuming labs, instance breakdown."""
     babylon = _load_latest_babylon()
-    pools_data = babylon.get("pools", {})
-    all_pools = pools_data.get("all_pools", pools_data.get("summit_pools", []))
+    pools_view = pools_summary(babylon)
+    all_pools = pools_view["all_pools"] or pools_view["summit_pools"] or []
+
+    # A 404 here used to mean two different things: "that pool does not exist" and "the
+    # resourcepool query failed and returned an empty list". Only the first is the
+    # client's problem; the second is ours, and retrying is the right move.
+    if pools_view["total_pools"] is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"pool inventory unavailable: {cycle_errors(babylon)}",
+        )
 
     pool = None
     for p in all_pools:
@@ -111,8 +124,8 @@ def dashboard_pool_detail(pool_name: str):
 
     avail = pool.get("available", 0)
     mn = pool.get("min", 0)
-    exhausted_names = {ep.get("name") for ep in pools_data.get("exhausted", []) if isinstance(ep, dict)}
-    low_names = {ep.get("name") for ep in pools_data.get("low", []) if isinstance(ep, dict)}
+    exhausted_names = {ep.get("name") for ep in pools_view["exhausted"] or [] if isinstance(ep, dict)}
+    low_names = {ep.get("name") for ep in pools_view["low"] or [] if isinstance(ep, dict)}
     if pool_name in exhausted_names or (avail == 0 and mn > 0):
         status = "exhausted"
     elif pool_name in low_names or (avail <= 1 and mn > 0):
@@ -120,12 +133,11 @@ def dashboard_pool_detail(pool_name: str):
     else:
         status = "healthy"
 
-    instance_mapping = babylon.get("instance_mapping", babylon.get("summit_mapping", {}))
     instances = []
     consuming_labs: set = set()
     by_state: Dict[str, int] = {}
     pool_slug = pool_name.split(".")[1] if "." in pool_name else pool_name
-    for lc, insts in instance_mapping.items():
+    for lc, insts in instances_by_lab(babylon).items():
         for inst in insts:
             matches = inst.get("pool_name", "") == pool_name or pool_slug in inst.get("anarchy_name", "")
             if matches:
@@ -145,6 +157,7 @@ def dashboard_pool_detail(pool_name: str):
         "instances": instances[:200],
         "instance_summary": {"total": len(instances), "by_state": by_state},
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "_cycle_errors": cycle_errors(babylon),
     }
 
 
@@ -204,10 +217,21 @@ def _classify_workload(
 
 @router.get("/dashboard/provisioning")
 def dashboard_provisioning():
-    """Provisioning overview — all AnarchySubjects grouped by state."""
+    """Provisioning overview — all AnarchySubjects grouped by state.
+
+    When the subjects query fails the counts come back `null`, not `0`: the worker
+    stores `{"error": ...}` for `provisioning`, and the old `.get("total", 0)` published
+    a quiet fleet. `_cycle_errors` names the block that failed.
+    """
     babylon = _load_latest_babylon()
-    prov = babylon.get("provisioning", {})
-    instance_mapping = babylon.get("instance_mapping", babylon.get("summit_mapping", {}))
+    prov = provisioning_summary(babylon)
+    # The raw block is still needed for the pre-Nov-16 compatibility branch, which
+    # detects the narrow `provision_failed` shape. Coerced, because a string or list
+    # here would make `in` mean substring/containment.
+    raw_prov = babylon.get("provisioning")
+    if not isinstance(raw_prov, dict):
+        raw_prov = {}
+    prov_observed = prov["total"] is not None
 
     subjects_by_state: Dict[str, list] = {}
     labs_affected: Dict[str, Dict] = {}
@@ -234,7 +258,7 @@ def dashboard_provisioning():
                 (item.get("labels") or {}).get(
                     "babylon.gpte.redhat.com/category", "")
             ).lower()
-    for lc, insts in instance_mapping.items():
+    for lc, insts in instances_by_lab(babylon).items():
         lab_total = 0
         lab_started = 0
         lab_failed = 0
@@ -273,11 +297,16 @@ def dashboard_provisioning():
     # failed-only count and no split — derive everything from by_state
     # (which they do have) so the split is correct immediately, without
     # waiting for the worker's next collection cycle.
-    by_state = prov.get("by_state", {})
-    if "provision_failed" in prov:
-        _failed = prov.get("failed", 0)
-        _prov_failed = prov.get("provision_failed", 0)
-        _td_failed = prov.get("teardown_failed", 0)
+    #
+    # All three are `None` when the collector failed: the sums below would be sums over
+    # an empty dict, i.e. a confident zero from a query that never ran.
+    by_state = prov["by_state"]
+    if not prov_observed:
+        _failed = _prov_failed = _td_failed = None
+    elif "provision_failed" in raw_prov:
+        _failed = raw_prov.get("failed", 0)
+        _prov_failed = raw_prov.get("provision_failed", 0)
+        _td_failed = raw_prov.get("teardown_failed", 0)
     else:
         _prov_failed = sum(v for k, v in by_state.items() if k in _PROV)
         _td_failed = sum(v for k, v in by_state.items() if k in _TEARDOWN)
@@ -287,16 +316,17 @@ def dashboard_provisioning():
         )
 
     return {
-        "total": prov.get("total", 0),
-        "started": prov.get("started", 0),
+        "total": prov["total"],
+        "started": prov["started"],
         "failed": _failed,
         "provision_failed": _prov_failed,
         "teardown_failed": _td_failed,
-        "failure_rate": prov.get("failure_rate", 0),
+        "failure_rate": prov["failure_rate"],
         "by_state": by_state,
         "subjects_by_state": subjects_by_state,
         "labs_affected": labs_affected,
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "_cycle_errors": cycle_errors(babylon),
     }
 
 
@@ -323,8 +353,7 @@ def dashboard_catalog_detail(item_name: str):
     ]
 
     lab_code = item.get("lab_code", "")
-    instance_mapping = babylon.get("instance_mapping", babylon.get("summit_mapping", {}))
-    instances = instance_mapping.get(lab_code, []) if lab_code else []
+    instances = instances_by_lab(babylon).get(lab_code, []) if lab_code else []
     by_state: Dict[str, int] = {}
     for inst in instances:
         st = inst.get("state", "unknown")
@@ -334,8 +363,12 @@ def dashboard_catalog_detail(item_name: str):
         **item,
         "linked_pools": linked_pools,
         "instances": instances[:100],
+        # Still numeric: CatalogItemDetail indexes `instance_summary.by_state` and
+        # `.total` unguarded, so `null` here would trade a misleading zero for a crash.
+        # `_cycle_errors` at least lets the page say which collection is missing.
         "instance_summary": {"total": len(instances), "by_state": by_state},
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "_cycle_errors": cycle_errors(babylon),
     }
 
 

@@ -94,10 +94,12 @@ export default function EcosystemHealth() {
   const labTotal = ov!.labs.total;
   const activeFailures = ov!.errors.total_failures;
   const poolTotal = ov!.pools.total;
-  const poolExhausted = ov!.pools.exhausted ?? 0;
-  const poolLow = ov!.pools.low ?? 0;
-  const provTotal = pls.provisioning?.total ?? 0;
-  const provFailed = pls.provisioning?.failed ?? 0;
+  const poolExhausted = ov!.pools.exhausted;
+  const poolLow = ov!.pools.low;
+  // Kept as null, deliberately: `?? 0` here is how a failed Babylon query rendered as
+  // "All healthy" on this card. The card now says "unavailable" instead.
+  const provTotal = pls.provisioning?.total ?? null;
+  const provFailed = pls.provisioning?.failed ?? null;
   const mttrData = mttrQuery.data as any;
   const mttrValue = mttrData?.overall_mttr_minutes != null
     ? (mttrData.overall_mttr_minutes < 60 ? `${Math.round(mttrData.overall_mttr_minutes)}m` : `${(mttrData.overall_mttr_minutes / 60).toFixed(1)}h`)
@@ -146,8 +148,11 @@ export default function EcosystemHealth() {
         <MetricCard label="Clusters" value={clusterCount} />
         <MetricCard label="Failures" value={activeFailures} onClick={() => navigate('/failures')} />
         <MetricCard label="Pass Rate" value={pct(labHealthy, labTotal)} onClick={() => navigate('/pipeline')} />
-        <MetricCard label="Pools" value={`${poolTotal - poolExhausted - poolLow}/${poolTotal}`} onClick={() => navigate('/capacity')} />
-        <MetricCard label="Provisioning" value={provTotal > 0 ? `${provFailed} failed` : provFailed > 0 ? `${provFailed} failed` : 'All healthy'} onClick={() => navigate('/provisioning')} />
+        <MetricCard label="Pools" value={poolTotal == null ? '--' : `${poolTotal - (poolExhausted ?? 0) - (poolLow ?? 0)}/${poolTotal}`} onClick={() => navigate('/capacity')} />
+        {/* "All healthy" used to be the fallback for `provFailed > 0 ? ... : ...` even
+            when both numbers came from `?? 0`, i.e. from a collector that never ran.
+            Unknown is now its own state. */}
+        <MetricCard label="Provisioning" value={provTotal == null || provFailed == null ? '--' : provFailed > 0 ? `${provFailed} failed` : 'All healthy'} onClick={() => navigate('/provisioning')} />
         <MetricCard label="Avg Recovery" value={mttrValue} onClick={() => navigate('/trends')} />
       </div>
 
