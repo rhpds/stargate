@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 
-export type TimeRangeKey = '5m' | '15m' | '1h' | '6h' | '24h' | '7d';
+export type TimeRangeKey = '5m' | '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d';
 
 export interface TimeRange {
   key: TimeRangeKey;
@@ -15,6 +15,8 @@ export const TIME_RANGES: TimeRange[] = [
   { key: '6h',  label: '6h',  ms: 6 * 60 * 60 * 1000 },
   { key: '24h', label: '24h', ms: 24 * 60 * 60 * 1000 },
   { key: '7d',  label: '7d',  ms: 7 * 24 * 60 * 60 * 1000 },
+  { key: '30d', label: '30d', ms: 30 * 24 * 60 * 60 * 1000 },
+  { key: '90d', label: '90d', ms: 90 * 24 * 60 * 60 * 1000 },
 ];
 
 interface TimeRangeContextValue {
