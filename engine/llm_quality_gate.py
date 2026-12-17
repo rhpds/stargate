@@ -2,6 +2,20 @@
 
 Evaluates responses against quality rubrics and returns pass/fail.
 Designed for logging-only integration initially — does not block responses.
+
+The first element of the return value is deliberately tri-state:
+
+    True   — the evaluator ran and the response met the threshold
+    False  — the evaluator ran and the response did not
+    None   — the evaluator did not measure (missing rubric, evaluator crash,
+             unexpected exception)
+
+`None` is not a pass. When the gate cannot form an opinion, callers must record
+that it did not measure rather than filling a boolean with the answer that keeps
+the pipeline moving: a column that reads `true` for "never evaluated" makes the
+pass rate uncomputable, and turns any future rubric breakage into a silent
+`green` fleet. Callers stay fail-open on *availability* — the response is still
+used — but the row must say what actually happened.
 """
 
 import logging
@@ -22,7 +36,7 @@ def check_response_quality(
     evidence: Dict,
     metadata: Optional[Dict] = None,
     min_outcome: QualityOutcome = QualityOutcome.YELLOW,
-) -> Tuple[bool, Optional[LLMQualityResult]]:
+) -> Tuple[Optional[bool], Optional[LLMQualityResult]]:
     try:
         from engine.llm_quality_evaluator import evaluate_all_dimensions
 
@@ -58,4 +72,4 @@ def check_response_quality(
 
     except Exception as e:
         logger.error("Quality gate evaluation failed: %s", e)
-        return True, None
+        return None, None

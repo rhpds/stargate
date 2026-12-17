@@ -298,10 +298,17 @@ def _classify_failure(db: Session, ev) -> Optional[Dict]:
     # serializable" (the reason no proposal had persisted since June 2).
     quality_details = quality_result.model_dump(mode="json") if quality_result else None
 
-    if not quality_passed:
+    if quality_passed is False:
         logger.warning("LLM quality gate REJECTED for %s/%s: outcome=%s",
                         ev.lab_code, ev.failure_class, quality_outcome)
         return None
+    if quality_passed is None:
+        # The evaluator did not measure (crash, missing rubric). Fail open on
+        # availability, but persist the null — a `true` here would be a pass
+        # rate that was never measured.
+        logger.warning("LLM quality gate DID NOT MEASURE for %s/%s; "
+                        "persisting proposal with quality_passed=NULL",
+                        ev.lab_code, ev.failure_class)
 
     proposed_class = ev.failure_class or "unknown"
     conditions = []
