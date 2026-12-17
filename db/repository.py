@@ -1871,7 +1871,10 @@ def _queue_investigation_action(db: Session, record) -> Optional[int]:
     The investigation's remediation_suggestion is advisory text; the queued
     action carries the catalog-mapped remediation candidates plus the full
     lineage (investigation id, job id, triggering eval) so an approver can
-    trace the evidence chain. Idempotent per investigation.
+    trace the evidence chain. One candidate is chosen by
+    engine.action_selection and the reason is stored next to the full ranking.
+    Confidence is the investigation's own measured score, not a constant.
+    Idempotent per investigation.
     """
     from db.models import PendingAction
 
@@ -1892,9 +1895,11 @@ def _queue_investigation_action(db: Session, record) -> Optional[int]:
     # Also match the remediation catalog's allowed_when conditions — the
     # reclamation entries (investigate_stuck_teardown, reclaim_sandbox_placement,
     # launchpad_reclaim_*) live there, not in the hardcoded policy map.
+    catalog_entries = []
     try:
         from engine.catalog_loader import load_catalog
-        for entry in load_catalog():
+        catalog_entries = load_catalog()
+        for entry in catalog_entries:
             for condition in entry.allowed_when:
                 parts = condition.split("==")
                 if (len(parts) == 2 and parts[0].strip() == "failure_class"
@@ -1905,6 +1910,15 @@ def _queue_investigation_action(db: Session, record) -> Optional[int]:
         pass
     catalog_actions = sorted(catalog_actions)
 
+    # One action is queued, but the row keeps the whole candidate set and the
+    # reason this one won. Selection used to be `catalog_actions[0]` — the
+    # alphabetically first string — which silently preferred observations over
+    # mutations. See engine/action_selection.py.
+    from engine.action_selection import investigation_confidence, select_action
+    selection = select_action(catalog_actions, catalog=catalog_entries)
+    action_type = selection.chosen or "investigation_remediation"
+    confidence, confidence_basis = investigation_confidence(record.trust_dimensions)
+
     existing = db.query(PendingAction).filter(
         PendingAction.proposed_by == "investigation",
         PendingAction.target == record.namespace,
@@ -1914,7 +1928,7 @@ def _queue_investigation_action(db: Session, record) -> Optional[int]:
         return None
 
     action = PendingAction(
-        action_type=catalog_actions[0] if catalog_actions else "investigation_remediation",
+        action_type=action_type,
         target=record.namespace,
         proposed_by="investigation",
         parameters={
@@ -1925,9 +1939,17 @@ def _queue_investigation_action(db: Session, record) -> Optional[int]:
             "root_cause": (record.root_cause or "")[:500],
             "remediation_suggestion": suggestion[:2000],
             "catalog_actions": catalog_actions,
+            "action_selection": {
+                "policy": selection.policy,
+                "chosen": action_type,
+                "ranked_candidates": selection.ranked,
+                "reason": selection.reason,
+            },
+            "confidence_basis": confidence_basis,
             "cluster": record.cluster,
         },
-        confidence=0.8,
+        confidence=confidence,
+        source_event_id=f"investigation:{record.id}:v{record.diagnosis_version or 1}",
         status="pending",
         proposed_at=datetime.now(timezone.utc),
     )
