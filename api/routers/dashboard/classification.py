@@ -1,6 +1,7 @@
 """Classification proposals and provisioning recommendations."""
 
 import json
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -22,6 +23,52 @@ from api.routers._shared import (
 )
 
 router = APIRouter()
+
+logger = logging.getLogger("stargate.dashboard.classification")
+
+#: Last-resort taxonomy when the YAML corpus cannot be read at all. This is not
+#: a normal state: if it is ever used, the log line says so.
+FALLBACK_CLASSES_BLOCK = """## Known Failure Classes
+- pods_not_ready: deployment exists but pods not running
+- pods_crashlooping: pods in CrashLoopBackOff
+- deployment_missing: no deployment found in namespace
+- route_missing: no route object exists
+- namespace_missing: namespace does not exist
+- cluster_unreachable: cannot connect to cluster API
+- cluster_overloaded: cluster CPU/memory exceeds thresholds
+- provision_failed: AnarchySubject provisioning failed"""
+
+
+def known_failure_classes_block() -> str:
+    """Render the failure-class corpus for the classification prompt.
+
+    `get_all_classes()` returns a *list* of dicts. This code used to iterate it
+    as a mapping (`.items()`), which raised AttributeError, and a bare
+    `except Exception:` then substituted the 8-class fallback below. Every
+    production classification was therefore made against 8 classes while the
+    corpus defined 118 -- silently, and with no log line to notice it by.
+    """
+    try:
+        from engine.failure_class_loader import get_all_classes, reload
+
+        reload()
+        classes = [
+            cls for cls in get_all_classes() if isinstance(cls, dict) and cls.get("name")
+        ]
+        if not classes:
+            raise ValueError("failure-class corpus yielded no classes")
+        lines = []
+        for cls in sorted(classes, key=lambda c: c["name"]):
+            description = str(cls.get("description") or "").strip()
+            lines.append(f"- {cls['name']}: {description}" if description else f"- {cls['name']}")
+        return "## Known Failure Classes ({} total)\n{}".format(len(lines), "\n".join(lines))
+    except Exception as exc:  # pragma: no cover - only on an unreadable corpus
+        logger.warning(
+            "Failure-class corpus unavailable (%s); falling back to %d hardcoded classes",
+            exc,
+            FALLBACK_CLASSES_BLOCK.count("\n- "),
+        )
+        return FALLBACK_CLASSES_BLOCK
 
 
 # ---------------------------------------------------------------------------
@@ -95,22 +142,7 @@ def propose_classification(req: dict, db: Session = Depends(get_db), _auth=Depen
             evidence_parts.append("\n".join(freq_lines))
 
     # Load all known failure classes from YAML corpus
-    try:
-        from engine.failure_class_loader import get_all_classes, reload
-        reload()
-        all_classes = get_all_classes()
-        class_lines = [f"- {name}: {data.get('description', '')}" for name, data in sorted(all_classes.items())]
-        evidence_parts.append("## Known Failure Classes ({} total)\n{}".format(len(class_lines), "\n".join(class_lines)))
-    except Exception:
-        evidence_parts.append("""## Known Failure Classes
-- pods_not_ready: deployment exists but pods not running
-- pods_crashlooping: pods in CrashLoopBackOff
-- deployment_missing: no deployment found in namespace
-- route_missing: no route object exists
-- namespace_missing: namespace does not exist
-- cluster_unreachable: cannot connect to cluster API
-- cluster_overloaded: cluster CPU/memory exceeds thresholds
-- provision_failed: AnarchySubject provisioning failed""")
+    evidence_parts.append(known_failure_classes_block())
 
     evidence = "\n\n".join(evidence_parts)
 
