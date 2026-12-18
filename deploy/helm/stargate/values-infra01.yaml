@@ -54,6 +54,28 @@
 # 2.9x the worst clean gap (842s) and 1.65x the worst observed (1,450s). A
 # values-only upgrade, so the digests above carried straight over.
 #
+# Revision 23 rebuilds all three images from a clean `git archive` of 6d74518
+# (#344): api 382 (`75db8c78…`), scanner 68 (`67eb3a48…`), frontend 142
+# (`1a440e44…`). Six commits had merged since the revision 22 tree without a
+# deploy, and only three of them touch a directory a Containerfile copies:
+# #339 moves `api/routers/health.py` and `cli/babylon_worker.py`, so it needs
+# both the api and the scanner; #348 changes `engine/llm_quality_gate.py` and
+# `engine/auto_llm.py`, which only the api copies; #344 is why the frontend is
+# rebuilt at all — `TimeRangeContext.tsx` and `EcosystemHealth.tsx` carry the
+# 90-day window and the ten-class panel. #340, #341, #342 and #343 are docs, a
+# workflow test and a pre-commit script, and earn nothing.
+#
+# #344 also adds `alembic/versions/x5a6b7c8d9e0_evaluations_fail_window_index.py`,
+# applied by `init_db()` on api startup, so the index exists before the new API
+# serves a request. It is built without CONCURRENTLY, which takes a write lock on
+# `evaluations` for the duration — that is why this release wanted a quiet
+# scanner window rather than merely a Friday.
+#
+# #346 (catalogue entities) is deliberately not in this release. It carries a
+# migration of its own, and two migrations in one window make a rollback answer
+# "which one" with no evidence to settle it. It stays green and undeployed to be
+# a release by itself.
+#
 # Revision 20 was api build 377 (`a4eb732d…`), scanner build 63 (`b24862d9…`),
 # frontend build 139 (`386f55df…`).
 #
@@ -144,7 +166,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:6f9547909716d87ffebaaf87fbadacce680587b9222d8874b9aabc739d6615b8
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:75db8c7898b6eddab9272dd89ed244f7121bea8a15273a7b3212383dfcdb72d0
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -308,7 +330,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:c23c27522d077dddfea8596cb584688d1a35f93dc8127b47f61e6b523d72213a
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:67eb3a48c6cfb4f063219483d443dbf8812ec64ab5a87fad165347a986671373
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -345,7 +367,7 @@ scanner:
   batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:c23c27522d077dddfea8596cb584688d1a35f93dc8127b47f61e6b523d72213a
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:67eb3a48c6cfb4f063219483d443dbf8812ec64ab5a87fad165347a986671373
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -362,7 +384,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:8bf7a99bde4273150d93e815181cb6af5116571fc4feef1fdeb4155466c7368b
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:1a440e4429f7d16c99fba2fede5e39561148b1417b4396c49149c63c7234303a
   replicas: 1
 
 postgres:
