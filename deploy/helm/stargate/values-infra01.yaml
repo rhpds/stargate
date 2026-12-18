@@ -54,6 +54,54 @@
 # 2.9x the worst clean gap (842s) and 1.65x the worst observed (1,450s). A
 # values-only upgrade, so the digests above carried straight over.
 #
+# Revision 25 rebuilds all three images from a clean `git archive` of 3d1202d:
+# api 384 (`8e57b314…`), scanner 70 (`5b88301e…`), frontend 144
+# (`a551f81b…`). Two PRs, no migration in either.
+#
+#   #355  05e5fd3  engine/auto_llm.py, events/consumers.py,
+#                  api/routers/dashboard/classification.py,
+#                  deploy/helm/stargate/values-infra01.yaml
+#   #356  3d1202d  engine/attention_classifier.py, engine/gate_stats.py (new),
+#                  engine/investigation_agent.py, api/app.py,
+#                  api/routers/{admin/monitoring,dashboard/remediation}.py,
+#                  events/consumers.py, tasks/maintenance.py,
+#                  frontend/src/pages/Investigations.tsx
+#
+# Both PRs reach the scanner even though no collector changed:
+# `Containerfile.scanner` copies `engine/`, `db/` and `events/` wholesale, and
+# `Containerfile` copies `events/` and `tasks/` as well. #355 changes only
+# `engine/` + `events/` (scanner) and one api router (api); the frontend is
+# rebuilt because of #356 alone.
+#
+# #355 is three fixes to things that were measured broken, not inferred:
+# GeoLux was dropping 5,757 of 17,694 deliveries (32.5%), every one a 429,
+# against a 60 req/min/pod ceiling and ~90 emitted; the pass-stream filter is
+# now a boolean (`STARGATE_GEOLUX_FORWARD_PASSED`), because sampling a pass
+# stream would corrupt GeoLux's pass *rate* rather than reduce its volume; and
+# a gate rejection is now a negative-cache row instead of no row, which is what
+# let the auto-LLM cycle re-propose the same `hwjlh/unclassified` group every
+# ~2 minutes (100 rejections, 0 rows, 1,391 unreviewed proposals behind it).
+#
+# The 4Gi api limit and `STARGATE_GEOLUX_FORWARD_PASSED` arrived in this file
+# with #355 but rendered nothing until this upgrade — #355 merged after revision
+# 24 was deployed. The limit is a **fuse extension, not a fix**: one replica
+# went 125 -> 445 MiB and then flat for 85 minutes while the other climbed
+# +38 MiB/h to 312 MiB, which reaches 2Gi in ~46 hours. Doubling the fuse buys
+# ~4 days and records the growth as unexplained rather than solved.
+#
+# #356 is the investigation gate. Measured on one api pod over 30 hours: 2,728
+# decisions, 0 queued, 2,700 of them `learned: <class> on <catalog> was
+# TRANSIENT`. The verdicts came from a prompt that answered a missing namespace
+# with TRANSIENT, and 61% of production destroys failed the same day. The
+# verdict rule is now versioned (VERDICT_RULE_VERSION = 2, stamped into
+# `trust_dimensions`), the gate only trusts verdicts from the current rule, and
+# verdicts decay after `STARGATE_INVESTIGATE_LEARNED_DECAY_DAYS` (default 7).
+# All 1,695 stored TRANSIENT verdicts are retired by the version filter — that
+# is the intent, not a side effect: they were evidence produced by a rule that
+# has been withdrawn. The same-criterion override is now scoped to the failing
+# `stage_id`, and the scan picks the dominant failure class by count rather
+# than the alphabetically first (`string_agg` without ORDER BY sorts by value).
+#
 # Revision 24 rebuilds all three images from a clean `git archive` of d96e894:
 # api 383 (`ee7c9bb4…`), scanner 69 (`fc285bea…`), frontend 143
 # (`b1ee52e7…`). Five PRs landed in one roll-up, and every one of them reaches
@@ -197,7 +245,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:ee7c9bb43ad1b3169d08cbcc760586421387e543bd4b91e7a8f16d68b9aad732
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:8e57b314d9711f7c2a2221db6aee11db0360d88d49080d8fd3bbb18b835c2a0c
   replicas: 2
   # The chart default is a 2Gi limit, inherited by not being overridden. On
   # 2026-12-18, 100 minutes into revision 24, the two replicas diverged:
@@ -388,7 +436,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:fc285beaf9d5e9b3af965049b8fd219103b502fde252a5d3be7ac2369101e222
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:5b88301e8dcd0068cbec7e0842ab865270b75a7b84a60166327c8860c5e05400
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -425,7 +473,7 @@ scanner:
   batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:fc285beaf9d5e9b3af965049b8fd219103b502fde252a5d3be7ac2369101e222
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:5b88301e8dcd0068cbec7e0842ab865270b75a7b84a60166327c8860c5e05400
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -442,7 +490,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:b1ee52e7b49aa3db5807b5e8147ac7d1f782c5f5135c3f373537b9548a2ec114
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:a551f81ba187544fa24cbbac1fcb9f27f0ca1265c344104eb2574f47d9280b9a
   replicas: 1
 
 postgres:
