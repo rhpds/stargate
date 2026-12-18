@@ -3116,3 +3116,183 @@ Still unfixed, and now the only known fault with a countdown on it.
 
 It remains true that StarGate recommends and the Governor provisions: nothing
 above touches the production write path.
+
+## 2026-12-18 ~21:17 UTC — revision 25: the gate stops counting its own verdicts as evidence, and GeoLux stops losing a third of its deliveries
+
+Two PRs, both merged after revision 24 was deployed, so both rendered nothing
+until this upgrade. Values pinned in `c69f1a2` (**#357**); Helm revision **25**,
+21:17:04Z, `STATUS: deployed`.
+
+| PR | commit | what it does | images |
+|---|---|---|---|
+| #355 | `05e5fd3` | GeoLux stops dropping events, the auto-LLM stops re-proposing a rejected group, the api limit doubles | api + scanner |
+| #356 | `3d1202d` | the investigation gate stops suppressing on verdicts its own prompt invented | api + scanner + frontend |
+
+**Images.** Clean `git archive 3d1202d`, then `--from-dir=<dir>`:
+
+| image | build | digest | duration |
+|---|---|---|---|
+| api | 384 | `8e57b314…c2a0c` | 140 s |
+| scanner | 70 | `5b88301e…e05400` | 83 s |
+| frontend | 144 | `a551f81b…280b9a` | 34 s |
+
+Both PRs reach the scanner although no collector changed:
+`Containerfile.scanner` copies `engine/`, `db/` and `events/` wholesale, and both
+PRs change `engine/` and `events/`. `beat` and `worker` were re-pinned by hand
+again, per the standing warning. Neither PR carries an alembic revision.
+
+### The gate, measured before and after
+
+Before, on one api pod over 30 hours: **2,728 decisions, 0 queued, 2,700 of them
+`learned: <class> on <catalog> was TRANSIENT`.** The verdicts behind those 2,700
+came from a prompt rule that answered *missing namespace* with TRANSIENT — a rule
+written when a vanished namespace plausibly meant a finished teardown, and kept
+after 61 % of production destroys failed the same day. 253 of the stored
+`namespace_missing` verdicts were TRANSIENT, 60 ACTIONABLE.
+
+After, in the first **14.8 minutes** on two pods:
+
+| | pod `…dwwdz` | pod `…jz97g` |
+|---|---|---|
+| decisions | 14 | 18 |
+| queued | 3 | 3 |
+| skipped | 11 | 15 |
+| by reason | recent 5, provisioning 4, pattern-covered 2 | recent 11, provisioning 4 |
+| `learned` | **0** | **0** |
+
+Every one of those counts matches the pod's own log lines exactly (11 skips /
+3 queues, and 15 / 3), so the tally is reporting the gate rather than a
+re-derivation of it — the figures it replaced were a guess about which cap was
+binding. `learned_decay_days` reads **7**, the new default, because
+`STARGATE_INVESTIGATE_LEARNED_DECAY_DAYS` is not set in the values file.
+
+Six investigations were created in that window, all `auto_anomalous`, six
+**distinct** `(lab_code, failure_class)` pairs, five already `complete` and one
+queued: `namespace_missing`, `nested_api_not_ready` ×2, `service_has_no_endpoints`
+×2, `pvc_not_bound`. No duplicates across the two replicas, which is the part
+worth checking — both pods run the gate concurrently and the namespace dedup is a
+database read, not a lock.
+
+The first investigation to complete under the new rule, `3433`, carries
+`trust_dimensions.verdict_rule = 2` and `verdict = ACTIONABLE`. That is the
+stamping path working end to end, not a unit test.
+
+**What the five fixes were.** The prompt no longer derives TRANSIENT from a
+missing namespace. `VERDICT_RULE_VERSION = 2` is stamped into `trust_dimensions`
+by the maintenance worker and the gate's learned query filters on it as a SQL
+JSON path, so a verdict produced by the withdrawn rule cannot authorise
+suppression. Learned suppression now decays after
+`STARGATE_INVESTIGATE_LEARNED_DECAY_DAYS`. The same-criterion override is scoped
+to the failing `stage_id` on both creation paths, not to the whole lab. The scan
+picks the dominant failure class by count instead of the alphabetically first
+(`string_agg` without `ORDER BY` sorts by value). And the page reports the reason
+it actually skipped, from `engine/gate_stats.py` — a pod-local, bounded deque,
+labelled "this api process", with no new table and no write per decision.
+
+**Retired, not migrated.** Of 3,284 investigations, **3,196 carry a
+`trust_dimensions.verdict` and every one of them predates `3d1202d`** — 1,695
+TRANSIENT, 998 ACTIONABLE, 455 empty, 48 UNKNOWN. Zero carry `verdict_rule = 2`
+at deploy time. All 3,196 stop authorising suppression the moment this revision
+is live. That is the intent, and the reason for a version number: the rows are
+evidence produced by a rule that has been withdrawn, and rewriting them in place
+would have destroyed the record of what that rule said.
+
+### GeoLux: 51 of 51, and the pass filter is a boolean
+
+GeoLux had been dropping 5,757 of 17,694 deliveries (32.5 %), every one a 429
+against a 60 req/min/pod ceiling while the api emitted ~90. Measured over a
+five-minute window on this revision, against `event_log` as the source of truth:
+
+| | count |
+|---|---|
+| forwardable rows in window (lab namespace, not filtered, failed/warned/completed) | 51 |
+| `GeoLux event delivered` lines in the same window | 51 |
+| missing | **0** |
+| extra | **0** |
+| `429` responses | **0** |
+
+The window offered about **10/min across both pods**, so it proves there is no
+loss at *this* load; it does not prove the ceiling holds at 90/min, because the
+fleet is not producing 90/min right now. The ceiling fix is a queue/limit change
+verified by the absence of 429s, not by a load test.
+
+The pass stream is now a **boolean** (`STARGATE_GEOLUX_FORWARD_PASSED`, `false`
+on infra01), not a sampling percentage. A sampled pass stream would understate
+GeoLux's pass *rate*, which is the one number a pass stream exists to report;
+dropping the whole stream keeps the rate honest and removes the largest single
+block of volume. In a four-minute sample, 566 of 613 events were `pass` and were
+filtered.
+
+### The auto-LLM jam, and the two rows that end it
+
+The jam was measurable: 100 quality-gate rejections, all
+`hwjlh/unclassified, outcome=red, red_dimensions=['edd']`, and **no row
+written** — so `_uncovered_groups` kept offering the same text and the loop
+re-proposed it roughly every two minutes, indefinitely.
+
+A rejection now writes a negative-cache row: `proposed_class = '__gate_rejected__'`,
+`quality_passed = false`. It is filtered out of the review list and approving it
+is refused (409). Observed at 21:26:42Z and 21:26:56Z, one row per pod (both had
+the same candidate), `quality_outcome = red`, from a model reply of literally
+`OK (5447 bytes)`:
+
+```
+Auto-LLM: classified 0, rejected 1, errors 0, from 1 candidates
+```
+
+Four minutes and roughly four further cycles later, **still exactly two rows**.
+The group stopped being retried, which is the behaviour that was missing: the old
+code produced a log line and forgot it.
+
+### The 4 GiB limit is a fuse extension, not a fix
+
+The api limit went 2Gi → 4Gi. The growth is still unexplained: on revision 24,
+replica `…974jt` went 125 → 445 MiB in ten minutes and then sat flat at 451–455
+for 85 minutes, while `…q6rkj` climbed **+38 MiB/h** from 312 MiB — 2Gi in ~46
+hours. `MALLOC_ARENA_MAX=2` was already set. At that slope 4Gi buys roughly **4.4
+days** and records the growth as an open question instead of closing it. Sixteen
+minutes in, the two replicas read 598 MiB and 226 MiB.
+
+### What this entry does not claim
+
+* **Learned suppression itself is not yet exercised under rule 2.** No rule-2
+  TRANSIENT verdict exists, so what is shown is that the 3,196 withdrawn verdicts
+  no longer authorise a skip — not that a correctly earned TRANSIENT verdict now
+  behaves differently. The decay and the stage scoping are covered by tests; the
+  production observation is absence.
+* **The 100-minute restart check is outstanding.** Fifteen minutes in, both
+  replicas are 0-restart with the 4Gi limit in place. The revision 24 pattern
+  killed both replicas at ~45 h, so the meaningful read is 24 hours out, not now.
+* **`/dashboard/investigations` was slow once.** One request took **18.4 s**
+  immediately after start while the first scan ran. Warm, the same query returns
+  in **144 / 155 / 312 ms**. Recorded rather than explained.
+* **The auto-LLM's blast radius is still capped by a truncation.**
+  `_uncovered_groups` takes the top 200 groups by count *before* excluding
+  already-proposed texts. There are 3,323 unclassified failure groups in the
+  database; only **3** are inside that top 200 and 2 are eligible, so 3,320 are
+  unreachable by the current query. Grouping-first fixed the newest-60-rows trap,
+  not the limit-before-filter one.
+* `/healthz` 200 in **111 ms**, `/health` 200 in **1,741 ms** with 14 keys, every
+  status entry `ok`; zero 5xx, zero tracebacks and zero `ERROR` lines in either
+  pod over the window. The only recurring warning is the pre-existing
+  `Demolition fetch failed: HTTP Error 401`.
+
+### The secret scan false alarm
+
+`Publish Images` failed on the merge commit `3d1202d` with
+`curl: (7) Failed to connect to github.com port 443` while installing gitleaks,
+and the same run hit 503s on checkout. Re-running all three workflows on the same
+commit turned them green with no change to the tree. Independently, gitleaks with
+the repository's `.gitleaks.toml` over the working tree (12.15 MB) and over the
+commit range (34.88 KB) found no leaks; the only `.env` change is a commented
+variable name with a default of `7`, and the values file references the GeoLux
+key through `secretKeyRef` only.
+
+**The LLM key in `STARGATE_LLM_HEALTH_TARGETS` is still inline JSON in the values
+file, and rotating it is deliberately deferred by the operator.** That is a design
+fault, not a scan miss: the health-probe targets carry `api_key` as a literal
+where it belongs in `stargate-secrets`, and no scanner flags it because it looks
+exactly like configuration.
+
+It remains true that StarGate recommends and the Governor provisions: nothing
+above touches the production write path.
