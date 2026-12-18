@@ -12,7 +12,7 @@ import logging
 import os
 import ssl
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger("stargate.rhdp_client")
 
@@ -62,10 +62,28 @@ def request_pool_scaling(pool: str, min_available: int, namespace: str = "poolbo
     return _run_oc_patch("resourcepool", pool, namespace, patch, kubeconfig)
 
 
+def classify_http_status(code: int) -> Tuple[bool, bool]:
+    """Map an HTTP status to ``(success, retryable)`` for an RHDP write.
+
+    A refused call is not a success. Only a 2xx means the Sandbox API accepted
+    the action; everything else is a failure that the caller must not record as
+    a write.
+
+    - 401/403: we were not allowed to act. Retrying cannot fix a credential.
+    - 404: the placement is already gone. "Already gone" is not "we deleted it".
+    - 409: the placement is mid-transition; the requested state was not reached.
+    - 429 and 5xx: a transient fault, worth retrying.
+    """
+    if 200 <= code < 300:
+        return True, False
+    retryable = code == 429 or code >= 500
+    return False, retryable
+
+
 def sandbox_api_action(placement_uuid: str, action: str = "delete") -> Dict[str, Any]:
     """Trigger a Sandbox API placement action (start/stop/destroy/delete)."""
     if not SANDBOX_API_URL:
-        return {"success": False, "error": "STARGATE_SANDBOX_API_URL not configured"}
+        return {"success": False, "retryable": False, "error": "STARGATE_SANDBOX_API_URL not configured"}
 
     logger.info(f"RHDP: Sandbox API {action} for placement {placement_uuid}")
     ctx = _make_ssl_ctx()
@@ -80,11 +98,22 @@ def sandbox_api_action(placement_uuid: str, action: str = "delete") -> Dict[str,
             req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="PUT")
 
         resp = urllib.request.urlopen(req, timeout=30, context=ctx)
-        return {"success": True, "status_code": resp.status, "response": resp.read().decode()}
+        return {
+            "success": True,
+            "status_code": resp.status,
+            "retryable": False,
+            "response": resp.read().decode(),
+        }
     except urllib.error.HTTPError as e:
-        return {"success": e.code < 500, "status_code": e.code, "error": e.read().decode()[:500]}
+        success, retryable = classify_http_status(e.code)
+        return {
+            "success": success,
+            "status_code": e.code,
+            "retryable": retryable,
+            "error": e.read().decode()[:500],
+        }
     except Exception as e:
-        return {"success": False, "error": str(e)}
+        return {"success": False, "retryable": False, "error": str(e)}
 
 
 def get_anarchy_state(namespace: str, kubeconfig: str = "") -> Optional[str]:
