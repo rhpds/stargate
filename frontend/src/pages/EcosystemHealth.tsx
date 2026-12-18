@@ -9,6 +9,7 @@ import {
 } from '../api/hooks';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useTimeRange } from '../components/TimeRangeContext';
 import SearchBar from '../components/SearchBar';
 import type { OverviewData, DeploymentsDashboard, ClustersDashboard, PoolsDashboard, Deployment, ClusterScan, ClusterSummary } from '../api/types';
 import { MetricCard, SectionHeader, relativeTime, statusColor } from "../components/ui";
@@ -46,6 +47,7 @@ const URGENCY_COLORS: Record<string, string> = {
 
 export default function EcosystemHealth() {
   const navigate = useNavigate();
+  const { range } = useTimeRange();
   const [aiExpanded, setAiExpanded] = useState(false);
   const [labSearch, setLabSearch] = useState('');
   const overview = useOverview();
@@ -117,8 +119,8 @@ export default function EcosystemHealth() {
     ? allLabs.filter(l => (l.title || l.lab_code).toLowerCase().includes(labSearch.toLowerCase()) || l.lab_code.toLowerCase().includes(labSearch.toLowerCase()))
     : allLabs;
 
-  // Top 5 failure classes
-  const failureEntries = Object.entries(ov!.errors.failure_classes ?? {}).sort(([,a], [,b]) => b - a).slice(0, 8);
+  // Top 10 failure classes
+  const failureEntries = Object.entries(ov!.errors.failure_classes ?? {}).sort(([,a], [,b]) => b - a).slice(0, 10);
   const maxFailure = failureEntries.length > 0 ? failureEntries[0]![1] : 1;
 
   return (
@@ -205,7 +207,7 @@ export default function EcosystemHealth() {
 
       {/* Top Failures (compact) */}
       <section>
-        <SectionHeader onClick={() => navigate('/failures')}>Top Failures</SectionHeader>
+        <SectionHeader onClick={() => navigate('/failures')} right={<span className="text-[11px] text-[#6A6E73]">last {range.label}</span>}>Top Failures</SectionHeader>
         <div className="space-y-1.5">
           {failureEntries.map(([cls, count]) => (
             <div key={cls} onClick={() => navigate(`/failures?selected=${encodeURIComponent(cls)}`)} className="flex items-center gap-3 cursor-pointer hover:bg-[#1e1e1e] rounded px-1 -mx-1 transition">
@@ -216,7 +218,7 @@ export default function EcosystemHealth() {
               <span className="text-xs text-white font-medium w-8 text-right">{count}</span>
             </div>
           ))}
-          {Object.keys(ov!.errors.failure_classes ?? {}).length > 8 && (
+          {Object.keys(ov!.errors.failure_classes ?? {}).length > 10 && (
             <div onClick={() => navigate('/failures')} className="text-xs text-[#73BCF7] cursor-pointer hover:underline mt-1">
               View all {Object.keys(ov!.errors.failure_classes ?? {}).length} failure classes &rarr;
             </div>

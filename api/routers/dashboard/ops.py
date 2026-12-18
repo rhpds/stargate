@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from db.database import get_db
@@ -90,7 +91,8 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
 
     prov = _shared.provisioning_summary(babylon)
 
-    eval_query = db.query(EvaluationRecord).filter(
+    failure_class_col = func.coalesce(EvaluationRecord.failure_class, "unclassified")
+    eval_query = db.query(failure_class_col, func.count()).filter(
         EvaluationRecord.outcome == "fail",
     )
     if since_minutes > 0:
@@ -98,12 +100,15 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
         eval_query = eval_query.filter(EvaluationRecord.evaluated_at >= cutoff)
     if cluster:
         eval_query = eval_query.filter(EvaluationRecord.cluster_name == cluster)
-    all_evals = eval_query.all()
-    real_failures = [e for e in all_evals if (e.failure_class or "unclassified") not in WARNING_CLASSES]
-    failure_classes: Dict[str, int] = {}
-    for e in real_failures:
-        fc = e.failure_class or "unclassified"
-        failure_classes[fc] = failure_classes.get(fc, 0) + 1
+    # Aggregate in SQL. This used to hydrate every matching row and count in
+    # Python, so a 90-day window pulled ~251k ORM objects per request on an
+    # endpoint the dashboard polls every 30s (measured 2026-12-16: 11.7s at
+    # 7d, 13.8s at 90d, with a sequential scan past ~7d).
+    failure_classes: Dict[str, int] = {
+        fc: count
+        for fc, count in eval_query.group_by(failure_class_col).all()
+        if fc not in WARNING_CLASSES
+    }
     top_class = max(failure_classes, key=failure_classes.get) if failure_classes else None
 
     systemic = sum(1 for e in _event_bus.history if e.systemic)
@@ -151,7 +156,7 @@ def dashboard_overview(db: Session = Depends(get_db), since_minutes: int = 60, c
         },
         "provisioning": prov,
         "errors": {
-            "total_failures": len(real_failures),
+            "total_failures": sum(failure_classes.values()),
             "top_class": top_class,
             "failure_classes": failure_classes,
             "systemic": systemic,

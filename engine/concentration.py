@@ -42,20 +42,25 @@ def _normalize_catalog_item(item: str) -> str:
 def failure_concentration(db, days: int = 30, limit: int = 20) -> Dict:
     """Failed evaluations by lab_code, ranked with cumulative share."""
     from db.models import EvaluationRecord
+    from sqlalchemy import func
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    # Group in SQL: hydrating every row made the 90-day window pull ~251k
+    # ORM objects (measured 2026-12-16). The grouped result is one row per
+    # distinct lab_code, which is what the shares are computed from anyway.
     rows = (
-        db.query(EvaluationRecord.lab_code)
+        db.query(EvaluationRecord.lab_code, func.count())
         .filter(
             EvaluationRecord.outcome == "fail",
             EvaluationRecord.evaluated_at >= cutoff,
         )
+        .group_by(EvaluationRecord.lab_code)
         .all()
     )
     counts: Dict[str, int] = {}
-    for (lab_code,) in rows:
+    for lab_code, fails in rows:
         key = lab_code or "(none)"
-        counts[key] = counts.get(key, 0) + 1
+        counts[key] = counts.get(key, 0) + fails
 
     total = sum(counts.values())
     ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
@@ -92,17 +97,22 @@ def provision_concentration(db, days: int = 90, limit: int = 20) -> Dict:
     """AAP provisions by normalized catalog item, ranked with cumulative
     share."""
     from db.models import SourceEvent
+    from sqlalchemy import func
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     rows = (
-        db.query(SourceEvent.catalog_item)
+        db.query(SourceEvent.catalog_item, func.count())
         .filter(SourceEvent.occurred_at >= cutoff)
+        .group_by(SourceEvent.catalog_item)
         .all()
     )
+    # Channel normalization collapses RHPDS x / x.prod / x.dev into one item,
+    # so it has to merge across the pre-grouped raw values — one row per
+    # distinct catalog_item instead of one per source event.
     counts: Dict[str, int] = {}
-    for (item,) in rows:
+    for item, jobs in rows:
         key = _normalize_catalog_item(item) if item else "(none)"
-        counts[key] = counts.get(key, 0) + 1
+        counts[key] = counts.get(key, 0) + jobs
 
     total = sum(counts.values())
     ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
