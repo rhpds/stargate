@@ -3043,3 +3043,76 @@ rollback answer "which one" with no evidence to settle it. It goes next, alone.
 
 It remains true that StarGate recommends and the Governor provisions: nothing
 above touches the production write path.
+
+## 2026-12-18 ~17:04 UTC — revision 24: five PRs in one roll-up, and a correction to revision 23
+
+Five PRs merged in order and deployed together. Values pinned in `cf0f796`
+(**#353**); Helm revision **24**, 17:03:56 → 17:04:39 UTC — 43 seconds,
+`STATUS: deployed`.
+
+| PR | commit | what it does | images |
+|---|---|---|---|
+| #345 | `6ef5273` | a refused Sandbox API call is not a success | api + scanner |
+| #346 | `131bc78` | catalogue entity health | api |
+| #347 | `33d3e41` | vite 8.3.5 → 8.4.4 | frontend |
+| #349 | `b0d83c9` | action selection is a policy, not a sort | api + scanner |
+| #350 | `d96e894` | the prompt gets 118 classes, not 8 | api |
+
+**The correction first, because it is mine.** The revision 23 entry above says
+#346 was held back because "it carries a migration, and two migrations in one
+window make a rollback answer *which one*". **#346 has no migration.** It is four
+files — `api/routers/dashboard/catalogue.py` (538 lines), its two-line import,
+a 365-line test and a docs page — and no `alembic/versions/` entry of any kind.
+I asserted the migration and the rollback argument in the values header, in this
+log, and in the release reasoning, and none of it was checked against the diff.
+Revision 23 was a sound deploy; the reason given for excluding #346 from it was
+fiction. Both the values header (#353) and this entry now say so.
+
+**Combined-tree CI, because five PRs each validated against an older `main`.**
+`ci.yml` runs on `push`, so `d96e894` is the only commit where the five are
+tested together: **StarGate CI**, **Secret Scan** and **Publish Images** all
+succeeded on it. That is the evidence the combination holds, not the individual
+green checks.
+
+**Images.** Clean `git archive d96e894`, then `--from-dir=<dir>`:
+
+| image | build | digest | duration |
+|---|---|---|---|
+| api | 383 | `ee7c9bb4…ad732` | 277 s |
+| scanner | 69 | `fc285bea…01e222` | 59 s |
+| frontend | 143 | `b1ee52e7…2ec114` | 40 s |
+
+The api build jumped from 113 s to 277 s; nothing pathological, it is #346's 538
+lines plus #350's module. The scanner is rebuilt although no collector changed:
+`Containerfile.scanner` copies `engine/`, `db/` and `cli/` wholesale, so #345
+(`engine/rhdp_client.py`) and #349 (`engine/action_selection.py`,
+`db/repository.py`) alter its contents while nothing inside it reads that code.
+`beat` and `worker` were re-pinned by hand again, per the standing warning.
+
+**Verified in the running pods, not inferred from the diffs.**
+
+* `/healthz` 200 in 16 ms, `/health` `ok` in 284 ms, 14 components, zero
+  restarts across all five workloads.
+* **#346**: `/dashboard/catalogue-entities` returns 234 entities over 332,623
+  evaluations — `health_rate` 99.4, `success` 169 / `warning` 43 / `error` 22,
+  with the `infrastructure` line separate at 130 entities, 5,081 evaluations and
+  2,776 failed. Cold 7.85 s, warm 1.48 / 1.76 / 1.48 s. The three knobs keep
+  their defaults; nothing was added to `extraEnv`.
+* **#350**: `known_failure_classes_block()` renders **118 class lines** in
+  production and `FALLBACK_CLASSES_BLOCK` is not in use. The silent 8-class
+  fallback is gone, and the log line that would announce it exists.
+* **#349**: no runtime proof is offered. It changes which action a *new*
+  investigation queues, and no investigation has run since the deploy. The
+  policy is `PREFER_READ_ONLY` with a stated risk/approval ordering, and the
+  test that used to assert `cleanup_stuck` for `pods_crashlooping` now asserts
+  that `cleanup_stuck` stays among the candidates and is *declined* with a named
+  reason. That is a unit-level claim until a run exercises it.
+
+**The OOM clock, reset for the second time today.** Revision 24 restarted both
+api replicas at 17:04Z. Last known behaviour is a ~45 h ratchet to the 2 GiB
+limit (revision 23's entry has the two kills). That puts the next pair around
+**Sunday 2026-12-20 ~14:00 UTC** unless the limit or the retention is addressed.
+Still unfixed, and now the only known fault with a countdown on it.
+
+It remains true that StarGate recommends and the Governor provisions: nothing
+above touches the production write path.
