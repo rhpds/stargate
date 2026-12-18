@@ -30,7 +30,7 @@ def _complete(db, record, verdict, suggestion="Restart the crashlooping deployme
     repository.complete_investigation(
         db, record.job_id, analysis="## Diagnosis\nstuff",
         root_cause="bad config", remediation_suggestion=suggestion,
-        trust_dimensions={"verdict": verdict, "confidence": 80},
+        trust_dimensions={"verdict": verdict, "confidence": 0.8},
     )
     db.refresh(record)
 
@@ -49,9 +49,16 @@ class TestActionableInvestigationQueuesAction:
         assert params["triggering_eval_id"] == 42
         assert "Restart the crashlooping deployment" in params["remediation_suggestion"]
         assert "pods_crashlooping" in params["failure_class"]
-        # catalog mapping: pods_crashlooping -> cleanup_stuck
+        # catalog mapping: pods_crashlooping -> cleanup_stuck stays in the
+        # candidate set, but observation-first now queues the inspection that
+        # should run before a mutation is approved. Selection used to be
+        # `sorted(candidates)[0]`, which queued cleanup_stuck only because
+        # "c" sorts before "i". See engine/action_selection.py.
         assert "cleanup_stuck" in params["catalog_actions"]
-        assert action.action_type == "cleanup_stuck"
+        assert action.action_type.startswith(("inspect_", "check_"))
+        assert action.action_type in params["catalog_actions"]
+        assert params["action_selection"]["chosen"] == action.action_type
+        assert "cleanup_stuck" in params["action_selection"]["reason"]
 
     def test_transient_does_not_queue(self, db):
         record = _investigation(db, verdict="TRANSIENT")
