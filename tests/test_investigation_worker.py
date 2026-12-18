@@ -33,6 +33,10 @@ class TestRunSingleInvestigation:
         assert "image pull failure" in result.analysis
         assert result.iterations == 3
         assert result.model_used == "claude-sonnet-4-6"
+        # The gate reads the verdict *rule* back out of this row to decide
+        # whether to trust the verdict; an unstamped row is not trusted at all.
+        from engine.attention_classifier import VERDICT_RULE_VERSION
+        assert result.trust_dimensions["verdict_rule"] == VERDICT_RULE_VERSION
 
     def test_error_lifecycle(self, db):
         from db.repository import create_investigation, get_investigation, fail_investigation

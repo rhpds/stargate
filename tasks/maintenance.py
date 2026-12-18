@@ -172,6 +172,7 @@ def _run_single_investigation(record, db):
     """Execute a single investigation and update the DB record."""
     import os
     from db import repository
+    from engine.attention_classifier import VERDICT_RULE_VERSION
     from engine.investigation_agent import run_investigation
 
     repository.start_investigation(db, record.job_id)
@@ -234,6 +235,11 @@ def _run_single_investigation(record, db):
             "confidence": fields.get("confidence"),
             "usage_optimized": bool(result.get("usage_optimized")),
             "evidence_sufficient": bool(result.get("evidence_sufficient")),
+            # Which verdict rule produced this row. The learned-suppression gate
+            # only trusts verdicts from the current rule (see
+            # engine.attention_classifier.VERDICT_RULE_VERSION), so a retired
+            # rule can never keep suppressing a failure class.
+            "verdict_rule": VERDICT_RULE_VERSION,
         },
         fallback=result.get("fallback", False),
         error=result.get("error"),

@@ -17,6 +17,22 @@ from engine.namespace import strip_sandbox_prefix
 logger = logging.getLogger("stargate.attention")
 
 
+#: Version of the investigation prompt's verdict rule. Bumped whenever that
+#: rule changes, because a stored verdict is evidence produced *by* the rule:
+#: when the rule is retired, its verdicts must stop authorising suppression.
+#:
+#: 1 (implicit, unstamped) instructed the agent to answer TRANSIENT for a
+#:   vanished namespace with no lifecycle outcome. Measured 2026-12-18: 1,695
+#:   of 3,197 stored verdicts were TRANSIENT, and 2,700 of 2,728 gate decisions
+#:   on one api pod were "learned: <class> on <catalog> was TRANSIENT" — the
+#:   gate had taught itself that its largest failure class (`namespace_missing`,
+#:   253 TRANSIENT) needs no investigation, while 61% of production destroys
+#:   were failing the same day.
+#: 2 treats absence as UNKNOWN unless a lifecycle record or a failed destroy
+#:   job is positive evidence of failure.
+VERDICT_RULE_VERSION = 2
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -206,11 +222,22 @@ def get_cached_baselines(db, max_age_seconds=3600):
 
 def should_auto_investigate(
     db, lab_code: str, failure_class: str, cluster: str,
+    stage_id: str = "", record_decision: bool = True,
 ) -> Tuple[bool, str, Optional[str]]:
     """Decide whether a failing namespace should be auto-investigated.
 
     Returns (proceed: bool, reason: str, attention: str | None).
     attention is 'stuck' or 'anomalous' when proceed is True.
+
+    ``stage_id`` is the evaluation stage that produced ``failure_class``. The
+    learned-suppression override is scoped to it: a lab failing one criterion
+    still passes others, so a namespace-wide "recent pass" kept the override
+    permanently shut (measured 2026-12-18: 46 of 46 failing namespaces had a
+    pass inside 4h).
+
+    ``record_decision`` is False for read-only callers that ask the gate what it
+    *would* do (the lifecycle matrix renders per-namespace reasons); their
+    answers are hypothetical and must not be counted as gate decisions.
 
     Side effect: the known-diagnosis dedup gate (step 4) WRITES — it calls
     record_investigation_recurrence to attach the deduped trigger to the
@@ -220,6 +247,17 @@ def should_auto_investigate(
     recording lives here. A recurrence write failure is logged and never
     blocks the gate decision.
     """
+    result = _decide_auto_investigate(db, lab_code, failure_class, cluster, stage_id)
+    if record_decision:
+        from engine.gate_stats import record_decision as tally
+        tally(result[0], result[1])
+    return result
+
+
+def _decide_auto_investigate(
+    db, lab_code: str, failure_class: str, cluster: str, stage_id: str = "",
+) -> Tuple[bool, str, Optional[str]]:
+    """The gate itself. Call ``should_auto_investigate`` so decisions are tallied."""
     from db.repository import (
         get_recent_investigation,
         get_recent_complete_investigation,
@@ -370,32 +408,59 @@ def should_auto_investigate(
     except Exception as exc:
         logger.debug("resolution profile check skipped: %s", exc)
 
-    # 9. Learned suppression — skip if past investigations consistently say TRANSIENT
-    #    BUT override if this namespace has been failing continuously for >4h with no passes
+    # 9. Learned suppression — reuse the verdict history for this
+    #    (catalog item, failure class) pair. Two bounds, because a verdict is
+    #    evidence produced *by a rule* that can itself be wrong:
+    #      * only verdicts written by the current VERDICT_RULE_VERSION count.
+    #        Version 1 told the agent to answer TRANSIENT for a vanished
+    #        namespace with no lifecycle record, and those verdicts then
+    #        suppressed the class forever;
+    #      * verdicts older than STARGATE_INVESTIGATE_LEARNED_DECAY_DAYS stop
+    #        counting, so a suppression lapses instead of being permanent.
+    #    The override re-opens the gate when this namespace has stopped passing
+    #    the stage that is failing — scoped by stage, not by namespace, because
+    #    a lab failing one check still passes the others.
     try:
         from db.models import InvestigationRecord, EvaluationRecord
-        past = db.query(InvestigationRecord).filter(
+        decay_days = int(os.environ.get("STARGATE_INVESTIGATE_LEARNED_DECAY_DAYS", "7"))
+        learned_query = db.query(InvestigationRecord).filter(
             InvestigationRecord.status == "complete",
             InvestigationRecord.failure_class.contains(failure_class) if failure_class else False,
             InvestigationRecord.lab_code.contains(catalog_item) if catalog_item else False,
             InvestigationRecord.trust_dimensions.isnot(None),
-        ).order_by(InvestigationRecord.id.desc()).limit(5).all()
+            # A JSON-path filter, not a filter applied in Python after LIMIT:
+            # a newest-five page of retired verdicts would otherwise hide the
+            # current ones and silently disable suppression for as long as the
+            # backlog of old rows lasted.
+            InvestigationRecord.trust_dimensions["verdict_rule"].as_integer()
+            == VERDICT_RULE_VERSION,
+        )
+        if decay_days > 0:
+            learned_query = learned_query.filter(
+                InvestigationRecord.created_at
+                >= datetime.now(timezone.utc) - timedelta(days=decay_days)
+            )
+        past = learned_query.order_by(InvestigationRecord.id.desc()).limit(5).all()
         if len(past) >= 3:
             verdicts = [(p.trust_dimensions or {}).get("verdict") for p in past]
             transient_count = sum(1 for v in verdicts if v == "TRANSIENT")
             if transient_count >= 3:
                 persistent_hours = int(os.environ.get("STARGATE_INVESTIGATE_PERSISTENT_HOURS", "4"))
                 persistent_cutoff = datetime.now(timezone.utc) - timedelta(hours=persistent_hours)
-                recent_pass = db.query(EvaluationRecord).filter(
+                recent_pass_query = db.query(EvaluationRecord.id).filter(
                     EvaluationRecord.lab_code == lab_code,
                     EvaluationRecord.outcome == "pass",
                     EvaluationRecord.evaluated_at >= persistent_cutoff,
-                ).first()
-                if not recent_pass:
+                )
+                if stage_id:
+                    recent_pass_query = recent_pass_query.filter(
+                        EvaluationRecord.stage_id == stage_id,
+                    )
+                if recent_pass_query.first() is None:
                     return True, (
                         f"override learned suppression: {lab_code} has had 0 passes "
-                        f"in {persistent_hours}h despite {failure_class} being TRANSIENT "
-                        f"for {catalog_item} generally"
+                        f"on {stage_id or 'any stage'} in {persistent_hours}h despite "
+                        f"{failure_class} being TRANSIENT for {catalog_item} generally"
                     ), attention
                 return False, (
                     f"learned: {failure_class} on {catalog_item} was TRANSIENT "

@@ -52,6 +52,25 @@ interface InvestigationStats {
   anomalous_max?: number;
   unreviewed?: number;
   queue_depth?: number;
+  learned_decay_days?: number;
+  gate?: GateStats;
+}
+
+/**
+ * The gate's own tally of the decisions it took in this api process, last 24h.
+ * Budget counters cannot explain a zero: on 2026-12-18 they read 0 of 400 while
+ * 2,700 of 2,728 decisions were learned suppression. Reporting the top skip is
+ * the only honest answer to "why is nothing being investigated".
+ */
+interface GateStats {
+  window_hours?: number;
+  scope?: string;
+  decisions?: number;
+  queued?: number;
+  skipped?: number;
+  by_reason?: Record<string, number>;
+  top_skip?: { reason: string; count: number } | null;
+  oldest_decision_at?: string | null;
 }
 
 interface KnownIssue {
@@ -144,6 +163,24 @@ function decodeSkipReason(reason: string | null | undefined): string {
   if (s.startsWith('attention=stuck') || s.startsWith('attention=anomalous')) return 'eligible';
   return 'skipped';
 }
+
+/** Human labels for engine.gate_stats.reason_key() values. */
+const GATE_REASON_LABELS: Record<string, string> = {
+  'learned-transient': 'learned TRANSIENT',
+  'provisioning': 'still provisioning',
+  'expected': 'expected churn',
+  'recent': 'recently investigated',
+  'known-diagnosis': 'known diagnosis',
+  'pattern-covered': 'pattern covered',
+  'catalog-hour-limit': 'catalog hourly cap',
+  'daily-budget': 'daily budget',
+  'anomalous-budget': 'anomalous budget',
+  'self-resolves': 'self-resolves',
+  'not-rhdp': 'not a lab namespace',
+  'learned-overridden': 'learned override fired',
+  'eligible': 'eligible',
+  other: 'other',
+};
 
 /**
  * rca_output arrives either as JSON (root_cause + evidence_chain) or as
@@ -777,7 +814,9 @@ function Investigations() {
   // line. Merge ported from the old Operations investigations tab:
   // lifecycle-matrix by_namespace joined against recent investigations
   // (a namespace is covered when an investigation exists for its
-  // lab_code).
+  // lab_code *inside the window* — one from three weeks ago does not
+  // cover a failure now, and treating it as coverage hid the line
+  // entirely: every namespace had been investigated at some point).
   const lifecycle = useQuery({
     queryKey: ['lifecycle-matrix'],
     queryFn: async (): Promise<{ by_namespace?: LifecycleNamespace[] }> => api.getLifecycleMatrix(),
@@ -792,11 +831,15 @@ function Investigations() {
   const skipCoverage = React.useMemo(() => {
     if (!lifecycle.data || !coverageInvs.data) return null;
     const raw = coverageInvs.data;
-    const invList: Array<{ lab_code?: string | null }> = Array.isArray(raw)
+    const invList: Array<{ lab_code?: string | null; created_at?: string }> = Array.isArray(raw)
       ? raw
-      : ((raw as { investigations?: Array<{ lab_code?: string | null }> }).investigations ?? []);
+      : ((raw as { investigations?: Array<{ lab_code?: string | null; created_at?: string }> }).investigations ?? []);
+    const coverageCutoff = Date.now() - 24 * 3600 * 1000;
     const investigated = new Set(
-      invList.map((i) => i.lab_code).filter((c): c is string => !!c),
+      invList
+        .filter((i) => !i.created_at || Date.parse(i.created_at) >= coverageCutoff)
+        .map((i) => i.lab_code)
+        .filter((c): c is string => !!c),
     );
     const counts = new Map<string, number>();
     let total = 0;
@@ -812,6 +855,10 @@ function Investigations() {
   }, [lifecycle.data, coverageInvs.data]);
 
   const s = known.data?.summary;
+  const gate = stats.data?.gate;
+  const topSkip = gate?.top_skip
+    ? { ...gate.top_skip, label: GATE_REASON_LABELS[gate.top_skip.reason] ?? gate.top_skip.reason }
+    : null;
   const issues = known.data?.issues ?? [];
   // The queue endpoint returns {investigations, total} (the declared
   // contract) or a bare array (the legacy shape) — normalize both, the
@@ -845,9 +892,24 @@ function Investigations() {
             {stats.data.today ?? 0} of {stats.data.max_per_day ?? 200} today ·{' '}
             anomalous {stats.data.anomalous_today ?? 0}
             {stats.data.anomalous_max
-              ? ` of ${stats.data.anomalous_max} (the binding cap)`
+              ? ` of ${stats.data.anomalous_max}`
               : ' (no sub-cap)'} ·{' '}
             unreviewed {stats.data.unreviewed ?? 0}
+            {topSkip && gate && (
+              <span
+                className="text-[#c7c7c7]"
+                title={`${gate.skipped ?? 0} of ${gate.decisions ?? 0} gate decisions skipped in the last ${gate.window_hours ?? 24}h (${
+                  gate.scope ?? 'this api process'
+                }); learned verdicts ${
+                  stats.data.learned_decay_days
+                    ? `expire after ${stats.data.learned_decay_days}d`
+                    : 'never expire'
+                }`}
+              >
+                {' '}· gate: {topSkip.label} {topSkip.count} of{' '}
+                {gate.decisions ?? 0} decisions
+              </span>
+            )}
             {stats.data.enabled === false && (
               <span className="text-[#F0AB00] ml-2">⚠ auto-investigate is OFF</span>
             )}

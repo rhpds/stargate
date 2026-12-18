@@ -98,15 +98,27 @@ class TestLifecycleOutcomesTool:
 
 class TestTransientRuleContract:
     def test_system_prompt_is_outcome_conditional(self):
-        """The TRANSIENT rule must consult lifecycle outcomes before treating
-        a deleted namespace as stale — a failed teardown is the finding."""
+        """Absence of a namespace is not evidence that teardown succeeded.
+
+        Verdict rule v1 told the agent to answer TRANSIENT for a vanished
+        namespace with no lifecycle outcome. Measured 2026-12-18: `namespace_missing`
+        accumulated 253 TRANSIENT verdicts against 60 ACTIONABLE, those verdicts
+        then closed the gate on the class ("learned: namespace_missing ...
+        TRANSIENT in 3/5" was 2,700 of 2,728 decisions), and on the same day 61%
+        of production destroy jobs failed — a vanished namespace is exactly what
+        a failed destroy leaves behind.
+        """
         from engine.investigation_agent import AGENT_SYSTEM_PROMPT
 
         assert "query_lifecycle_outcomes" in AGENT_SYSTEM_PROMPT
         assert "FAIL destroy-complete episode" in AGENT_SYSTEM_PROMPT
         assert "is itself the finding" in AGENT_SYSTEM_PROMPT
-        # The safety floor survives: never ACTIONABLE solely from deletion.
-        assert "never ACTIONABLE solely from a deleted namespace" in AGENT_SYSTEM_PROMPT
+        # The safety floor is now positive evidence, not merely a prohibition.
+        assert "A missing namespace is NOT evidence that teardown succeeded" in AGENT_SYSTEM_PROMPT
+        assert "Answer UNKNOWN" in AGENT_SYSTEM_PROMPT
+        # TRANSIENT requires a PASS episode; ACTIONABLE follows a FAIL episode.
+        assert "the verdict must be TRANSIENT" in AGENT_SYSTEM_PROMPT
+        assert "the verdict is ACTIONABLE" in AGENT_SYSTEM_PROMPT
 
 
 class TestToolCallMetering:
