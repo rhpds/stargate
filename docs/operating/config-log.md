@@ -2957,3 +2957,89 @@ by an unrelated component's `unknown`. Full suite 3738 passed / 25 skipped;
 
 It remains true that StarGate recommends and the Governor provisions: nothing
 above touches the production write path.
+
+## 2026-12-18 ~16:37 UTC — revision 23: the 90-day window, and an index that was only a prediction
+
+Merged as `6d74518` (**#344**), 16:30:46 UTC; values pinned in `751d98c`
+(**#351**). Helm revision **23**, deployed 16:36:44 → 16:37:55 UTC — 71 seconds,
+`STATUS: deployed`, no rollback. This is the release the previous three entries
+were waiting for: #339, #341, #342, #343 and #348 had all merged without a
+deploy, and the tree on infra01 was still revision 22 from Dec 16.
+
+**Three images, and only the ones that earned it.** Built from a clean
+`git archive 6d74518 | tar -x -C <dir>`, never `--from-dir=.`:
+
+| image | build | digest | forced by |
+|---|---|---|---|
+| api | 382 | `75db8c78…b72d0` | #344, #348, #339 |
+| scanner | 68 | `67eb3a48…71373` | #339 (`cli/babylon_worker.py`) |
+| frontend | 142 | `1a440e44…303a` | #344 (`TimeRangeContext`, `EcosystemHealth`) |
+
+`helm template` renders exactly those three (api ×1, frontend ×1, scanner ×2 —
+the scanner image is also `babylonWorker`). #340, #341, #342 and #343 are a
+workflow test, docs and a pre-commit script and change no runtime directory.
+
+`beat` and `worker` are not in this chart and were re-pinned by hand after the
+upgrade, which is the promise the rev-21 entry records as having been broken
+once already. Both are at the rev-23 api digest and both stay at 0 replicas.
+
+**The index is real, and the honest-limits number in #344 was pessimistic.**
+The migration `x5a6b7c8d9e0` ran on api startup through `init_db()`:
+
+```
+alembic_head          x5a6b7c8d9e0
+idx_eval_fail_window  indisvalid=t  indisready=t  315 MB
+CREATE INDEX … USING btree (evaluated_at)
+  INCLUDE (failure_class, lab_code, cluster_name) WHERE outcome = 'fail'
+```
+
+It did **not** land INVALID. That was the specific risk: `init_db()` swallows
+migration errors, so a failed build would have left an invalid index nobody
+would notice. It is built without `CONCURRENTLY` as house rule requires, which
+took an ACCESS EXCLUSIVE lock on `evaluations` for the build — a few seconds on
+a 315 MB index, in a Friday window.
+
+#344's commit message says the index should give "~0.8–1s at 90d, extrapolated
+… not yet built in production". Measured on the deployed pods:
+
+| Read | 90-day window |
+|---|---|
+| first call, cold cache | 3.07 s |
+| warm, three consecutive | 0.53 s / 0.56 s / 0.47 s |
+| before the index (commit's own measurement) | 14.13 s |
+
+`EXPLAIN` confirms `Parallel Index Only Scan using idx_eval_fail_window`, and
+`pg_stat_user_indexes` shows 12 scans and 1,038,064 tuples read. The window now
+returns **259,464 failures across 54 classes** under the "top ten" cut. The SQL
+rewrite alone was never going to do this — the commit said so, and the
+measurement agrees.
+
+**A fault found on arrival, not caused by this release.** Both api replicas had
+been **OOMKilled** that morning:
+
+| Pod | Killed (UTC) | Exit | Limit | RSS at death |
+|---|---|---|---|---|
+| `…qdwdd` | 10:48:03 | 137 | 2 GiB | 1.81 GiB |
+| `…mlmss` | 11:34:48 | 137 | 2 GiB | 1.81 GiB |
+
+Both had started at 2026-12-16T14:03Z with the revision 22 rollout, so both died
+after ~45 h and within 47 minutes of each other. It is not a spike: the retained
+samples sit flat at 1.78 → 1.81 GiB, and `python_bytes` is only 444 MB — the
+memory is held outside Python's heap and never returned. RSS ratchets to the
+limit and the next concurrent `POST /runs/…/stages/…/evaluate` burst kills the
+pod. This release resets the clock on both replicas; **it does not fix the
+cause.** Expect the same pair of OOMs around Sunday 2026-12-20 ~13:30 UTC unless
+the limit is raised or the retention is addressed first.
+
+**Verification.** `/healthz` 200 in 4.7 ms (the "probe timeout with
+`timeoutSeconds: 2`" observed on Dec 17 is not reproduced); `/health` returns
+`ok` in 291 ms with the `collectors` component from #339 present. Five
+workloads rolled, zero restarts, `helm history` shows revision 23 as `deployed`.
+The tree is `751d98c`.
+
+**Held back deliberately.** **#346** (catalogue entities) is green and
+undeployed. It also carries a migration, and two migrations in one window make a
+rollback answer "which one" with no evidence to settle it. It goes next, alone.
+
+It remains true that StarGate recommends and the Governor provisions: nothing
+above touches the production write path.
