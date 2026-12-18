@@ -1107,56 +1107,87 @@ def _investigation_queue_loop():
         _ti.sleep(60)
 
 
+#: Row cap for one investigation scan tick. A safety valve, not a sample.
+_SCAN_ROW_LIMIT = 5000
+
+
 def _scan_for_investigations(db, logger):
     """Find currently-failing sandbox namespaces and queue one investigation per lab."""
     import uuid
+    from collections import Counter
     from datetime import datetime, timedelta, timezone
-    from db.models import EvaluationRecord, LabMapping, InvestigationRecord
+    from db.models import EvaluationRecord
     from db import repository
-    from engine.attention_classifier import should_auto_investigate, extract_catalog_item
-    from sqlalchemy import func
+    from engine.attention_classifier import should_auto_investigate
 
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
-        dedup_hours = int(os.environ.get("STARGATE_INVESTIGATE_DEDUP_HOURS", "4"))
         max_per_scan = int(os.environ.get("STARGATE_INVESTIGATE_MAX_PER_SCAN", "10"))
-        dedup_cutoff = datetime.now(timezone.utc) - timedelta(hours=dedup_hours)
 
-        # Find sandbox namespaces with recent failures, grouped by namespace
-        rows = db.query(
+        # Read rows, aggregate here. `string_agg(DISTINCT failure_class, ',')`
+        # with no ORDER BY sorts by value, so `failure_classes[0]` was the
+        # alphabetically first class, not the dominant one — a namespace failing
+        # mostly `service_has_no_endpoints` was judged as `datavolume_failed`,
+        # and that class keyed the entire gate. Counting in Python also yields
+        # the stage each class came from, which the same-criterion pass
+        # override needs; neither is expressible in the old aggregate.
+        # The 2h failure window held 155 rows across 46 namespaces when measured
+        # on 2026-12-18, so the row cap is a safety valve, not sampling.
+        window_rows = db.query(
             EvaluationRecord.lab_code,
             EvaluationRecord.cluster_name,
-            func.string_agg(EvaluationRecord.failure_class.distinct(), ','),
-            func.max(EvaluationRecord.id).label("trigger_eval_id"),
+            EvaluationRecord.stage_id,
+            EvaluationRecord.failure_class,
+            EvaluationRecord.id,
         ).filter(
             EvaluationRecord.outcome == "fail",
             EvaluationRecord.failure_class.isnot(None),
             EvaluationRecord.lab_code.isnot(None),
             lab_code_filter(EvaluationRecord.lab_code),
             EvaluationRecord.evaluated_at >= cutoff,
-        ).group_by(
-            EvaluationRecord.lab_code,
-            EvaluationRecord.cluster_name,
-        ).limit(100).all()
+        ).order_by(EvaluationRecord.id.desc()).limit(_SCAN_ROW_LIMIT).all()
+
+        grouped = {}
+        for lab_code, cluster, stage_id, failure_class, eval_id in window_rows:
+            entry = grouped.setdefault(
+                (lab_code, cluster or ""),
+                {"counts": Counter(), "stage": {}, "eval_id": {}},
+            )
+            entry["counts"][failure_class] += 1
+            # Newest row wins: that is the class the namespace is failing now,
+            # and the evaluation the investigation should attach to.
+            if eval_id > entry["eval_id"].get(failure_class, 0):
+                entry["eval_id"][failure_class] = eval_id
+                entry["stage"][failure_class] = stage_id
+
+        # Most-failing namespaces first. The old order was whatever the group-by
+        # produced, so with max_per_scan=10 the ten considered were arbitrary.
+        candidates = sorted(
+            grouped.items(),
+            key=lambda kv: (-sum(kv[1]["counts"].values()), kv[0][0], kv[0][1]),
+        )
 
         queued = 0
-        for lab_code, cluster, failure_classes_str, trigger_eval_id in rows:
-            failure_classes = (failure_classes_str or "").split(",")
-            top_fc = failure_classes[0] if failure_classes else ""
+        for (lab_code, cluster), entry in candidates:
+            ranked = sorted(entry["counts"].items(), key=lambda kv: (-kv[1], kv[0]))
+            top_fc = ranked[0][0]
+            stage_id = entry["stage"].get(top_fc) or ""
 
             # Check attention + dedup (should_auto_investigate handles namespace-level dedup)
-            should, reason, att = should_auto_investigate(db, lab_code, top_fc, cluster or "")
+            should, reason, att = should_auto_investigate(
+                db, lab_code, top_fc, cluster, stage_id=stage_id,
+            )
             if not should:
                 logger.info("Scan skip %s/%s: %s", lab_code, top_fc, reason)
                 continue
 
             job_id = f"auto-{uuid.uuid4().hex[:8]}"
-            all_fcs = ", ".join(failure_classes[:5])
+            all_fcs = ", ".join(fc for fc, _ in ranked[:5])
             repository.create_investigation(
                 db, job_id=job_id, lab_code=lab_code,
-                cluster=cluster or "", failure_class=all_fcs,
+                cluster=cluster, failure_class=all_fcs,
                 trigger_type=f"auto_{att}" if att else "auto",
-                triggering_eval_id=trigger_eval_id,
+                triggering_eval_id=entry["eval_id"].get(top_fc),
             )
             queued += 1
             logger.info("Auto-investigation queued: %s for %s [%s] (%s)", job_id, lab_code, all_fcs, reason)

@@ -388,7 +388,7 @@ class InvestigationConsumer(EventConsumer):
                 from engine.attention_classifier import should_auto_investigate
                 should, reason, att = should_auto_investigate(
                     db, event.lab_code, event.failure_class,
-                    event.cluster_name or "",
+                    event.cluster_name or "", stage_id=event.stage_id or "",
                 )
                 if should:
                     from db.repository import create_investigation

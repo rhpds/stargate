@@ -1260,6 +1260,9 @@ def lifecycle_matrix(db: Session = Depends(get_db), _auth=Depends(require_admin_
                 db, entry["namespace"],
                 entry.get("top_failure") or "",
                 entry.get("cluster") or "",
+                # Display-time hypothetical, not a real gate decision — keep it
+                # out of the reason tally the Investigations page reports.
+                record_decision=False,
             )
             entry["investigation_skip_reason"] = reason
     except Exception:

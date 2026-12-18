@@ -752,6 +752,13 @@ def dashboard_investigations_stats(db: Session = Depends(get_db)):
     # anomalous cap closed at 25/25 while the dashboard read "25 of 400".
     max_anomalous_per_day = int(os.environ.get("STARGATE_INVESTIGATE_MAX_ANOMALOUS_PER_DAY", "0"))
 
+    # Why the gate is actually saying no. The reasons only ever existed as log
+    # lines, so on 2026-12-18 the page could only report the budget counters
+    # ("0 of 400") while 2,700 of 2,728 decisions on an api pod were learned
+    # suppression. Pod-local: each replica scans independently.
+    from engine.gate_stats import snapshot as gate_snapshot
+    gate = gate_snapshot(hours=24)
+
     return {
         "today": today_count,
         "queue_depth": queue_depth,
@@ -773,6 +780,8 @@ def dashboard_investigations_stats(db: Session = Depends(get_db)):
         "usage_control_avg_iterations": round(sum(control_iterations) / len(control_iterations), 2) if control_iterations else None,
         "enabled": enabled,
         "max_per_catalog_hour": int(os.environ.get("STARGATE_INVESTIGATE_MAX_PER_CATALOG_HOUR", "3")),
+        "gate": gate,
+        "learned_decay_days": int(os.environ.get("STARGATE_INVESTIGATE_LEARNED_DECAY_DAYS", "7")),
     }
 
 
