@@ -325,6 +325,18 @@ def review_classification(proposal_id: int, req: dict, db: Session = Depends(get
     if not proposal:
         raise HTTPException(404, "Proposal not found")
 
+    # A gate-rejection row is a negative cache entry, not a proposal. It is
+    # filtered out of the review list, so reaching it here means an explicit
+    # id — refuse rather than let an approval relabel polls with a sentinel.
+    from engine.auto_llm import GATE_REJECTED_MARKER
+
+    if proposal.proposed_class == GATE_REJECTED_MARKER:
+        raise HTTPException(
+            409,
+            "this row records a quality-gate rejection, not a proposal; it exists to "
+            "stop the same message being re-proposed and cannot be approved",
+        )
+
     action = req.get("action", "")
     # The dashboard client shipped `{approved: true}` while this endpoint has
     # always required `action`, so every click from that code path was a 422.
@@ -418,7 +430,29 @@ def list_proposed_classifications(db: Session = Depends(get_db)):
     """
     from db.models import ProposedClassification
 
-    proposals = db.query(ProposedClassification).order_by(ProposedClassification.id.desc()).limit(50).all()
+    # `quality_passed = false` rows are the negative cache written by
+    # `engine.auto_llm` when the quality gate rejects a proposal: their
+    # `proposed_class` is the `GATE_REJECTED_MARKER` sentinel and they exist
+    # only to stop the same text being re-proposed every cycle. They are not
+    # reviewable, so they must not appear here — but NULL rows must, because
+    # the 487 pre-June proposals in production predate the column and a
+    # `~quality_passed.is_(False)` predicate would drop them all (NULL is not
+    # FALSE in SQL).
+    from engine.auto_llm import GATE_REJECTED_MARKER
+
+    proposals = (
+        db.query(ProposedClassification)
+        .filter(
+            or_(
+                ProposedClassification.quality_passed.is_(None),
+                ProposedClassification.quality_passed.is_(True),
+            ),
+            ProposedClassification.proposed_class != GATE_REJECTED_MARKER,
+        )
+        .order_by(ProposedClassification.id.desc())
+        .limit(50)
+        .all()
+    )
     counts = _classless_counts(db)
     return [
         {

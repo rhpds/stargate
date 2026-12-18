@@ -24,6 +24,22 @@ logger = logging.getLogger("stargate.auto_llm")
 MAX_CALLS_PER_CYCLE = 20
 THROTTLE_SECONDS = 0.5
 
+#: `proposed_class` sentinel for a row that exists only to remember that the
+#: quality gate rejected a proposal for one `(stage_id, message[:100])` group.
+#:
+#: Measured on 2026-12-18, 100 minutes into revision 24: 50 consecutive cycles
+#: logged `classified 0, errors 1, from 1 candidates`, and 100 gate rejections
+#: all named `hwjlh/unclassified, outcome=red, red_dimensions=['edd']`. A
+#: rejection returned `None` before the INSERT, so `already_classified_messages`
+#: never learned the text and `_uncovered_groups` offered the same group every
+#: ~2 minutes forever — one LLM call per cycle, no convergence.
+#:
+#: The row is a negative cache, not a proposal. It is excluded from the review
+#: list and cannot be approved (both in
+#: `api/routers/dashboard/classification.py`), so a reviewer never sees it, but
+#: the group stops being retried.
+GATE_REJECTED_MARKER = "__gate_rejected__"
+
 
 def _sanitize_for_prompt(value: str, max_length: int = 500) -> str:
     """Strip control characters and truncate user data for safe LLM prompt inclusion."""
@@ -87,7 +103,7 @@ def run_auto_analysis(db: Session) -> Dict:
     Returns summary of what was processed.
     """
     if not _enabled:
-        return {"classified": 0, "errors": 0, "skipped": "auto-llm disabled"}
+        return {"classified": 0, "errors": 0, "rejected": 0, "skipped": "auto-llm disabled"}
 
     from db.models import EvaluationRecord, ProposedClassification
     from db import repository
@@ -106,7 +122,7 @@ def run_auto_analysis(db: Session) -> Dict:
 
     unclassified_groups = _uncovered_groups(db)
     if not unclassified_groups:
-        return {"classified": 0, "errors": 0, "skipped": "all failures already classified"}
+        return {"classified": 0, "errors": 0, "rejected": 0, "skipped": "all failures already classified"}
 
     to_classify = []
     for stage_id, msg, _count, sample_id in unclassified_groups:
@@ -120,15 +136,21 @@ def run_auto_analysis(db: Session) -> Dict:
             break
 
     if not to_classify:
-        return {"classified": 0, "errors": 0, "skipped": "all failures already classified"}
+        return {"classified": 0, "errors": 0, "rejected": 0, "skipped": "all failures already classified"}
 
     classified = 0
     errors = 0
+    rejected = 0
 
     for ev in to_classify:
         try:
             result = _classify_failure(db, ev)
-            if result:
+            if result and result.get("rejected"):
+                # A gate rejection now leaves a negative-cache row, so it is
+                # neither a classification nor an error. Counting it as an
+                # error is what made 50 cycles read "errors 1" with no cause.
+                rejected += 1
+            elif result:
                 classified += 1
             else:
                 errors += 1
@@ -143,8 +165,10 @@ def run_auto_analysis(db: Session) -> Dict:
             record_source_fetch("llm")
         except Exception:
             pass
-    logger.info(f"Auto-LLM: classified {classified}, errors {errors}, from {len(to_classify)} candidates")
-    return {"classified": classified, "errors": errors, "candidates": len(to_classify)}
+    logger.info(f"Auto-LLM: classified {classified}, rejected {rejected}, "
+                f"errors {errors}, from {len(to_classify)} candidates")
+    return {"classified": classified, "errors": errors, "rejected": rejected,
+            "candidates": len(to_classify)}
 
 
 def _classify_failure(db: Session, ev) -> Optional[Dict]:
@@ -301,7 +325,28 @@ def _classify_failure(db: Session, ev) -> Optional[Dict]:
     if quality_passed is False:
         logger.warning("LLM quality gate REJECTED for %s/%s: outcome=%s",
                         ev.lab_code, ev.failure_class, quality_outcome)
-        return None
+        # Persist the rejection so the group is not offered again. This row is
+        # a negative cache, not a proposal: its class is the sentinel, it is
+        # hidden from the review queue, and approval of it is refused. Writing
+        # nothing here is what made `_uncovered_groups` re-propose the same
+        # text every cycle.
+        rejected = ProposedClassification(
+            run_id=ev.run_id,
+            stage_id=ev.stage_id,
+            original_message=ev.message,
+            proposed_class=GATE_REJECTED_MARKER,
+            proposed_conditions=[],
+            confidence=0.0,
+            llm_model=LLM_MODEL,
+            proposed_at=datetime.now(timezone.utc),
+            llm_metric_id=llm_result.get("metric_id"),
+            quality_outcome=quality_outcome,
+            quality_passed=False,
+            quality_details=quality_details,
+        )
+        db.add(rejected)
+        db.commit()
+        return {"rejected": True, "quality": quality_outcome}
     if quality_passed is None:
         # The evaluator did not measure (crash, missing rubric). Fail open on
         # availability, but persist the null — a `true` here would be a pass

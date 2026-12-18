@@ -417,3 +417,54 @@ class TestGeoLuxRetry:
     def test_metrics_module_exposes_the_counters(self):
         from api.metrics import geolux_delivered_total, geolux_delivery_failures
         assert geolux_delivery_failures._labelnames == ("status",)
+
+
+class TestGeoLuxPassFilter:
+    """GeoLux's ingest ceiling is 60/min/pod; we were offering ~90.
+
+    Measured on 2026-12-18, 100 minutes into revision 24: 5,757 of 17,694
+    deliveries were shed after three attempts, every one a `429`, on both
+    replicas independently (32.5% each). The mix was 10,822 delivered passes
+    against 5,184 shed passes, and 37.2% of `evaluation_failed` was shed
+    against 32.4% of `evaluation_passed` — the healthy case was crowding out
+    the case GeoLux exists to classify. Filtering passes takes the offered load
+    to ~8/min/pod, far under the ceiling.
+    """
+
+    def _consumer(self, monkeypatch, forward_passed=None):
+        import events.consumers as consumers
+        if forward_passed is None:
+            monkeypatch.delenv("STARGATE_GEOLUX_FORWARD_PASSED", raising=False)
+        else:
+            monkeypatch.setenv("STARGATE_GEOLUX_FORWARD_PASSED", forward_passed)
+        return consumers.GeoLuxConsumer(url="https://geolux.example")
+
+    def _event(self, event_type):
+        return Event(
+            event_type=event_type, run_id="run-1", stage_id="vm-runtime-ready",
+            lab_code="sandbox-abc123-ocp4-cluster", cluster_name="ocpv04",
+            outcome="pass" if event_type == "evaluation.passed" else "fail",
+        )
+
+    def test_passes_are_forwarded_by_default(self, monkeypatch):
+        c = self._consumer(monkeypatch)
+        assert c.should_receive(self._event("evaluation.passed")) is True
+
+    def test_passes_are_dropped_when_the_filter_is_on(self, monkeypatch):
+        c = self._consumer(monkeypatch, "false")
+        assert c.should_receive(self._event("evaluation.passed")) is False
+
+    def test_failures_and_warnings_are_never_dropped(self, monkeypatch):
+        c = self._consumer(monkeypatch, "false")
+        assert c.should_receive(self._event("evaluation.failed")) is True
+        assert c.should_receive(self._event("evaluation.warned")) is True
+
+    def test_falsy_spellings_are_all_honoured(self, monkeypatch):
+        for raw in ("0", "false", "no", "off", "FALSE"):
+            c = self._consumer(monkeypatch, raw)
+            assert c.should_receive(self._event("evaluation.passed")) is False, raw
+
+    def test_enabled_spellings_keep_the_stream(self, monkeypatch):
+        for raw in ("1", "true", "yes", "on", ""):
+            c = self._consumer(monkeypatch, raw)
+            assert c.should_receive(self._event("evaluation.passed")) is True, raw

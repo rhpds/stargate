@@ -6,24 +6,27 @@ Two defects, and they compound. Measured on production 2026-12-17: 1,389 of 1,87
 pre-June rows from before the columns existed. That number looks like a gate that has
 never rejected anything. It is not:
 
-1. **A rejection leaves no row.** `_classify_failure` does `if not quality_passed:
-   return None` *before* the INSERT, so a rejected classification is dropped and the only
-   surviving evidence is a log line on a pod that has since rotated. The pass rate is
+1. **A rejection left no row.** `_classify_failure` did `if not quality_passed:
+   return None` *before* the INSERT, so a rejected classification was dropped and the only
+   surviving evidence was a log line on a pod that has since rotated. The pass rate was
    therefore not computable from the database at all — 1,389/1,389 is a survivorship
-   count, not a pass rate. The evaluator demonstrably *can* return red
-   (`tests/test_llm_quality_matrix.py` proves it for the bad fixtures); production simply
-   deletes the no.
+   count, not a pass rate. That returned `None` also made the rejection invisible to the
+   dedup, so `_uncovered_groups` offered the same text every cycle forever (measured
+   2026-12-18: 50 cycles, `classified 0, errors 1, from 1 candidates`, all on
+   `hwjlh/unclassified`). **Fixed in revision 25**: a rejection now persists a
+   `ProposedClassification` row with `quality_passed = false` and the
+   `engine.auto_llm.GATE_REJECTED_MARKER` sentinel, hidden from the review queue and
+   refused at approval. See `tests/test_auto_llm.py::TestGateRejectionIsNotRetried`.
 
 2. **An evaluator crash was a pass.** `except Exception: return True, None` — the one
    path where the gate has no opinion was the one path that answered "yes". It has not
    fired yet (0 rows have `quality_passed` true with a null `quality_outcome`), which
    makes it latent rather than harmless: the failure mode is a rubric change or a
    pydantic bump silently turning the gate off while every row keeps saying green.
+   Fixed here by returning `None` (not measured) instead of `True`.
 
-This fixes (2), because it is a behaviour-preserving change of *label*: the pipeline still
-runs when the evaluator breaks, but the row now records "not measured" instead of claiming
-a pass. Fixing (1) needs a decision about whether rejected proposals should be visible to
-dashboards, so it is written up rather than decided here.
+The second fix is a behaviour-preserving change of *label*: the pipeline still runs when
+the evaluator breaks, but the row now records "not measured" instead of claiming a pass.
 """
 
 from __future__ import annotations
