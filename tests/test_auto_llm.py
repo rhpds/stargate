@@ -275,3 +275,90 @@ class TestApprovalAppliesTheClass:
         assert result["applied_to"] == 0
         db.expire_all()
         assert db.query(EvaluationRecord).filter_by(run_id="r1").one().failure_class == "unclassified"
+
+
+class TestGateRejectionIsNotRetried:
+    """A rejected proposal must be remembered, not re-offered forever.
+
+    Measured on 2026-12-18, 100 minutes into revision 24: 50 consecutive cycles
+    logged `classified 0, errors 1, from 1 candidates`, and all 100 quality-gate
+    rejections named the same group — `hwjlh/unclassified, outcome=red,
+    red_dimensions=['edd']`. `_classify_failure` returned `None` before its
+    INSERT, so `already_classified_messages` never saw the text and
+    `_uncovered_groups` handed back the same group every ~2 minutes, burning an
+    LLM call per cycle with no way to converge. The fix is a negative-cache row
+    carrying the `GATE_REJECTED_MARKER` sentinel.
+    """
+
+    def _reject(self, monkeypatch):
+        from engine import auto_llm
+        import api.llm
+        import engine.llm_quality_gate as gate
+
+        class _Quality:
+            class overall_outcome:
+                value = "red"
+
+            def model_dump(self, mode="python"):
+                return {"overall_outcome": "red", "red_dimensions": ["edd"]}
+
+        calls = []
+
+        def fake_call_llm(**kwargs):
+            calls.append(kwargs)
+            return {
+                "success": True,
+                "content": '{"proposed_class": "pod_pending", "conditions": [], "confidence": 0.5}',
+                "metric_id": None, "usage": {}, "latency_ms": 1,
+                "finish_reason": "stop", "error": None,
+            }
+
+        monkeypatch.setattr(
+            gate, "check_response_quality",
+            lambda **kwargs: (False, _Quality()),
+        )
+        monkeypatch.setattr(api.llm, "call_llm", fake_call_llm)
+        return auto_llm, calls
+
+    def _seed(self, db):
+        from db.models import EvaluationRecord
+        from datetime import datetime, timezone
+        db.add(EvaluationRecord(
+            run_id="hwjlh-run", stage_id="unclassified", outcome="fail",
+            failure_class="unclassified",
+            message="hwjlh: no failure class could be determined from the evidence",
+            evaluated_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+    def test_rejection_is_persisted_as_a_negative_cache_row(self, db, monkeypatch):
+        from db.models import ProposedClassification
+        auto_llm, _calls = self._reject(monkeypatch)
+        self._seed(db)
+
+        result = auto_llm.run_auto_analysis(db)
+
+        assert result["rejected"] == 1
+        assert result["classified"] == 0
+        assert result["errors"] == 0, "a gate rejection is not an error any more"
+        rows = (
+            db.query(ProposedClassification)
+            .filter(ProposedClassification.proposed_class == auto_llm.GATE_REJECTED_MARKER)
+            .all()
+        )
+        assert len(rows) == 1
+        assert rows[0].quality_passed is False
+        assert rows[0].quality_outcome == "red"
+
+    def test_second_cycle_does_not_call_the_llm_again(self, db, monkeypatch):
+        auto_llm, calls = self._reject(monkeypatch)
+        self._seed(db)
+
+        auto_llm.run_auto_analysis(db)
+        assert len(calls) == 1
+
+        second = auto_llm.run_auto_analysis(db)
+
+        assert len(calls) == 1, "the rejected text must not be re-offered"
+        assert second["rejected"] == 0
+        assert second.get("skipped") == "all failures already classified"

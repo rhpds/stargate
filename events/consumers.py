@@ -25,6 +25,32 @@ logger = logging.getLogger(__name__)
 GEOLUX_RETRY_CAP_SECONDS = 30.0
 
 
+def _geolux_forwards_passes() -> bool:
+    """Whether ``evaluation.passed`` is forwarded at all.
+
+    Measured on 2026-12-18, 100 minutes into revision 24: GeoLux accepted
+    exactly 60 requests per minute per pod — one per second, no burst — while
+    StarGate emitted ~90. Both replicas lost 32.5% of deliveries to `429`
+    after three attempts, and ``pg_stat``-independent counters agreed
+    (``stargate_geolux_delivered_total`` 6,028 against
+    ``stargate_geolux_delivery_failures_total{status="429"}`` 2,935).
+
+    The traffic mix is what makes that a defect rather than a capacity limit:
+    10,822 of 11,937 delivered events were ``evaluation_passed`` — 90.7% of the
+    stream is the healthy case, and it is the reason the 35 *failed*
+    evaluations in the same window never arrived. Dropping the passes takes the
+    offered load from ~90/min to ~8/min per pod, well under the ceiling, so the
+    events GeoLux exists to ingest stop being rate-limited out.
+
+    Default is ``true``: an operator who has not asked for the filter keeps the
+    behaviour every deployment had before this. infra01 sets it to ``false``.
+    """
+    raw = os.environ.get("STARGATE_GEOLUX_FORWARD_PASSED")
+    if raw is None or not str(raw).strip():
+        return True
+    return str(raw).strip().lower() not in ("0", "false", "no", "off")
+
+
 def _retry_after_seconds(exc: Exception) -> Optional[float]:
     """Seconds from a Retry-After response header, when the server sent one."""
     headers = getattr(exc, "headers", None)
@@ -216,6 +242,8 @@ class GeoLuxConsumer(EventConsumer):
         if not self.url:
             return False
         if event.filtered:
+            return False
+        if event.event_type == "evaluation.passed" and not _geolux_forwards_passes():
             return False
         if event.event_type not in self._FORWARD_TYPES:
             return False

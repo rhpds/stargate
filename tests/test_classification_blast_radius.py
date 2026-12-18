@@ -236,3 +236,61 @@ class TestProposalsThatCannotBeApplied:
             cls.review_classification(p.id, {"action": "approve"}, db)
 
         assert err.value.status_code == 422
+
+
+class TestGateRejectionsAreNotProposals:
+    """The negative cache must stay out of the reviewer's queue.
+
+    `engine.auto_llm` writes a row with `proposed_class = GATE_REJECTED_MARKER`
+    and `quality_passed = false` when the quality gate rejects a proposal; the
+    row exists only so the same text is not re-proposed every cycle. It is not
+    a proposal and must neither appear in the list nor be approvable — an
+    approval would relabel polls with a sentinel string.
+
+    The legacy 487 rows with `quality_passed IS NULL` must stay visible: NULL is
+    not FALSE in SQL, and a naive `~quality_passed.is_(False)` would hide them.
+    """
+
+    def test_rejection_rows_are_hidden_from_the_list(self, db):
+        from engine.auto_llm import GATE_REJECTED_MARKER
+
+        _proposal(db, "a real proposal")
+        db.add(ProposedClassification(
+            run_id="r9", stage_id="aap-provisioning", original_message="rejected text",
+            proposed_class=GATE_REJECTED_MARKER, confidence=0.0,
+            proposed_at=datetime.now(timezone.utc), quality_passed=False,
+            quality_outcome="red",
+        ))
+        db.commit()
+
+        classes = [p["proposed_class"] for p in cls.list_proposed_classifications(db)]
+        assert GATE_REJECTED_MARKER not in classes
+        assert "aap_job_failure" in classes
+
+    def test_legacy_null_quality_rows_stay_visible(self, db):
+        now = datetime.now(timezone.utc)
+        db.add(ProposedClassification(
+            run_id="legacy", stage_id="aap-provisioning", original_message="old text",
+            proposed_class="pod_pending", confidence=0.6, proposed_at=now,
+            quality_passed=None,
+        ))
+        db.commit()
+
+        classes = [p["proposed_class"] for p in cls.list_proposed_classifications(db)]
+        assert "pod_pending" in classes
+
+    def test_approving_a_rejection_row_is_refused(self, db):
+        from engine.auto_llm import GATE_REJECTED_MARKER
+
+        p = ProposedClassification(
+            run_id="r9", stage_id="aap-provisioning", original_message="rejected text",
+            proposed_class=GATE_REJECTED_MARKER, confidence=0.0,
+            proposed_at=datetime.now(timezone.utc), quality_passed=False,
+            quality_outcome="red",
+        )
+        db.add(p)
+        db.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            cls.review_classification(p.id, {"action": "approve"}, db)
+        assert exc.value.status_code == 409

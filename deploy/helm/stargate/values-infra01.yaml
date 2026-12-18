@@ -199,6 +199,24 @@
 api:
   image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:ee7c9bb43ad1b3169d08cbcc760586421387e543bd4b91e7a8f16d68b9aad732
   replicas: 2
+  # The chart default is a 2Gi limit, inherited by not being overridden. On
+  # 2026-12-18, 100 minutes into revision 24, the two replicas diverged:
+  # `…974jt` went 125 -> 445 MiB in ten minutes then sat flat at 451-455 for
+  # 85 minutes, while `…q6rkj` went 128 -> 261 in ten and then climbed at
+  # +38 MiB/h, from 312 MiB at 18:34. At that slope the 2Gi limit is reached
+  # in about 46 hours — Sunday 2026-12-20 ~16:00 UTC — and nothing in the
+  # process restarts cleanly on an OOM.
+  #
+  # `MALLOC_ARENA_MAX=2` is already set below, so the glibc arena lever is
+  # spent; `python_bytes` was 66 MiB of 312 MiB in the growing replica, so the
+  # retention is outside the Python heap. Raising the limit buys roughly four
+  # days at the measured rate and turns Sunday's OOM into a datum rather than
+  # an outage. It is a fuse extension, not a fix: the growth is unexplained and
+  # the limit will have to move again unless the leak is found.
+  resources:
+    limits:
+      # cpu stays at the chart's "2" — only the fuse moves.
+      memory: 4Gi
   env:
     STARGATE_SSL_VERIFY: "false"
     # Live serves the frontend through the same origin as the API route, so the
@@ -355,6 +373,15 @@ api:
       value: http://sandbox-api.babylon-sandbox-api.svc:8080/metrics
     - name: STARGATE_GEOLUX_URL
       value: http://geolux-geolux.geolux.svc:8091
+    # GeoLux accepts exactly 60 requests/minute/pod (1/s, no burst) and we were
+    # offering ~90: both replicas shed 32.5% of deliveries to 429 on
+    # 2026-12-18, and the shed events were disproportionately failures (37.2%
+    # of evaluation_failed lost against 32.4% of evaluation_passed). 90.7% of
+    # the stream is the healthy case, so it is filtered here rather than
+    # rate-tuned. Set to "true" to restore the full stream once GeoLux's
+    # ingest ceiling rises.
+    - name: STARGATE_GEOLUX_FORWARD_PASSED
+      value: "false"
     - name: STARGATE_ROTATION_SYNC_ENABLED
       value: "true"
     - name: STARGATE_ROTATION_LINKS
