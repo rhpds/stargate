@@ -54,6 +54,37 @@
 # 2.9x the worst clean gap (842s) and 1.65x the worst observed (1,450s). A
 # values-only upgrade, so the digests above carried straight over.
 #
+# Revision 24 rebuilds all three images from a clean `git archive` of d96e894:
+# api 383 (`ee7c9bb4…`), scanner 69 (`fc285bea…`), frontend 143
+# (`b1ee52e7…`). Five PRs landed in one roll-up, and every one of them reaches
+# at least one image — which is why there is no "earned nothing" line here:
+#
+#   #345  engine/rhdp_client.py                  api + scanner (engine/ ships in both)
+#   #346  api/routers/dashboard/catalogue.py     api
+#   #347  frontend/package*.json (vite 8.4.4)    frontend
+#   #349  db/repository.py, engine/action_selection.py  api + scanner (db/ too)
+#   #350  api/routers/dashboard/classification.py api
+#
+# The scanner deserves a word, because no collector changed: `Containerfile.scanner`
+# copies `engine/`, `db/` and `cli/` wholesale, so a change to the RHDP client or
+# the action selector alters the scanner image's contents even though nothing in
+# it reads that code. That is a property of the Containerfile, not a reason to
+# skip the build — an image whose bytes differ from its tree is worse than a
+# redundant rebuild.
+#
+# #346 adds three optional knobs (`STARGATE_CATALOGUE_ERROR_RATE` and two more,
+# documented in `docs/operating/configuration.md`). All three have defaults and
+# none is added to `extraEnv` here; the chart renders the same pod template it
+# did at revision 23 apart from the image.
+#
+# Correction to the revision 23 header below. It says #346 was held out of that
+# release because "it carries a migration of its own, and two migrations in one
+# window make a rollback answer which one". That was false. #346 is four files —
+# a dashboard router, its import, a test and a docs page — and no alembic
+# revision at all. It was held back for a reason that did not exist. Revision
+# 23's deploy was sound; the justification for excluding #346 from it was not,
+# and the record should say so rather than leave the claim standing.
+#
 # Revision 23 rebuilds all three images from a clean `git archive` of 6d74518
 # (#344): api 382 (`75db8c78…`), scanner 68 (`67eb3a48…`), frontend 142
 # (`1a440e44…`). Six commits had merged since the revision 22 tree without a
@@ -166,7 +197,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:75db8c7898b6eddab9272dd89ed244f7121bea8a15273a7b3212383dfcdb72d0
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:ee7c9bb43ad1b3169d08cbcc760586421387e543bd4b91e7a8f16d68b9aad732
   replicas: 2
   env:
     STARGATE_SSL_VERIFY: "false"
@@ -330,7 +361,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:67eb3a48c6cfb4f063219483d443dbf8812ec64ab5a87fad165347a986671373
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:fc285beaf9d5e9b3af965049b8fd219103b502fde252a5d3be7ac2369101e222
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -367,7 +398,7 @@ scanner:
   batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:67eb3a48c6cfb4f063219483d443dbf8812ec64ab5a87fad165347a986671373
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:fc285beaf9d5e9b3af965049b8fd219103b502fde252a5d3be7ac2369101e222
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -384,7 +415,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:1a440e4429f7d16c99fba2fede5e39561148b1417b4396c49149c63c7234303a
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:b1ee52e7b49aa3db5807b5e8147ac7d1f782c5f5135c3f373537b9548a2ec114
   replicas: 1
 
 postgres:
