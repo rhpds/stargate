@@ -21,6 +21,9 @@ Tri-state discipline, same as every other evidence key:
 
 * A timeout is **unobserved** (None). We did not learn that the endpoint fails
   to return 200 — we learned nothing, and the rubric should stay indeterminate.
+* A 426 Upgrade Required is **unobserved** (None). A WebSocket-only endpoint
+  (e.g. the noVNC console daemon) answers 426 to any plain HTTP GET by design,
+  so the probe learned the route is served but cannot assess health.
 * A refused connection or an explicit 4xx/5xx response is an **observed**
   non-200 (False). Something answered, or nothing was listening.
 * Redirects are not followed: a 3xx is itself an answer (an OAuth-protected
@@ -51,6 +54,7 @@ logger = logging.getLogger("stargate.route_probe")
 
 _DEFAULT_TIMEOUT_SECONDS = 10
 _USER_AGENT = "stargate-route-probe/1.0"
+_WEBSOCKET_UPGRADE_REQUIRED = 426
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -168,6 +172,22 @@ def probe_route(
             exc.close()
         except Exception:  # pragma: no cover - best effort
             pass
+        if status == _WEBSOCKET_UPGRADE_REQUIRED:
+            # 426 Upgrade Required is the noVNC/VirtAPI WebSocket daemons'
+            # answer to any plain HTTP GET — by design, on a healthy service
+            # (investigations 3149/3150/3154, Nov-Dec 2026: the probe/endpoint
+            # mismatch produced health_check_failed for healthy troshka labs).
+            # We learned the route terminates at a live WebSocket-only
+            # endpoint; we did not learn whether the application is healthy.
+            # Unobserved, not failed.
+            return _evidence(
+                target,
+                status=status,
+                healthy=None,
+                error="websocket-only endpoint answered 426; plain HTTP cannot assess health",
+                duration_ms=_elapsed(),
+                namespace=namespace,
+            )
         return _evidence(
             target,
             status=status,
