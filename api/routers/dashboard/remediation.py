@@ -479,6 +479,11 @@ def dashboard_investigate_start(request: Request, req: dict, db: Session = Depen
 
             from tasks.maintenance import _extract_structured_fields
             fields = _extract_structured_fields(result.get("analysis", ""))
+            _error = result.get("error")
+            if not _error and not fields.get("root_cause"):
+                # Mirror tasks/maintenance: an unparseable report is not a
+                # completed diagnosis.
+                _error = "no root cause extracted from the final report"
 
             complete_investigation(
                 _db, job_id,
@@ -496,15 +501,15 @@ def dashboard_investigate_start(request: Request, req: dict, db: Session = Depen
                     "evidence_sufficient": bool(result.get("evidence_sufficient")),
                 },
                 fallback=result.get("fallback", False),
-                error=result.get("error"),
+                error=_error,
                 evidence_hash=result.get("evidence_hash"),
             )
             _save_investigation(job_id, {
-                "status": "complete",
+                "status": "error" if _error else "complete",
                 "analysis": result.get("analysis", ""),
                 "tool_calls": result.get("tool_calls", []),
                 "iterations": result.get("iterations", 0),
-                "error": result.get("error"),
+                "error": _error,
                 "fallback": result.get("fallback", False),
             })
         except Exception as e:

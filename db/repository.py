@@ -1820,7 +1820,12 @@ def complete_investigation(
             job_id, (record.error or "no reason recorded")[:120],
         )
         return False
-    record.status = "complete"
+    # A run that produced no final report is not complete. The callers pass
+    # error when analysis_is_incomplete() rejected the LLM's answer; stamping
+    # the row 'complete' anyway hid the failure from reviewers — 102 rows in
+    # production carry a non-null error with status='complete' and an empty
+    # root_cause. Persist the evidence for debugging, but say what happened.
+    record.status = "error" if error else "complete"
     record.completed_at = datetime.now(timezone.utc)
     record.analysis = analysis
     record.tool_calls = tool_calls
