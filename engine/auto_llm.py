@@ -73,12 +73,31 @@ def _uncovered_groups(db: Session):
     Grouping first fixes that in two ways. New texts are found wherever they
     are in the table rather than only among the newest rows, and ordering by
     group size means one review decision moves the most rows.
+
+    Groups that already have a proposal (including the gate-rejected
+    negative-cache rows) are excluded in SQL, and there is no LIMIT: the
+    measured defect (rev 25, 2026-12-18) was a LIMIT of
+    MAX_CALLS_PER_CYCLE * 10 = 200 applied *before* the already-proposed
+    filter ran Python-side, so with 3,323 candidate groups the 3,320 outside
+    the top-200 by count were unreachable forever — the same covered groups
+    were re-offered every cycle and the loop never converged. Filtering in
+    SQL makes every uncovered group reachable; the caller still caps work
+    per cycle at MAX_CALLS_PER_CYCLE, and each classified/rejected group
+    drops out of this query on the next cycle.
     """
     from sqlalchemy import func as _sql_func
-    from db.models import EvaluationRecord
+    from db.models import EvaluationRecord, ProposedClassification
 
-    msg = _sql_func.substr(_sql_func.coalesce(EvaluationRecord.message, ""), 1, 100)
+    # trim-then-substr mirrors the Python-side key `(msg or "").strip()[:100]`
+    msg = _sql_func.substr(_sql_func.trim(_sql_func.coalesce(EvaluationRecord.message, "")), 1, 100)
     n = _sql_func.count()
+    proposed_msg = _sql_func.substr(
+        _sql_func.trim(_sql_func.coalesce(ProposedClassification.original_message, "")), 1, 100
+    )
+    not_proposed = ~db.query(ProposedClassification.id).filter(
+        ProposedClassification.stage_id == EvaluationRecord.stage_id,
+        proposed_msg == msg,
+    ).exists()
     return (
         db.query(
             EvaluationRecord.stage_id,
@@ -89,10 +108,10 @@ def _uncovered_groups(db: Session):
         .filter(
             EvaluationRecord.outcome == "fail",
             (EvaluationRecord.failure_class.is_(None)) | (EvaluationRecord.failure_class == "unclassified"),
+            not_proposed,
         )
         .group_by(EvaluationRecord.stage_id, msg)
         .order_by(n.desc())
-        .limit(MAX_CALLS_PER_CYCLE * 10)
         .all()
     )
 
