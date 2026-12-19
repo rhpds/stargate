@@ -3296,3 +3296,49 @@ exactly like configuration.
 
 It remains true that StarGate recommends and the Governor provisions: nothing
 above touches the production write path.
+
+## 2026-12-18 ~23:00 UTC — revision 27: the probe stops failing WebSocket endpoints, and lifecycle evidence becomes findable
+
+Five PRs merged since revision 25. Values pinned in `1d35235` (**#364**); Helm
+revision **27**, 23:00:51Z, `STATUS: deployed`. Revision **26** (23:00:03Z)
+was a mistaken upgrade that deployed nothing: it ran with the values file from
+the `4865aba` archive, which predated the `#364` merge and still carried the
+revision-25 digests, so every Deployment was reconciled to the image it
+already ran. The pods did not roll and revision 27 was deployed 48 seconds
+later with the merged values. Recorded because a no-op revision is easy to
+misread as a rollout in the history.
+
+| PR | what it does | images |
+|---|---|---|
+| #359 | a 426 Upgrade Required is unobserved, not a failed health check — stops `health_check_failed` for healthy WebSocket-only labs (troshka VNC) | api + scanner |
+| #360 | `query_lifecycle_outcomes` resolves the sandbox namespace through `lab_placements` to its Babylon workshop name — the join the Dec-10 `namespace_missing` family lacked | api |
+| #361 | docs only: the CNV report withdrawal | none |
+| #362 | `_uncovered_groups` filters already-proposed groups in SQL and drops the LIMIT — 3,320 of 3,323 candidate groups were unreachable | api + scanner |
+| #363 | `complete_investigation` stamps `error`, not `complete`, when the run produced no final report — 396 rows in production read `complete` with an empty `root_cause` | api |
+
+**Images.** Clean `git archive 4865aba`, then `--from-dir=<dir>`:
+
+| image | build | digest | duration |
+|---|---|---|---|
+| api | 386 | `900b3427…e5dd7` | 278 s |
+| scanner | 72 | `39fbc178…c1be0d` | 190 s |
+| frontend | 146 | `0b912d54…afca4` | 82 s |
+
+An earlier build set (385/71/145 from `git archive 896ff71`) was superseded
+before deploy when #361–#363 merged; those images were never rolled out.
+`beat` and `worker` were re-pinned by hand to the api digest, both 0 replicas,
+per the standing warning. No alembic revision in this release.
+
+### Verification
+
+`/healthz` 200 in 11 ms from inside the pod; 2/2 api pods, 0 restarts;
+gate queue depth 0; the only log errors are the known pre-existing Demolition
+401. Gate decision counters reset with the pod (pod-local scope, as at rev
+25). Still time-gated at this writing: 100-minute and 24-hour restart checks.
+
+### Follow-ups held open
+
+- The 396 empty-`root_cause` rows predate this fix and need a backfill
+  decision (re-mark or re-run).
+- #3453-class investigations should be re-checked now that the workshop-name
+  join can find their teardown evidence.
