@@ -480,18 +480,38 @@ def tool_list_reclamation_artifacts(namespace: str, cluster: str = "", kubeconfi
 def tool_query_lifecycle_outcomes(namespace: str, days: int = 14) -> str:
     try:
         from datetime import datetime, timedelta, timezone
+        from sqlalchemy import or_
         from db.database import get_session_factory
-        from db.models import EvaluationRecord
+        from db.models import EvaluationRecord, LabPlacement
         factory = get_session_factory()
         db = factory()
         try:
             window_days = min(max(int(days or 14), 1), 90)
             since = datetime.now(timezone.utc) - timedelta(days=window_days)
+
+            # Teardown episodes are recorded under the Babylon workshop name
+            # (LB2144, ZT-ANS-BU-LAB-DEVELOPER-CNV), not the sandbox
+            # namespace. Querying by namespace alone returned "no outcome
+            # recorded" for teardowns that were observed and recorded
+            # (investigation 3380, 10 Dec 2026 — the namespace_missing
+            # backlog's root cause). lab_placements holds the join.
+            workshop_codes = [
+                row[0]
+                for row in db.query(LabPlacement.lab_code)
+                .filter(LabPlacement.namespace == namespace)
+                .distinct()
+                .all()
+            ]
+
+            matchers = [
+                EvaluationRecord.lab_code == namespace,
+                EvaluationRecord.lab_code.contains(namespace),
+            ] + [EvaluationRecord.lab_code == code for code in workshop_codes]
+
             episodes = db.query(EvaluationRecord).filter(
                 EvaluationRecord.run_id.like("gap-%"),
                 EvaluationRecord.evaluated_at > since,
-                (EvaluationRecord.lab_code == namespace)
-                | EvaluationRecord.lab_code.contains(namespace),
+                or_(*matchers),
             ).order_by(EvaluationRecord.evaluated_at.desc()).limit(15).all()
 
             if not episodes:
@@ -509,8 +529,18 @@ def tool_query_lifecycle_outcomes(namespace: str, days: int = 14) -> str:
                     passes += 1
                 else:
                     fails += 1
+                # A class-level workshop name (e.g. ZT-ANS-BU-LAB-DEVELOPER-CNV)
+                # is shared by every sandbox of that catalog; episodes under it
+                # may belong to sibling sandboxes. An exact namespace match, or
+                # a per-instance workshop id, is precise.
+                scope = (
+                    "exact"
+                    if e.lab_code == namespace
+                    else ("instance" if e.lab_code.startswith("LB") else "class-level (may conflate sibling sandboxes)")
+                )
                 lines.append(
                     f"  {e.stage_id} | {mark} | {e.failure_class or 'reclaimed'} | "
+                    f"under {e.lab_code} [{scope}] | "
                     f"{(e.message or '')[:160]} | {e.evaluated_at}"
                 )
             lines.append(f"Summary: {len(episodes)} episodes — {passes} pass, {fails} fail")
@@ -519,7 +549,8 @@ def tool_query_lifecycle_outcomes(namespace: str, days: int = 14) -> str:
                 "reclaimed (teardown succeeded; its evidence is stale). A FAIL "
                 "destroy-complete episode (destroy_failed, teardown_stuck, resource_leak_pv) "
                 "means the teardown failed, stalled, or leaked resources — that is an "
-                "active finding to investigate, not staleness."
+                "active finding to investigate, not staleness. Episodes under a shared "
+                "class-level workshop name cannot be attributed to this exact sandbox."
             )
             return "\n".join(lines)
         finally:
