@@ -90,6 +90,35 @@ def test_auth_challenge_still_counts_as_an_answer(monkeypatch):
     assert result.observed["health_endpoint_returns_200"] is False
 
 
+def test_websocket_upgrade_required_is_unobserved(monkeypatch):
+    """A 426 is a live WebSocket-only endpoint, not an unhealthy one.
+
+    noVNC console daemons answer 426 Upgrade Required to any plain HTTP GET
+    by design (investigations 3149/3150/3154). The probe cannot assess the
+    application's health over HTTP, so the criterion stays unobserved and
+    route-ready must not emit health_check_failed.
+    """
+
+    def _426():
+        raise HTTPError("https://app.example.com", 426, "Upgrade Required", None, None)
+
+    _install(monkeypatch, _426)
+    result = probe.probe_route("https://app.example.com")
+    assert result.observed["http_status"] == 426
+    assert result.observed["health_endpoint_returns_200"] is None
+    assert "websocket" in result.observed["probe_error"]
+
+
+def test_426_probe_does_not_fail_route_ready(monkeypatch):
+    evidence = normalize_evidence(
+        "route-ready", _topology() + [_probe_evidence(None, 426, "websocket-only endpoint")]
+    )
+    assert evidence["health_endpoint_returns_200"] is None
+    result = evaluate_rubric(load_rubric(RUBRICS / "route-ready.yaml"), evidence)
+    assert result.outcome == StageOutcome.INDETERMINATE
+    assert result.failure_class != "health_check_failed"
+
+
 def test_refused_connection_is_an_observed_non_200(monkeypatch):
     def _refused():
         raise URLError(ConnectionRefusedError(61, "Connection refused"))

@@ -8,6 +8,43 @@ endpoints ready, Service 8080→8080.
 from cli.worker import _pick_showroom_host
 
 
+def test_showroom_probe_treats_426_as_unobserved(tmp_path, monkeypatch):
+    """A WebSocket-only showroom route answers 426 by design — not a failure.
+
+    Same tri-state as probe_route_health: we learned the route is served, not
+    whether the showroom is healthy, so route_reachable must be None.
+    """
+    import subprocess
+    import urllib.error
+    from types import SimpleNamespace
+
+    from cli.worker import ClusterWorker
+
+    worker = ClusterWorker.__new__(ClusterWorker)
+    worker._env = {}
+
+    routes = subprocess.CompletedProcess(
+        args=[], returncode=0,
+        stdout="showroom=showroom-x.apps.ocpv06.rhdp.net\n",
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: routes)
+
+    def _426(url, timeout=None, context=None):
+        raise urllib.error.HTTPError(url, 426, "Upgrade Required", None, None)
+
+    import urllib.request as urllib_req
+    monkeypatch.setattr(urllib_req, "urlopen", _426)
+
+    worker._check_showroom_health("sandbox-x-troshka", str(tmp_path))
+
+    import json
+    data = json.loads((tmp_path / "showroom_health.json").read_text())
+    status = data["status"]
+    assert status["http_status"] == 426
+    assert status["route_reachable"] is None
+    assert "websocket" in status["error"]
+
+
 ROUTES = "\n".join([
     "adminer=adminer-z9vlb.apps.ocpv06.rhdp.net",
     "containerview=containerview-z9vlb.apps.ocpv06.rhdp.net",

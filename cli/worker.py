@@ -999,7 +999,14 @@ class ClusterWorker:
                 # "upstream refused" — swallowing it made failures unreproducible.
                 response_time = int((_t.time() - start) * 1000)
                 readyz_status = exc.code
-                error = f"HTTP {exc.code}"
+                if exc.code == 426:
+                    # WebSocket-only endpoint (noVNC VNC console): 426 to any
+                    # plain HTTP GET by design. Unobserved, not failed — same
+                    # tri-state as collectors/openshift/probe_route_health.py.
+                    showroom_reachable = None
+                    error = "websocket-only endpoint answered 426"
+                else:
+                    error = f"HTTP {exc.code}"
             except Exception as exc:
                 response_time = int((_t.time() - start) * 1000)
                 error = f"{type(exc).__name__}: {str(exc)[:120]}"
