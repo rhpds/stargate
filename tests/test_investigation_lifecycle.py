@@ -73,6 +73,67 @@ class TestLifecycleOutcomesTool:
         assert "No lifecycle outcome episodes found" in result
         assert "do not infer" in result
 
+    def test_finds_episodes_recorded_under_the_workshop_name(self, seeded_db, monkeypatch):
+        """The join the Dec-10 investigations lacked (investigation 3380).
+
+        Teardown episodes are recorded under the Babylon workshop name
+        (ZT-ANS-BU-LAB-DEVELOPER-CNV), not the sandbox namespace. The tool
+        must resolve the namespace through lab_placements or it reports
+        "no outcome recorded" for teardowns that were observed.
+        """
+        from db.models import EvaluationRecord, LabPlacement
+        from engine.investigation_agent import tool_query_lifecycle_outcomes
+
+        session = TestSession()
+        session.add(LabPlacement(
+            namespace="sandbox-g5bfg-zt-ansiblebu",
+            lab_code="ZT-ANS-BU-LAB-DEVELOPER-CNV",
+            first_seen_at=datetime.now(timezone.utc) - timedelta(days=3),
+            last_seen_at=datetime.now(timezone.utc) - timedelta(days=2),
+        ))
+        session.add(EvaluationRecord(
+            run_id="gap-teardown-3380fix", stage_id="destroy-complete",
+            lab_code="ZT-ANS-BU-LAB-DEVELOPER-CNV", cluster_name="ocpv08",
+            outcome="pass", failure_class=None,
+            message="destroy complete (reclamation-outcome/v1: reclaimed)",
+            evaluated_at=datetime.now(timezone.utc) - timedelta(hours=3),
+        ))
+        session.commit()
+        session.close()
+
+        _patch_factory(monkeypatch)
+        result = tool_query_lifecycle_outcomes("sandbox-g5bfg-zt-ansiblebu")
+        # The episode seeded under the workshop name is now visible.
+        assert "Lifecycle outcome episodes" in result
+        assert "ZT-ANS-BU-LAB-DEVELOPER-CNV" in result
+        assert "class-level" in result
+        assert "may conflate sibling sandboxes" in result
+
+    def test_instance_workshop_id_is_labelled_precise(self, seeded_db, monkeypatch):
+        from db.models import EvaluationRecord, LabPlacement
+        from engine.investigation_agent import tool_query_lifecycle_outcomes
+
+        session = TestSession()
+        session.add(LabPlacement(
+            namespace="sandbox-6mzbj-ocp4-cluster",
+            lab_code="LB2144",
+            first_seen_at=datetime.now(timezone.utc) - timedelta(days=3),
+            last_seen_at=datetime.now(timezone.utc) - timedelta(days=2),
+        ))
+        session.add(EvaluationRecord(
+            run_id="gap-teardown-lb2144", stage_id="destroy-complete",
+            lab_code="LB2144", cluster_name="ocpv01",
+            outcome="pass", failure_class=None,
+            message="destroy complete (reclamation-outcome/v1: reclaimed)",
+            evaluated_at=datetime.now(timezone.utc) - timedelta(hours=3),
+        ))
+        session.commit()
+        session.close()
+
+        _patch_factory(monkeypatch)
+        result = tool_query_lifecycle_outcomes("sandbox-6mzbj-ocp4-cluster")
+        assert "[instance]" in result
+
     def test_db_error_returns_error_string(self, monkeypatch):
         from engine.investigation_agent import tool_query_lifecycle_outcomes
 
