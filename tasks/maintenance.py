@@ -220,6 +220,12 @@ def _run_single_investigation(record, db):
 
     model_used = os.environ.get("STARGATE_AGENT_MODEL", "")
     fields = _extract_structured_fields(result.get("analysis", ""))
+    error = result.get("error")
+    if not error and not fields.get("root_cause"):
+        # No root cause the parser could extract from the final report. 294
+        # production rows landed as status='complete' with an empty root_cause
+        # and no error; say it happened instead of implying a diagnosis exists.
+        error = "no root cause extracted from the final report"
 
     repository.complete_investigation(
         db, record.job_id,
@@ -242,7 +248,7 @@ def _run_single_investigation(record, db):
             "verdict_rule": VERDICT_RULE_VERSION,
         },
         fallback=result.get("fallback", False),
-        error=result.get("error"),
+        error=error,
         evidence_hash=result.get("evidence_hash"),
     )
 

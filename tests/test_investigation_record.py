@@ -57,6 +57,32 @@ class TestInvestigationCRUD:
         assert len(rec.tool_calls) == 1
         assert rec.root_cause == "image pull failure"
 
+    def test_complete_with_error_is_status_error_not_complete(self, db):
+        """A run with no final report is not 'complete' (subagent finding, Dec 2026).
+
+        102 production rows carry a non-null error with status='complete' and
+        an empty root_cause — the reviewer sees a completed diagnosis that
+        does not exist. The evidence is persisted, but the status must say
+        what happened.
+        """
+        from db.repository import create_investigation, start_investigation, complete_investigation, get_investigation
+        create_investigation(db, job_id="inv-err01", lab_code="ns1", cluster="c1", failure_class="fc1")
+        start_investigation(db, "inv-err01")
+        complete_investigation(
+            db, "inv-err01",
+            analysis="Let me gather more evidence before concluding…",
+            tool_calls=[],
+            iterations=2,
+            model_used="claude-sonnet-4-6",
+            root_cause=None,
+            error="no root cause extracted from the final report",
+        )
+        rec = get_investigation(db, "inv-err01")
+        assert rec.status == "error"
+        assert rec.error == "no root cause extracted from the final report"
+        # Evidence is still persisted for debugging.
+        assert rec.analysis is not None
+
     def test_fail_investigation(self, db):
         from db.repository import create_investigation, fail_investigation, get_investigation
         create_investigation(db, job_id="inv-fail01", lab_code="ns1", cluster="c1", failure_class="fc1")
