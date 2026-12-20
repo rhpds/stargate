@@ -3342,3 +3342,13 @@ gate queue depth 0; the only log errors are the known pre-existing Demolition
   decision (re-mark or re-run).
 - #3453-class investigations should be re-checked now that the workshop-name
   join can find their teardown evidence.
+
+## 2026-12-19 — post-rev-27 repairs: a stuck teardown cleared by hand, and 396 phantom diagnoses re-marked
+
+No image was rebuilt; both rows are a production mutation and a data repair,
+recorded here because neither has another home.
+
+| When (UTC) | Where | Change | Why | Revert |
+|---|---|---|---|---|
+| ~00:40 | `sandbox-8fhjp-ocp4-cluster` on `ocpv01` | Removed the stale `foregroundDeleteVirtualMachine` finalizer from VMI `control-plane-cluster-8fhjp-2`; the namespace then completed teardown on its own | Stuck `Terminating` for 13+ hours (investigation #3468, approval-queue action #22945): the completed `virt-launcher` pod was never GC'd, so the VMI held its finalizer and the namespace controller reported 1 remaining pod. The finalizer was removed by `jkershaw@redhat.com` — the scanner SA is read-only by design. This is the 64th recorded instance of the pattern since Aug 25; the chronic KubeVirt finalizer deadlock is with the CNV team as a ticket candidate. | Not reversible and not wanted: the namespace was reclaimed cleanly (verified: no leaked PVs, no residual pods). |
+| ~00:45 | `investigations` table | `status := 'error'` for **396** rows that were `complete` with an empty `root_cause`, single transaction, with an undo table `investigations_status_backfill_20261219` written in the same commit | These predate #363 (rev 27): `complete_investigation` stamped `complete` even when the run produced no final report. 102 carried a non-null error, 294 had none. Reviewers saw completed diagnoses that did not exist. Existing errors were preserved; the errorless rows got a note naming the pre-#363 pipeline. | `UPDATE investigations i SET status=b.old_status, error=NULL FROM investigations_status_backfill_20261219 b WHERE i.id=b.id;` — note this also clears the note on rows that had no error before. |
