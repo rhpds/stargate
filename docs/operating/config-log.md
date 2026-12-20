@@ -3352,3 +3352,32 @@ recorded here because neither has another home.
 |---|---|---|---|---|
 | ~00:40 | `sandbox-8fhjp-ocp4-cluster` on `ocpv01` | Removed the stale `foregroundDeleteVirtualMachine` finalizer from VMI `control-plane-cluster-8fhjp-2`; the namespace then completed teardown on its own | Stuck `Terminating` for 13+ hours (investigation #3468, approval-queue action #22945): the completed `virt-launcher` pod was never GC'd, so the VMI held its finalizer and the namespace controller reported 1 remaining pod. The finalizer was removed by `jkershaw@redhat.com` — the scanner SA is read-only by design. This is the 64th recorded instance of the pattern since Aug 25; the chronic KubeVirt finalizer deadlock is with the CNV team as a ticket candidate. | Not reversible and not wanted: the namespace was reclaimed cleanly (verified: no leaked PVs, no residual pods). |
 | ~00:45 | `investigations` table | `status := 'error'` for **396** rows that were `complete` with an empty `root_cause`, single transaction, with an undo table `investigations_status_backfill_20261219` written in the same commit | These predate #363 (rev 27): `complete_investigation` stamped `complete` even when the run produced no final report. 102 carried a non-null error, 294 had none. Reviewers saw completed diagnoses that did not exist. Existing errors were preserved; the errorless rows got a note naming the pre-#363 pipeline. | `UPDATE investigations i SET status=b.old_status, error=NULL FROM investigations_status_backfill_20261219 b WHERE i.id=b.id;` — note this also clears the note on rows that had no error before. |
+
+## 2026-12-19 ~01:55 UTC — revision 28: a Saturday deploy, approved in session, and the reason the Friday rule exists
+
+An out-of-band release: #367 was requested built and deployed the day after
+it was written, explicitly approved in session. Recorded here because the
+Friday rule is the only reason it needs recording. Values pinned in #368
+(`1d35235` successor); Helm revision **28**, `STATUS: deployed`.
+
+| PR | what it does | images |
+|---|---|---|
+| #367 | `reclamation_state_for` falls back to a gap-detector `destroy-complete` pass episode when no resolution record is visible — the evaluator stops scoring reclaimed labs as `namespace_missing` (measured: investigation 3380's lab, episode at 12:59, failure at 19:35) | api + scanner |
+
+**Images.** Clean `git archive 5984ecc`, then `--from-dir=<dir>`:
+
+| image | build | digest | duration |
+|---|---|---|---|
+| api | 387 | `31554476…7bdda1` | 292 s |
+| scanner | 73 | `880f359a…8c6ed3c` | 65 s |
+| frontend | 147 | `3e69275e…853179b` | 90 s |
+
+`beat` and `worker` re-pinned by hand to the api digest, both 0 replicas.
+No alembic revision. Verification: `/healthz` 200 in 26 ms, 2/2 api pods,
+0 restarts, the only log errors the known pre-existing Demolition 401.
+
+**Why it could not wait for Friday:** the `namespace_missing` family was
+regenerating on every scanner cycle against teardowns the evaluator could
+not see — each one an investigation candidate and a review-queue row. The
+fix stops the bleeding at the source; the backlog it leaves behind is what
+review is for.
