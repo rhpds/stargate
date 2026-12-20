@@ -2708,6 +2708,35 @@ def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
             .first()
         )
 
+    def _latest_destroy_episode(key: str):
+        # A destroy-complete pass episode from the gap detectors — an explicit
+        # reclamation observation (an AAP destroy job that reported success,
+        # or a teardown the Babylon control-plane collector watched complete).
+        # The AAP resolution record is not the only place that observation
+        # lands, and it is the *newer* of the two: the per-namespace
+        # resolution write only landed 2026-12-14, and a destroy job that
+        # names no namespace still records only the catalog-keyed episode.
+        # Measured: sandbox-g5bfg-zt-ansiblebu was reclaimed by AAP job
+        # 131996 on 2026-12-10 with a pass episode under
+        # ZT-ANS-BU-LAB-DEVELOPER-CNV and no resolution record, and its
+        # absence six hours later was scored namespace_missing
+        # (investigation 3380). Same proof standard as resolution_records:
+        # an observation, never the 30-minute ordering heuristic — failed and
+        # stuck episodes carry a failure_class and a non-pass outcome and do
+        # not match this filter.
+        return (
+            db.query(EvaluationRecord)
+            .filter(
+                EvaluationRecord.run_id.like("gap-%"),
+                EvaluationRecord.stage_id == "destroy-complete",
+                EvaluationRecord.outcome == "pass",
+                EvaluationRecord.lab_code == key,
+                EvaluationRecord.evaluated_at <= at,
+            )
+            .order_by(EvaluationRecord.evaluated_at.desc())
+            .first()
+        )
+
     row = _latest_reclaim(lab_code)
     placement = None
     if row is None:
@@ -2719,13 +2748,24 @@ def reclamation_state_for(db: Session, *, lab_code: Optional[str], at=None):
             .filter(LabPlacement.namespace == lab_code)
             .first()
         )
-        if placement is None or not placement.lab_code or placement.lab_code == lab_code:
-            return None
-        row = _latest_reclaim(placement.lab_code)
-        if row is None:
-            return None
+        if placement is not None and placement.lab_code and placement.lab_code != lab_code:
+            row = _latest_reclaim(placement.lab_code)
 
-    resolved_at = row.resolved_at
+    resolved_at = None
+    if row is not None:
+        resolved_at = row.resolved_at
+    else:
+        # No resolution record this key can see. The destroy-complete pass
+        # episode is the same observation recorded by the other collector —
+        # try the namespace directly (episodes are namespace-keyed when the
+        # destroy job named one), then through the placement bridge.
+        episode = _latest_destroy_episode(lab_code)
+        if episode is None and placement is not None and placement.lab_code and placement.lab_code != lab_code:
+            episode = _latest_destroy_episode(placement.lab_code)
+        if episode is None:
+            return None
+        resolved_at = episode.evaluated_at
+
     if resolved_at.tzinfo is None:
         resolved_at = resolved_at.replace(tzinfo=timezone.utc)
 

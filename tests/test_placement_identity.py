@@ -415,6 +415,85 @@ class TestReclamationStateForBridge:
         assert reclamation_state_for(db, lab_code="", at=NOW) is None
 
 
+class TestDestroyEpisodeFallback:
+    """A destroy-complete pass episode is the same observation the resolution
+    record carries, recorded by the other collector.
+
+    Production case (investigation 3380): the AAP per-namespace resolution
+    write only landed 2026-12-14, and a job that names no namespace records
+    only the catalog-keyed episode. sandbox-g5bfg-zt-ansiblebu was reclaimed
+    on 2026-12-10 with a pass episode under the catalog code and no
+    resolution record — its absence was scored namespace_missing.
+    """
+
+    def _episode(self, db, lab_code, *, at, outcome="pass",
+                 failure_class=None, run_id="gap-reclaim-abc123"):
+        db.add(EvaluationRecord(
+            run_id=run_id, stage_id="destroy-complete", outcome=outcome,
+            failure_class=failure_class,
+            message="AAP destroy job 131996 succeeded (reclamation-outcome/v1: reclaimed)",
+            criteria_results=[], lab_code=lab_code, cluster_name="",
+            evaluated_at=at,
+        ))
+        db.commit()
+
+    def test_episode_through_the_placement_bridge(self, db):
+        _placement(db, "sandbox-g5bfg-zt-ansiblebu", "ZT-ANS-BU-LAB-DEVELOPER-CNV",
+                   first_seen=NOW - timedelta(days=7))
+        self._episode(db, "ZT-ANS-BU-LAB-DEVELOPER-CNV", at=NOW - timedelta(hours=6))
+        assert reclamation_state_for(
+            db, lab_code="sandbox-g5bfg-zt-ansiblebu", at=NOW,
+        ) == RECLAIMED
+
+    def test_episode_keyed_by_the_namespace_directly(self, db):
+        self._episode(db, "sandbox-274sv-ocp4-cluster", at=NOW - timedelta(minutes=5))
+        assert reclamation_state_for(
+            db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW,
+        ) == RECLAIMED
+
+    def test_no_placement_no_episode_is_still_no_evidence(self, db):
+        assert reclamation_state_for(db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW) is None
+
+    def test_a_failed_episode_is_not_a_reclaim(self, db):
+        """A stuck teardown is itself the finding (destroy_failed,
+        teardown_stuck) — it must not excuse the absence it caused."""
+        _placement(db, "sandbox-274sv-ocp4-cluster", "LB1284",
+                   first_seen=NOW - timedelta(hours=2))
+        self._episode(db, "LB1284", at=NOW - timedelta(hours=1), outcome="fail",
+                      failure_class="teardown_stuck", run_id="gap-teardown-def456")
+        assert reclamation_state_for(db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW) is None
+
+    def test_episode_older_than_the_placement_cannot_excuse_it(self, db):
+        _placement(db, "sandbox-274sv-ocp4-cluster", "LB1284",
+                   first_seen=NOW - timedelta(hours=1))
+        self._episode(db, "LB1284", at=NOW - timedelta(hours=2))
+        assert reclamation_state_for(db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW) is None
+
+    def test_episode_after_the_question_is_not_evidence_yet(self, db):
+        _placement(db, "sandbox-274sv-ocp4-cluster", "LB1284",
+                   first_seen=NOW - timedelta(hours=2))
+        self._episode(db, "LB1284", at=NOW + timedelta(minutes=1))
+        assert reclamation_state_for(db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW) is None
+
+    def test_resolution_record_still_wins_before_the_fallback(self, db):
+        """The resolution record is the richer record (source_ref, occurred_at);
+        the episode is the fallback, not a replacement."""
+        _placement(db, "sandbox-274sv-ocp4-cluster", "LB1284",
+                   first_seen=NOW - timedelta(hours=2))
+        _reclaim(db, "LB1284", at=NOW - timedelta(minutes=30))
+        self._episode(db, "LB1284", at=NOW - timedelta(minutes=5))
+        assert reclamation_state_for(
+            db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW,
+        ) == RECLAIMED
+
+    def test_a_lab_that_came_back_after_the_episode_still_fails(self, db):
+        _placement(db, "sandbox-274sv-ocp4-cluster", "LB1284",
+                   first_seen=NOW - timedelta(hours=2))
+        self._episode(db, "LB1284", at=NOW - timedelta(hours=1))
+        _pass(db, "sandbox-274sv-ocp4-cluster", at=NOW - timedelta(minutes=30))
+        assert reclamation_state_for(db, lab_code="sandbox-274sv-ocp4-cluster", at=NOW) is None
+
+
 @pytest.mark.parametrize("at_offset", [timedelta(0), timedelta(seconds=1)])
 def test_reclaim_at_the_boundary_is_honoured(db, at_offset):
     _placement(db, "sandbox-a-ocp4-cluster", "LB1284", first_seen=NOW)
