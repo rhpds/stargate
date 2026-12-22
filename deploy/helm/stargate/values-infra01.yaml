@@ -245,7 +245,7 @@
 # A name must not appear in both.
 
 api:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:315544760c4d6a1424fd71b1014062b6fc86859de2495a19262ebdd7327bdda1
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-api@sha256:9c72191c000c053d88b139325840024a1ce9925ae5f8de08a53163f89fa5ab38
   replicas: 2
   # The chart default is a 2Gi limit, inherited by not being overridden. On
   # 2026-12-18, 100 minutes into revision 24, the two replicas diverged:
@@ -436,7 +436,7 @@ api:
       value: '[{"label":"Audit exports (Google Drive)","url":"https://drive.google.com/drive/folders/1TvsCzXT8snlfXvpYMhY-KbETOIY_1i8X"},{"label":"Progress spreadsheet (Google Sheets)","url":"https://docs.google.com/spreadsheets/d/1YnU_1Ykb5zgTBTdpewIjN49XZrgB7-0Sy2FqXIYdzpo/edit?gid=1483083328#gid=1483083328"}]'
 
 scanner:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:880f359a79188106c1ad54dd0becad2fd068011fdc180e9c3c0b908fa8c6ed3c
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:a57bb50502f2ba84431aec6e52473609faf6316900d9900ac5909524c6edb9eb
   apiUrl: http://stargate-api:8090
   sandboxApiUrl: http://sandbox-api.babylon-sandbox-api.svc:8080
   labagatorUrl: http://labagator-backend.labagator-prod.svc:8080/api/v1
@@ -473,7 +473,7 @@ scanner:
   batch: 40
 
 babylonWorker:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:880f359a79188106c1ad54dd0becad2fd068011fdc180e9c3c0b908fa8c6ed3c
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-scanner@sha256:a57bb50502f2ba84431aec6e52473609faf6316900d9900ac5909524c6edb9eb
   interval: 180
   # Live scope is these five, not the eight the scheduler scans. That gap is
   # real and predates the onboarding of ocpv01/ocpv02/ocpv04; widening it
@@ -490,7 +490,7 @@ babylonWorker:
       memory: 2Gi
 
 frontend:
-  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:3e69275e07a8af169934740a05fbd9ce1d25000e21db4b4880561c78f853179b
+  image: image-registry.openshift-image-registry.svc:5000/stargate/stargate-frontend@sha256:c2be88bf44932d5f07a64990dec0604ac67c6ec930a731b40d3062fe08e58ad4
   replicas: 1
 
 postgres:
