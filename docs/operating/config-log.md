@@ -3381,3 +3381,38 @@ regenerating on every scanner cycle against teardowns the evaluator could
 not see — each one an investigation candidate and a review-queue row. The
 fix stops the bleeding at the source; the backlog it leaves behind is what
 review is for.
+
+## 2026-12-22 ~00:10 UTC — revision 29: an idle-stopped lab is a lifecycle state, not a failure
+
+Second out-of-band deploy in one week, again explicitly approved in session
+(a Monday request that crossed midnight UTC). Values pinned in #371; Helm
+revision **29**, `STATUS: deployed`.
+
+| PR | what it does | images |
+|---|---|---|
+| #370 | the idle-stop controller's own breadcrumb (`sandbox.redhat.com/original-replicas`) becomes `lifecycle_state='idle_stopped'`: a failing stage whose evidence carries the signature evaluates as a tagged pass — D1's shape, same column as `reclaimed` | api + scanner |
+
+**Images.** Clean `git archive b2ada62`, then `--from-dir=<dir>`:
+
+| image | build | digest |
+|---|---|---|
+| api | 388 | `9c72191c…f5ab38` |
+| scanner | 74 | `a57bb505…6edb9eb` |
+| frontend | 148 | `c2be88bf…58ad4` |
+
+`beat` and `worker` re-pinned by hand to the api digest, both 0 replicas. No
+alembic revision.
+
+**Why it could not wait for Friday:** measured 535 evaluations/day of
+`showroom_not_reachable` on `zt-ansiblebu` alone, every one against a
+deliberately idled namespace (investigation 3461, human-confirmed ACTIONABLE
+2026-12-21). The knowledge entry stopped the investigations; this stops the
+evaluator from re-failing the same labs each cycle, which is what every
+failing-labs count inherits.
+
+**Operational note:** the deploy commands ran with the infra01 context pinned
+explicitly — the operator's kubeconfig current-context was switching between
+infra01 and the flightpath cluster mid-session, and one unpinned `helm
+upgrade` answered "no deployed releases" from the wrong cluster before being
+re-run pinned. Recorded because silent context drift is how a release
+appears to deploy while touching nothing.
