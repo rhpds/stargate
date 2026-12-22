@@ -78,6 +78,7 @@ ABSENCE_CLASS = "namespace_missing"
 #: Tag values written to `evaluations.lifecycle_state`.
 RECLAIMED = "reclaimed"
 PROVISION_SETTLED_FAILED = "provision_settled_failed"
+IDLE_STOPPED = "idle_stopped"
 UNKNOWN = "unknown"
 
 FLAG = "STARGATE_LIFECYCLE_CLASSIFICATION"
@@ -168,3 +169,50 @@ def apply(result: EvaluationResult, lifecycle_state: str | None) -> tuple[Evalua
     if not explains_absence(result):
         return result, None
     return reclassify(result, lifecycle_state), lifecycle_state
+
+
+def explains_idle_stop(result: EvaluationResult, evidence: dict) -> bool:
+    """Is this failure the idle-stop controller's doing, not the lab's?
+
+    The RHDP cost-management controller scales a lab's deployments to zero and
+    leaves its own breadcrumb: the `sandbox.redhat.com/original-replicas`
+    annotation, captured by `collect_deployment` as ``idle_stopped``.
+    Measured (investigation 3461, human-confirmed 2026-12-21): an idle-stopped
+    lab failed ``showroom_not_reachable`` and ``service_has_no_endpoints``
+    every scan cycle — **535 evaluations/day on `zt-ansiblebu` alone** — while
+    healthy by design. Only a FAIL whose own evidence carries the annotation
+    signature qualifies; a pass, a warn, or a failure without the annotation
+    is left alone.
+    """
+    if result.outcome is not StageOutcome.FAIL:
+        return False
+    return bool(evidence.get("idle_stopped"))
+
+
+def apply_idle_stop(result: EvaluationResult, evidence: dict) -> tuple[EvaluationResult, str | None]:
+    """Reclassify an idle-stop failure into a tagged pass (D1's shape).
+
+    Same contract as `apply`: returns the result to persist and the tag to
+    store beside it. The observation is preserved in the message and the
+    criteria results; the failure class is dropped so failure-counting
+    queries do not double-count a deliberate state as a defect.
+    """
+    if not lifecycle_classification_enabled():
+        return result, None
+    if not explains_idle_stop(result, evidence):
+        return result, None
+    original = result.message or "criteria failed"
+    reclassified = EvaluationResult(
+        stage_id=result.stage_id,
+        outcome=StageOutcome.PASS,
+        failure_class=None,
+        sub_class=None,
+        message=(
+            f"{original} — reclassified: {IDLE_STOPPED} "
+            "(the idle-stop controller scaled this lab to zero; "
+            "healthy by design)"
+        ),
+        criteria_results=result.criteria_results,
+        timeout_seconds=result.timeout_seconds,
+    )
+    return reclassified, IDLE_STOPPED

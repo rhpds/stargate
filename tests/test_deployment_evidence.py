@@ -122,3 +122,66 @@ class TestEntryClassification:
 
         assert result.outcome == StageOutcome.FAIL
         assert result.failure_class == "namespace_missing"
+
+
+# ---------------------------------------------------------------------------
+# Idle-stop: the controller's breadcrumb, and what the normalizer carries
+# ---------------------------------------------------------------------------
+
+def _idled_deployment(desired=0, age=2880):
+    d = _deployment(desired, 0, available=True, age=age)
+    d["metadata"]["annotations"] = {"sandbox.redhat.com/original-replicas": "1"}
+    return d
+
+
+class TestIdleStopEvidence:
+    def test_scaled_to_zero_with_the_annotation_is_idle_stopped(self):
+        ev = collect_from_data(_idled_deployment())
+        assert ev.observed["idle_stopped"] is True
+        assert ev.observed["desired_replicas"] == 0
+
+    def test_scaled_to_zero_without_the_annotation_is_not_idle_stopped(self):
+        """A desired-0 Deployment with no breadcrumb is a lab the student
+        scaled down, or an empty Deployment — not the controller's doing."""
+        ev = collect_from_data(_deployment(0, 0, available=True))
+        assert ev.observed["idle_stopped"] is False
+
+    def test_running_deployment_with_a_stale_annotation_is_not_idle_stopped(self):
+        """The annotation survives a resume; replicas > 0 is the live state."""
+        d = _idled_deployment(desired=1)
+        d["spec"]["replicas"] = 1
+        d["status"]["readyReplicas"] = 1
+        ev = collect_from_data(d)
+        assert ev.observed["idle_stopped"] is False
+
+    def test_normalizer_carries_idle_stop_into_route_ready(self):
+        from collectors.openshift.collect_resource_state import CollectedEvidence
+        service = CollectedEvidence("Service", "showroom", "sandbox-x", {"service_exists": True})
+        route = CollectedEvidence("Route", "showroom", "sandbox-x", {"route_exists": True, "admitted": True})
+        endpoints = CollectedEvidence("Endpoints", "showroom", "sandbox-x", {
+            "service_has_ready_endpoints": False, "ready_endpoint_count": 0,
+        })
+        evidence = normalize_evidence("route-ready", [
+            service, route, endpoints, collect_from_data(_idled_deployment()),
+        ])
+        assert evidence["idle_stopped"] is True
+
+    def test_normalizer_carries_idle_stop_into_showroom_healthy(self):
+        from collectors.openshift.collect_resource_state import CollectedEvidence
+        showroom = CollectedEvidence(
+            "ShowroomHealth", "showroom", "sandbox-x", {
+                "pod_running": True, "route_reachable": False,
+                "readyz_status": 503, "content_loaded": False,
+                "response_time_ms": 12, "route_url": "https://s.example.com",
+                "http_status": 503, "error": "HTTP 503", "catalog_item": "",
+            },
+        )
+        evidence = normalize_evidence("showroom-healthy", [showroom, collect_from_data(_idled_deployment())])
+        assert evidence["idle_stopped"] is True
+
+    def test_normalizer_carries_idle_stop_into_deployment_ready(self):
+        evidence = normalize_evidence("deployment-ready", [
+            collect_from_data(_namespace()), collect_from_data(_idled_deployment()),
+            collect_from_data(_pods(0, 0)),
+        ])
+        assert evidence["idle_stopped"] is True

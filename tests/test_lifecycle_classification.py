@@ -451,3 +451,100 @@ class TestAbsenceCannotAuthorizeALifecycleMutation:
         entry = _catalog()["create_namespace"]
         assert entry["mode"] == "recommend_only"
 
+
+
+# ---------------------------------------------------------------------------
+# Idle-stop (D1's shape, second lifecycle state): the controller's doing
+# ---------------------------------------------------------------------------
+
+from engine.lifecycle import IDLE_STOPPED, apply_idle_stop, explains_idle_stop
+
+
+def _route_failure(stage_id="route-ready"):
+    return EvaluationResult(
+        stage_id=stage_id,
+        outcome=StageOutcome.FAIL,
+        failure_class="service_has_no_endpoints",
+        message="Entry criterion not met: service_has_ready_endpoints",
+        criteria_results=[
+            CriterionResult(name="service_has_ready_endpoints", required=True,
+                            passed=False, present=True),
+        ],
+    )
+
+
+class TestIdleStopGate:
+    def test_only_failures_qualify(self):
+        result = EvaluationResult(
+            stage_id="route-ready", outcome=StageOutcome.PASS, failure_class=None,
+            message="ok", criteria_results=[],
+        )
+        assert explains_idle_stop(result, {"idle_stopped": True}) is False
+
+    def test_only_annotated_evidence_qualifies(self):
+        assert explains_idle_stop(_route_failure(), {"idle_stopped": True}) is True
+        assert explains_idle_stop(_route_failure(), {"idle_stopped": False}) is False
+        assert explains_idle_stop(_route_failure(), {}) is False
+
+    def test_idle_stopped_failure_becomes_a_tagged_pass(self):
+        result, tag = apply_idle_stop(_route_failure(), {"idle_stopped": True})
+        assert tag == IDLE_STOPPED
+        assert result.outcome is StageOutcome.PASS
+        assert result.failure_class is None
+        # The observation survives in the message and the criteria.
+        assert "reclassified" in result.message
+        assert result.criteria_results[0].passed is False
+
+    def test_unannotated_failure_is_left_alone(self):
+        result, tag = apply_idle_stop(_route_failure(), {"idle_stopped": False})
+        assert tag is None
+        assert result.outcome is StageOutcome.FAIL
+
+    def test_evaluate_stage_tags_an_idle_stopped_route_ready(self, client, db):
+        """End-to-end: the evaluator must stop failing what the idle-stop
+        controller deliberately scaled to zero (535 phantom failures/day)."""
+        lab = "sandbox-idle-lab"
+        assert client.post("/runs", json={
+            "run_id": "run-idle-lab", "demo_id": "sandbox-x-lab",
+            "namespace": lab, "requested_by": "test-user",
+            "rubric_version": "v0.1.0", "lab_code": lab, "cluster_name": "ocpv09",
+        }).status_code == 201
+        assert client.post(
+            "/runs/run-idle-lab/stages/route-ready/start").status_code == 201
+        body = client.post(
+            "/runs/run-idle-lab/stages/route-ready/evaluate",
+            json={"evidence": {
+                "service_exists": True, "route_exists": True,
+                "service_has_ready_endpoints": False, "ready_endpoint_count": 0,
+                "idle_stopped": True,
+            }},
+        ).json()
+
+        assert body["outcome"] == "pass"
+        assert body["failure_class"] is None
+        assert IDLE_STOPPED in body["message"]
+        row = db.query(EvaluationRecord).filter_by(run_id="run-idle-lab").one()
+        assert row.lifecycle_state == IDLE_STOPPED
+
+    def test_evaluate_stage_does_not_touch_a_real_route_failure(self, client, db):
+        lab = "sandbox-broken-lab"
+        assert client.post("/runs", json={
+            "run_id": "run-broken-lab", "demo_id": "sandbox-x-lab",
+            "namespace": lab, "requested_by": "test-user",
+            "rubric_version": "v0.1.0", "lab_code": lab, "cluster_name": "ocpv09",
+        }).status_code == 201
+        assert client.post(
+            "/runs/run-broken-lab/stages/route-ready/start").status_code == 201
+        body = client.post(
+            "/runs/run-broken-lab/stages/route-ready/evaluate",
+            json={"evidence": {
+                "service_exists": True, "route_exists": True,
+                "service_has_ready_endpoints": False, "ready_endpoint_count": 0,
+                "idle_stopped": False,
+            }},
+        ).json()
+
+        assert body["outcome"] == "fail"
+        assert body["failure_class"] == "service_has_no_endpoints"
+        row = db.query(EvaluationRecord).filter_by(run_id="run-broken-lab").one()
+        assert row.lifecycle_state is None

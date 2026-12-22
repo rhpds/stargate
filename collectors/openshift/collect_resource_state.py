@@ -71,6 +71,15 @@ def collect_deployment(data: Dict) -> CollectedEvidence:
     conditions = {c["type"]: c["status"] for c in status.get("conditions", [])}
     available_condition = conditions.get("Available") == "True"
 
+    # The RHDP cost-management / idle-stop controller's own breadcrumb: it
+    # saves the original replica count before scaling to zero. A desired-0
+    # Deployment carrying it was deliberately idled, not broken
+    # (investigation 3461, human-confirmed 2026-12-21: an idle-stopped lab
+    # failed showroom_not_reachable every scan cycle — 535 evaluations/day on
+    # zt-ansiblebu alone — while healthy by design).
+    annotations = metadata.get("annotations", {}) or {}
+    original_replicas = annotations.get("sandbox.redhat.com/original-replicas")
+
     return CollectedEvidence(
         resource_kind="Deployment",
         resource_name=metadata.get("name", "unknown"),
@@ -90,6 +99,7 @@ def collect_deployment(data: Dict) -> CollectedEvidence:
             "desired_replicas_ready": ready >= desired and (desired > 0 or available_condition),
             "available": available_condition,
             "age_minutes": _age_minutes(metadata.get("creationTimestamp")),
+            "idle_stopped": desired == 0 and original_replicas is not None,
         },
     )
 
