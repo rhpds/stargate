@@ -223,12 +223,26 @@ REMOVED_SYNTHESIZED_KEYS = {
     "model-endpoint-ready": "inference_latency_acceptable",
 }
 
+# Deliberate present-only additions (the mirror of the removals above): the
+# idle-stop gate (investigation 3461, 2026-12-21) carries the controller's
+# annotation signature into these stages. The fuzz does not synthesize the
+# key, so the working tree emits `idle_stopped: None` where the pinned legacy
+# copy emits nothing — asserted explicitly here rather than fuzzed.
+ADDED_IDLE_STOP_KEYS = {
+    "deployment-ready": "idle_stopped",
+    "route-ready": "idle_stopped",
+    "showroom-healthy": "idle_stopped",
+}
+
 
 def _without_removed_syntheses(stage_id, evidence):
     key = REMOVED_SYNTHESIZED_KEYS.get(stage_id)
-    if key is None:
-        return evidence
-    return {name: value for name, value in evidence.items() if name != key}
+    if key is not None:
+        evidence = {n: v for n, v in evidence.items() if n != key}
+    added = ADDED_IDLE_STOP_KEYS.get(stage_id)
+    if added is not None:
+        evidence = {n: v for n, v in evidence.items() if n != added}
+    return evidence
 
 
 def test_present_only_normalizer_is_byte_identical(legacy_normalizer):
@@ -239,12 +253,16 @@ def test_present_only_normalizer_is_byte_identical(legacy_normalizer):
             rows = _present_rows(stage_id, rng)
             old = legacy_normalizer.normalize_evidence(stage_id, rows)
             new = normalize_evidence(stage_id, rows)
-            assert _without_removed_syntheses(stage_id, old) == new, (
+            assert _without_removed_syntheses(stage_id, old) == _without_removed_syntheses(stage_id, new), (
                 stage_id, rows, old, new
             )
             removed = REMOVED_SYNTHESIZED_KEYS.get(stage_id)
             if removed is not None:
                 assert old[removed] is True
                 assert removed not in new
+            added = ADDED_IDLE_STOP_KEYS.get(stage_id)
+            if added is not None:
+                assert new[added] is None, (stage_id, added)
+                assert added not in old
             compared += 1
     assert compared >= 2000

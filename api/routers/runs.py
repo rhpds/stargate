@@ -304,6 +304,10 @@ def evaluate_stage(run_id: str, stage_id: str, req: EvaluateRequest,
                 result,
                 repository.reclamation_state_for(db, lab_code=lab_code),
             )
+        if lifecycle_state is None and result.outcome == StageOutcome.FAIL:
+            # Idle-stop is evidence-local, not a DB lookup: the annotation is
+            # in this request's evidence, so the guard is a dict read.
+            result, lifecycle_state = lifecycle.apply_idle_stop(result, evidence_data)
 
     stage_status = StageStatus.PASSED
     if result.outcome == StageOutcome.FAIL:

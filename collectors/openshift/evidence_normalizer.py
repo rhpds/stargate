@@ -92,6 +92,12 @@ def normalize_for_deployment_ready(evidence_list: List[CollectedEvidence]) -> Di
             _observed_values(evidence_list, "deployment_exists", "Deployment")
         ),
         "desired_replicas_ready": None,
+        # The idle-stop controller's signature is lab-level: any Deployment
+        # deliberately scaled to zero (original-replicas annotation) marks the
+        # lab idle. Existential, like existence itself.
+        "idle_stopped": _any_of(
+            _observed_values(evidence_list, "idle_stopped", "Deployment")
+        ),
         # An AND across pod lists: one row observing a crashloop is a failure;
         # no row speaking at all is unobserved, not "no crashes".
         "no_crashloop_pods": _all_of(
@@ -144,6 +150,11 @@ def normalize_for_route_ready(evidence_list: List[CollectedEvidence]) -> Dict[st
         "health_endpoint_returns_200": None,
         "ready_endpoint_count": _observed(
             evidence_list, "ready_endpoint_count", "Endpoints"
+        ),
+        # Deliberately idled (idle-stop annotation on a Deployment): a failure
+        # here is the controller's doing, not the lab's.
+        "idle_stopped": _any_of(
+            _observed_values(evidence_list, "idle_stopped", "Deployment")
         ),
     }
     probes: List[CollectedEvidence] = []
@@ -308,6 +319,11 @@ def normalize_for_showroom_healthy(evidence_list: List[CollectedEvidence]) -> Di
         ),
         "showroom_route_reachable": _observed(
             evidence_list, "showroom_route_reachable", "ShowroomHealth"
+        ),
+        # Deliberately idled (idle-stop annotation on a Deployment): a
+        # showroom that the controller scaled to zero is not a lab defect.
+        "idle_stopped": _any_of(
+            _observed_values(evidence_list, "idle_stopped", "Deployment")
         ),
         "readyz_returns_200": _observed(
             evidence_list, "readyz_returns_200", "ShowroomHealth"
