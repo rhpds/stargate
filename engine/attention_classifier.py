@@ -61,6 +61,15 @@ def build_catalog_baselines(db, hours: int = 168) -> Dict:
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
 
+    # Rehearsal and event load must not set the bar for normal (see
+    # engine/event_windows.py). Inert until a window is declared.
+    from engine.event_windows import exclusion_condition
+    exclude = exclusion_condition(EvaluationRecord.evaluated_at)
+    # The TTR query below reads a different table; build its condition against
+    # that timestamp, not reuse the evaluations one.
+    from db.models import ResolutionRecord as _RR
+    exclude_ttr = exclusion_condition(_RR.resolved_at)
+
     rows = db.query(
         EvaluationRecord.lab_code,
         EvaluationRecord.outcome,
@@ -69,6 +78,7 @@ def build_catalog_baselines(db, hours: int = 168) -> Dict:
     ).filter(
         EvaluationRecord.evaluated_at >= cutoff,
         EvaluationRecord.lab_code.isnot(None),
+        *([exclude] if exclude is not None else []),
     ).group_by(
         EvaluationRecord.lab_code,
         EvaluationRecord.outcome,
@@ -99,6 +109,7 @@ def build_catalog_baselines(db, hours: int = 168) -> Dict:
             ResolutionRecord.resolved_at >= cutoff,
             ResolutionRecord.ttr_seconds.isnot(None),
             ResolutionRecord.ttr_seconds > 0,
+            *([exclude_ttr] if exclude_ttr is not None else []),
         ).all()
         for lab_code, fc, ttr in res_rows:
             cat = extract_catalog_item(lab_code)

@@ -69,17 +69,40 @@ def _parse_ts(value: Optional[str], default: datetime) -> datetime:
         return default
 
 
-def _query_cluster_outcomes(db: Session, start: datetime, end: datetime) -> Dict[str, Dict[str, int]]:
-    """Per-cluster outcome counts in [start, end)."""
+def _query_cluster_outcomes(
+    db: Session, start: datetime, end: datetime, exclude_event_windows: bool = False
+) -> Dict[str, Dict[str, int]]:
+    """Per-cluster outcome counts in [start, end).
+
+    With ``exclude_event_windows`` the rows inside declared event windows
+    (engine/event_windows.py) are dropped — used for the baseline read only,
+    so rehearsal and event load never set the bar for normal. The current
+    window keeps everything: event-day capacity incidents are exactly what
+    the detector exists to catch.
+    """
+    window_sql, window_params = ("", {})
+    if exclude_event_windows:
+        from engine.event_windows import load_event_windows
+        windows = load_event_windows()
+        if windows:
+            clauses, window_params = [], {}
+            for i, w in enumerate(windows):
+                clauses.append(
+                    f"AND NOT (evaluated_at >= :ews{i} AND evaluated_at < :ewe{i})"
+                )
+                window_params[f"ews{i}"] = w.start
+                window_params[f"ewe{i}"] = w.end
+            window_sql = " " + " ".join(clauses)
     rows = db.execute(
         text(
             "SELECT cluster_name, outcome, COUNT(*) AS n "
             "FROM evaluations "
             "WHERE evaluated_at >= :start AND evaluated_at < :end "
             "AND cluster_name IS NOT NULL AND cluster_name != '' "
+            f"{window_sql} "
             "GROUP BY cluster_name, outcome"
         ),
-        {"start": start, "end": end},
+        {"start": start, "end": end, **window_params},
     ).fetchall()
     out: Dict[str, Dict[str, int]] = defaultdict(lambda: {"pass": 0, "fail": 0, "warn": 0, "total": 0})
     for cluster, outcome, n in rows:
@@ -222,7 +245,18 @@ def detect_cluster_saturation(
 
     win_stats = _query_cluster_outcomes(db, window_start, window_end)
     win_classes = _query_cluster_failure_classes(db, window_start, window_end)
-    base_stats = _query_cluster_outcomes(db, baseline_start, window_start)
+    base_stats = _query_cluster_outcomes(
+        db, baseline_start, window_start, exclude_event_windows=True
+    )
+
+    # Report the declared windows that touched this measurement, so a reader
+    # can tell a clean baseline from an event-excluded one.
+    from engine.event_windows import (
+        in_event_window as _in_event_window,
+        window_labels_overlapping as _overlapping,
+    )
+    active_window = _in_event_window(window_end)
+    baseline_excluded = _overlapping(baseline_start, window_start)
 
     # Pre-filter to clusters with enough window volume to be meaningful.
     candidates = [
@@ -353,6 +387,8 @@ def detect_cluster_saturation(
             "hours": round((window_end - window_start).total_seconds() / 3600, 1),
         },
         "baseline_days": baseline_days,
+        "event_window_active": active_window,
+        "baseline_excluded_windows": baseline_excluded,
         "thresholds": {
             "min_window_fails": min_window_fails,
             "rate_multiplier": rate_multiplier,
